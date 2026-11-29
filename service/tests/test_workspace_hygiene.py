@@ -24,11 +24,13 @@ def test_local_branches_are_named_by_what_to_do():
     assert "remote branch is gone" in wh.classify_local_branch(1, "origin/x", True)
     assert wh.classify_local_branch(3, "origin/x", False) is None  # pushed, in flight
     # A branch created a moment ago has nothing on it yet: not "merged".
-    assert "no commits of its own" in wh.classify_local_branch(0, None, False, has_own_commits=False)
+    fresh = wh.classify_local_branch(0, None, False, has_own_commits=False)
+    assert "no commits of its own" in fresh
 
 
 def test_a_pushed_branch_without_a_pull_request_is_flagged_after_a_day():
-    assert wh.classify_remote_branch("fix/x", False, False, 2 * DAY).startswith("pushed with no open")
+    stale = wh.classify_remote_branch("fix/x", False, False, 2 * DAY)
+    assert stale.startswith("pushed with no open")
     assert wh.classify_remote_branch("fix/x", False, False, 3600) is None  # pushed today
     assert wh.classify_remote_branch("fix/x", True, False, 30 * DAY) is None  # has a PR
     assert "delete the remote branch" in wh.classify_remote_branch("fix/x", False, True, 0)
