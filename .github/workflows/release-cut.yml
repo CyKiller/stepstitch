@@ -21,6 +21,7 @@ on:
 permissions:
   contents: write
   pull-requests: write # relabel the release PR once its tag exists
+  actions: write       # re-run release-please once the tag exists
 
 jobs:
   cut:
@@ -90,5 +91,14 @@ jobs:
             -f 'labels[]=autorelease: tagged'
           gh api --silent -X DELETE "repos/${GITHUB_REPOSITORY}/issues/${PR}/labels/autorelease%3A%20pending"
           echo "- **Release PR:** #${PR} marked \`autorelease: tagged\`" >> "$GITHUB_STEP_SUMMARY"
+        env:
+          GH_TOKEN: ${{ github.token }}
+      # release-please skips the push that merges a release PR (see release-please.yml):
+      # at that moment the tag does not exist yet, so it cannot find the release and would
+      # draft the next release PR from the whole history (0.14.0 listed every feature since
+      # the first commit). Run it now that the tag exists. A workflow_dispatch from
+      # GITHUB_TOKEN is one of the triggers GitHub allows.
+      - name: Run release-please now that the tag exists
+        run: gh workflow run release-please.yml --repo "$GITHUB_REPOSITORY" --ref main
         env:
           GH_TOKEN: ${{ github.token }}
