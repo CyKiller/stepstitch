@@ -18,6 +18,11 @@ permissions:
 
 jobs:
   release-please:
+    # Not on the push that merges a release PR. skip-github-release means that push has
+    # nothing to release, and the tag does not exist until release-cut runs, so a run here
+    # cannot find the release and drafts the next PR from the whole history. release-cut
+    # dispatches this workflow once the tag exists.
+    if: "github.event_name != 'push' || !startsWith(github.event.head_commit.message, 'chore(main): release ')"
     runs-on: ubuntu-latest
     steps:
       - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5
