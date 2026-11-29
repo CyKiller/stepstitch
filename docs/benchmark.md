@@ -1,5 +1,8 @@
 # Benchmark: 30 failure shapes
 
+> What the SDK costs the page it runs in (script time, memory, capture size, next to a DOM
+> recorder) is measured separately: [benchmark-sdk-overhead.md](benchmark-sdk-overhead.md).
+
 **Run it yourself:** `python3 scripts/benchmark_problems.py` (add `--json` for raw numbers).
 It runs in CI on every commit, so these figures are reproducible rather than remembered.
 
