@@ -16,6 +16,25 @@ post-fix repro should PASS (bug gone):
 | failed | failed | `not_fixed` |
 | failed | passed | `confirmed_fixed` (red->green) |
 
+The CI referee then rules on the **report** (`referee_verdict`, same module). It can only take
+a confirmation away, never grant one:
+
+| Condition (first that applies wins) | Verdict |
+|---|---|
+| reported `script_sha256` differs from the spec StepStitch compiles for the trace now | `repro_mismatch` |
+| `changed_test_paths` is non-empty | `tests_modified` |
+| would-be `confirmed_fixed`, but the report lacks `script_sha256`, `template_version` (>= 2) or `changed_test_paths` | `unverified_template` |
+
+`repro_mismatch` and `tests_modified` replace any outcome — the run is not evidence either way.
+`unverified_template` replaces only `confirmed_fixed`; an old workflow's `not_fixed` or
+`not_reproduced` still reads as before. **None of the three is ever a fix**: they are not in
+the corpus default, not in Fix Memory (`match_verified_fixes` reads `confirmed_fixed` only),
+never `execution_state: confirmed_fixed`, never the board's Fixed column, and the generated
+workflow labels an issue `stepstitch:confirmed-fix` only when StepStitch answered
+`confirmed_fixed`. On the board `unverified_template` reads as *reproduced* (the red half is as
+good as it was); `repro_mismatch` and `tests_modified` move a shape nowhere, and a
+`repro_mismatch` row is not even counted as a red run.
+
 ## Both halves are measured
 
 `confirmed_fixed` requires a red run that actually happened. The shipped CI workflow
@@ -31,6 +50,47 @@ If either run does not complete (bad ref, app failed to boot), `report` records 
 rather than guessing. A verdict resting on an assumed failure is not evidence — an earlier
 version of this template hardcoded `pre_passed: false`, and it is the reason this section
 exists.
+
+## The fixing agent is not the referee (template version 2)
+
+CI runs in the repository the fixing agent edits. Template version 1 downloaded the spec into
+`tests/stepstitch/` and ran it under the repository's own `playwright.config`, so a fix branch
+could edit the spec, add specs beside it, set `retries`/`testDir`, or edit the workflow, and
+StepStitch would record `confirmed_fixed` anyway. Version 2 closes that:
+
+1. `GET /session/{id}/playwright` sends `X-StepStitch-Script-SHA256`: the sha256 of the exact
+   UTF-8 bytes of `playwright_code` (`/playwright/download` carries the same header).
+   Compilation is deterministic for a stored trace and its project repro config — the output
+   carries no timestamps or nonces — so the header is stable across calls.
+2. Each half downloads the spec into `$RUNNER_TEMP/stepstitch/` (outside every test directory
+   of the repo), checks its sha256 against the header, and **fails the job** on a mismatch —
+   so nothing is reported. It installs its own `@playwright/test` there and runs
+   `npx playwright test --config $RUNNER_TEMP/stepstitch/playwright.config.js`, a config the
+   workflow writes (`retries: 0`, `workers: 1`, `testDir` = that directory). The repo's
+   Playwright config is never read.
+3. `report` lists `git diff --name-only <base>...<fix>` and keeps the tests, test config and
+   CI files: anything under `tests/`, `test/`, `__tests__/`, `e2e/` (at any depth) or
+   `.github/workflows/`, and files named `*.spec.*`, `*.test.*`, `playwright.config.*`,
+   `vitest.config.*`, `jest.config.*`, `cypress.config.*`, `pytest.ini`, `conftest.py`
+   (`CHANGED_TEST_PATH_ERE` in `github_bridge/workflow.py`). A deleted test counts.
+4. `report` refuses to post if the two halves ran different specs, and otherwise sends
+   `script_sha256`, `changed_test_paths` and `template_version` with the measured outcomes.
+5. `/verify` recompiles the spec and applies the referee table above.
+
+**Existing workflows must be regenerated.** A copy of the version-1 template keeps working —
+`/verify` still answers 200 and records the outcome — but a red->green from it is recorded as
+`unverified_template`, never `confirmed_fixed`. The same holds for any hand-rolled CI report
+that does not send the three referee fields (the console's copy-paste snippet included).
+
+A changed repro config between the CI fetch and the report also produces `repro_mismatch`:
+the spec CI ran is no longer the one StepStitch would compile. Re-run the workflow.
+
+What the referee does **not** cover: the application itself (that is what the fix changes),
+dependency manifests, and the workflow file the dispatch runs from — a fix that edits
+`.github/workflows/` is reported as `tests_modified`, but only if the workflow that reports is
+still honest. The local `freeze` -> `verify-fix` path (the host runs the frozen bytes itself,
+grade `measured`) does not depend on the customer's CI at all and is where FixProof exports
+come from.
 
 ## The CI credential
 
@@ -50,10 +110,18 @@ mode; OIDC deployments post verdicts with an OIDC admin identity instead.
 ## Endpoints (admin only, audited)
 
 - `POST /stepstitch/v1/session/{id}/verify` — body
-  `{ "pre_passed": bool, "post_passed": bool|null, "fix_ref": "...", "run_url": "..." }` ->
-  stores the derived verdict. (Your CI calls this; the StepStitch repro workflow does it for you.)
+  `{ "pre_passed": bool, "post_passed": bool|null, "fix_ref": "...", "run_url": "...",
+  "base_commit": "<40-hex>", "fixed_commit": "<40-hex>", "script_sha256": "<64-hex>",
+  "changed_test_paths": ["..."], "template_version": 2 }` -> stores the derived verdict and
+  answers with it plus a `referee` object (`outcome_verdict`, `expected_script_sha256`, and the
+  reported fields). Everything after `post_passed` is optional; see the referee table for what
+  omitting the last three costs. The verification table has no column for the referee fields,
+  so they are kept in the `stepstitch.verify` audit row. (Your CI calls this; the StepStitch
+  repro workflow does it for you.)
 - `GET /stepstitch/v1/session/{id}/verifications` — all verdicts for a trace.
-- `GET /stepstitch/v1/corpus?verdict=confirmed_fixed&limit=50` — the regression corpus.
+- `GET /stepstitch/v1/corpus?verdict=confirmed_fixed&limit=50` — the regression corpus. Any
+  verdict above is a valid filter (e.g. `verdict=tests_modified` lists fixes that touched their
+  own tests).
 
 ## Why it is the moat
 

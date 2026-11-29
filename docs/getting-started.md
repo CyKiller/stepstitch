@@ -83,7 +83,8 @@ GET /api/stepstitch/v1/session/{trace_id}/playwright
 
 The compiled test runs **red** while the bug is present and turns **green** once the fix
 lands — that pre-fail to post-pass transition is what gets recorded as `confirmed_fixed`
-in the regression corpus.
+in the regression corpus, provided CI ran the hash-pinned spec and the fix changed no tests
+(the generated workflow does both — see [verified-fix.md](integrations/verified-fix.md)).
 
 ## 5. Try it with no backend at all
 

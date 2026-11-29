@@ -13,6 +13,12 @@
  * Both runs actually happen. Neither outcome is assumed — that is the whole point, and it is
  * why step 6 sends what steps 3 and 5 measured rather than a hardcoded `pre_passed: false`.
  *
+ * It also plays by the CI referee's rules, like the generated workflow (template v2): the
+ * reproduction is checked against the X-StepStitch-Script-SHA256 header before it runs, it
+ * runs under this script's own Playwright config (retries 0, one worker), and the report
+ * carries script_sha256 / changed_test_paths / template_version. Without those StepStitch
+ * records `unverified_template`, never `confirmed_fixed`.
+ *
  * Usage:
  *   STEPSTITCH_HOST=http://localhost:8000 \
  *   STEPSTITCH_VERIFY_TOKEN=ssa_… \
@@ -23,6 +29,7 @@
  * fetch a reproduction and post a verdict, and nothing else. Do not use your admin token.
  */
 import { execFileSync } from "node:child_process"
+import { createHash } from "node:crypto"
 import { mkdirSync, rmSync, writeFileSync } from "node:fs"
 import { createRequire } from "node:module"
 import { dirname, join } from "node:path"
@@ -48,6 +55,9 @@ if (!TOKEN) {
 }
 
 const work = join(HERE, ".verify-run")
+// The referee protocol this script speaks — the same report as the generated CI workflow's
+// template version 2 (service/stepstitch_service/github_bridge/workflow.py).
+const REFEREE_TEMPLATE_VERSION = 2
 
 /**
  * fetch, minus connection pooling. Every request here is one-shot with a Playwright run
@@ -81,7 +91,16 @@ async function fetchReproduction() {
     throw new Error(`could not fetch the reproduction: HTTP ${res.status}. ` +
       `Is TRACE_ID right, and does the token have the 'verify' scope?`)
   }
-  return (await res.json()).playwright_code
+  const pinned = (res.headers.get("x-stepstitch-script-sha256") || "").toLowerCase()
+  const code = (await res.json()).playwright_code
+  const bytes = Buffer.from(code, "utf8")
+  const actual = createHash("sha256").update(bytes).digest("hex")
+  if (!pinned) throw new Error("StepStitch sent no X-StepStitch-Script-SHA256 header")
+  if (actual !== pinned) {
+    throw new Error(`the reproduction's sha256 (${actual}) does not match the pinned ` +
+      `X-StepStitch-Script-SHA256 (${pinned}); not running it`)
+  }
+  return { bytes, sha256: actual }
 }
 
 /** Run the reproduction and return whether it PASSED. A failure here is data, not an error. */
@@ -103,14 +122,14 @@ async function main() {
   console.log(`Application     : ${APP}`)
   console.log(`Trace           : ${TRACE_ID}\n`)
 
-  const code = await fetchReproduction()
+  const repro = await fetchReproduction()
   rmSync(work, { recursive: true, force: true })
   mkdirSync(join(work, "tests"), { recursive: true })
-  writeFileSync(join(work, "tests", "repro.spec.ts"), code)
+  writeFileSync(join(work, "tests", "repro.spec.ts"), repro.bytes)
   writeFileSync(join(work, "config.ts"),
     `import { defineConfig } from "@playwright/test"\n` +
-    `export default defineConfig({ testDir: "./tests", workers: 1, timeout: 30000,\n` +
-    `  use: { headless: true, trace: "off" } })\n`)
+    `export default defineConfig({ testDir: "./tests", workers: 1, retries: 0,\n` +
+    `  timeout: 30000, use: { headless: true, trace: "off" } })\n`)
 
   console.log("1/2  RED — running the reproduction against the bug")
   await setBug(true)
@@ -129,6 +148,11 @@ async function main() {
     post_passed: postPassed,
     fix_ref: "tiny-transfer-apply-fix",
     run_url: "https://example.test/ci/tiny-transfer/1",
+    // The referee fields. The fix here is a runtime toggle (setBug(false)), so no file —
+    // test or otherwise — changed between the two runs: the list is honestly empty.
+    script_sha256: repro.sha256,
+    changed_test_paths: [],
+    template_version: REFEREE_TEMPLATE_VERSION,
   }
   if (process.env.BASE_COMMIT) body.base_commit = process.env.BASE_COMMIT
   if (process.env.FIX_COMMIT) body.fixed_commit = process.env.FIX_COMMIT

@@ -20,11 +20,18 @@ Deliberately not a superset of the verdict vocabulary: ``not_reproduced`` and
 ``fix_failed`` are outcomes the board already shows. This axis answers "how far
 has execution actually got", so its worst state is "we never ran it".
 
+The CI referee's verdicts (``repro_mismatch`` / ``tests_modified`` /
+``unverified_template``, see verification/verdict.py) never reach
+``confirmed_fixed`` here. A ``repro_mismatch`` row is not even evidence of a red run:
+CI ran some other script, so neither of its halves says anything about this one.
+
 Pure (no I/O, no state) so every combination is directly unit-testable.
 """
 from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
+
+from .verification.verdict import VERDICT_REPRO_MISMATCH, is_confirmed
 
 STATE_DRAFT = "draft"
 STATE_READY = "ready"
@@ -54,6 +61,11 @@ def blocking_items(readiness_items: Optional[List[Dict[str, Any]]]) -> List[Dict
     ]
 
 
+def _same_script(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Rows whose runs were of THIS trace's reproduction (not a repro_mismatch)."""
+    return [r for r in rows if r.get("verdict") != VERDICT_REPRO_MISMATCH]
+
+
 def derive_execution_state(
     readiness_items: Optional[List[Dict[str, Any]]] = None,
     *,
@@ -72,13 +84,14 @@ def derive_execution_state(
     later config change silently un-prove a measurement that happened.
     """
     rows = verifications or []
-    if any(r.get("verdict") == STATE_CONFIRMED_FIXED for r in rows):
+    if any(is_confirmed(r.get("verdict")) for r in rows):
         return STATE_CONFIRMED_FIXED
 
     red_measured = (frozen or {}).get("red_verdict") == "reproduced"
     # pre_passed False means the pre-fix run genuinely FAILED — the red half is real.
-    # A missing pre_passed is not evidence of anything.
-    red_reported = any(r.get("pre_passed") is False for r in rows)
+    # A missing pre_passed is not evidence of anything, and neither is a run of a
+    # different script (repro_mismatch).
+    red_reported = any(r.get("pre_passed") is False for r in _same_script(rows))
     if red_measured or red_reported:
         return STATE_REPRODUCED
 
@@ -121,8 +134,8 @@ def execution_summary(
             for b in blockers
         ],
         "red_ran": (frozen or {}).get("red_verdict") == "reproduced"
-        or any(r.get("pre_passed") is False for r in rows),
-        "green_ran": any(r.get("post_passed") is True for r in rows),
+        or any(r.get("pre_passed") is False for r in _same_script(rows)),
+        "green_ran": any(r.get("post_passed") is True for r in _same_script(rows)),
         "frozen": bool(frozen),
         "frozen_red_verdict": (frozen or {}).get("red_verdict"),
         # 'measured' means StepStitch ran it; 'asserted' means a caller reported it.

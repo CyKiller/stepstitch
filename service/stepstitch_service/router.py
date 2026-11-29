@@ -9,6 +9,7 @@ Operator reads = admin only, and every read emits an audit event.
 """
 from __future__ import annotations
 
+import hashlib
 import inspect
 import json
 import logging
@@ -58,6 +59,7 @@ from .verification.verdict import (
     ALL_VERDICTS,
     VERDICT_CONFIRMED_FIXED,
     derive_verdict,
+    referee_verdict,
 )
 
 logger = logging.getLogger("stepstitch")
@@ -169,6 +171,46 @@ class VerifyPayload(BaseModel):
     # abbreviated SHA would name nothing verifiable.
     base_commit: Optional[str] = None
     fixed_commit: Optional[str] = None
+    # The CI referee (verification/verdict.py::referee_verdict). Optional so an older
+    # workflow still gets a 200 — but without all three a red->green is recorded as
+    # unverified_template, never confirmed_fixed.
+    #   script_sha256       sha256 of the spec CI actually ran (it checked it against the
+    #                       X-StepStitch-Script-SHA256 header of GET /playwright)
+    #   changed_test_paths  test / test-config / CI files the fix changed (git diff base...fix)
+    #   template_version    the generated workflow's version (github_bridge/workflow.py)
+    script_sha256: Optional[str] = None
+    changed_test_paths: Optional[List[str]] = Field(default=None, max_length=1000)
+    template_version: Optional[int] = Field(default=None, ge=1, le=10_000)
+
+    @field_validator("script_sha256")
+    @classmethod
+    def _sha256_hex(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return v
+        v = v.strip().lower()
+        if v.startswith("sha256:"):
+            v = v[len("sha256:"):]
+        if not v:
+            return None
+        if not re.fullmatch(r"[0-9a-f]{64}", v):
+            raise ValueError("script_sha256 must be a 64-hex sha256 digest")
+        return v
+
+    @field_validator("changed_test_paths")
+    @classmethod
+    def _bounded_paths(cls, v: Optional[List[str]]) -> Optional[List[str]]:
+        # Repository-relative paths, reported by CI. Bounded so a report cannot become an
+        # arbitrary blob; empty entries (a trailing newline in a shell list) are dropped.
+        if v is None:
+            return v
+        out = []
+        for p in v:
+            if len(p) > 1024:
+                raise ValueError("changed_test_paths entries must be at most 1024 chars")
+            p = p.strip()
+            if p:
+                out.append(p)
+        return out
 
     @field_validator("run_url")
     @classmethod
@@ -195,6 +237,15 @@ class VerifyPayload(BaseModel):
         if not re.fullmatch(r"[0-9a-f]{40}", v):
             raise ValueError("commit must be a full 40-hex git commit id")
         return v
+
+
+# GET /session/{id}/playwright pins the spec it serves with this header (see post_verify).
+SCRIPT_SHA256_HEADER = "X-StepStitch-Script-SHA256"
+
+
+def _script_sha256(code: str) -> str:
+    """sha256 of a compiled spec's exact bytes as served and as CI writes it (UTF-8)."""
+    return hashlib.sha256(code.encode("utf-8")).hexdigest()
 
 
 def _actor_id(actor: Any) -> str:
@@ -917,10 +968,29 @@ def create_stepstitch_router(
         )
         if not row:
             raise HTTPException(status_code=404, detail="Trace not found")
-        verdict = derive_verdict(payload.pre_passed, payload.post_passed)
+        footsteps = _loads(row[0])
+        outcome = derive_verdict(payload.pre_passed, payload.post_passed)
+        # The CI referee: recompile the reproduction NOW and compare its hash with the one
+        # CI says it ran. Compilation is deterministic for a stored trace and its project
+        # config, so a different hash means CI ran a different spec (or the config changed
+        # since CI fetched it — either way the run is not about this reproduction).
+        expected_sha = _script_sha256(await _compile(trace_id, footsteps))
+        verdict = referee_verdict(
+            outcome,
+            expected_script_sha256=expected_sha,
+            script_sha256=payload.script_sha256,
+            changed_test_paths=payload.changed_test_paths,
+            template_version=payload.template_version,
+        )
+        referee = {
+            "outcome_verdict": outcome,
+            "expected_script_sha256": expected_sha,
+            "script_sha256": payload.script_sha256,
+            "changed_test_paths": payload.changed_test_paths,
+            "template_version": payload.template_version,
+        }
         # Fix Memory: persist the trace's structural fingerprint now, while the body still
         # exists, so a confirmed fix stays matchable after the body is purged. structural.
-        footsteps = _loads(row[0])
         summary = build_trace_summary(trace_id, footsteps, project_id=row[1])
         fp_json = json.dumps(fix_fingerprint(summary.as_dict(), footsteps))
         await execute(
@@ -936,9 +1006,17 @@ def create_stepstitch_router(
                 datetime.now(timezone.utc),
             ),
         )
+        # The verification table has no column for the referee fields (adding one is a
+        # migration), so the audit row is where they are kept: what CI claimed, what
+        # StepStitch expected, and the outcome before the referee ruled.
         await _audit("stepstitch.verify", _actor_id(admin), {
             "trace_id": trace_id, "verdict": verdict, "fix_ref": payload.fix_ref,
-            "fixed_commit": payload.fixed_commit,
+            "fixed_commit": payload.fixed_commit, **referee,
+            # Bounded in the audit trail: the first 50 paths and the true count.
+            "changed_test_paths": (payload.changed_test_paths[:50]
+                                   if payload.changed_test_paths is not None else None),
+            "changed_test_path_count": (len(payload.changed_test_paths)
+                                        if payload.changed_test_paths is not None else None),
         })
         return {
             "status": "ok", "trace_id": trace_id, "verdict": verdict,
@@ -947,6 +1025,7 @@ def create_stepstitch_router(
             "base_commit": payload.base_commit, "fixed_commit": payload.fixed_commit,
             "evidence_grade": derive_grade(measured_by_stepstitch=False),
             "evidence_detail": GRADE_MEANING[ASSERTED],
+            "referee": referee,
         }
 
     @router.get("/session/{trace_id}/verifications")
@@ -1420,7 +1499,7 @@ def create_stepstitch_router(
     async def get_compiled_repro(
         trace_id: str,
         admin: Any = Depends(require_admin),
-    ) -> Dict[str, Any]:
+    ) -> JSONResponse:
         row = await fetchone(
             "SELECT footsteps FROM stepstitch_traces WHERE id = ?",
             (trace_id,),
@@ -1430,7 +1509,12 @@ def create_stepstitch_router(
         await _audit("stepstitch.compile", _actor_id(admin), {"trace_id": trace_id})
         footsteps = _loads(row[0])
         code = await _compile(trace_id, footsteps)
-        return {"status": "ok", "trace_id": trace_id, "playwright_code": code}
+        # The pin CI checks before running anything: sha256 of the spec's exact UTF-8
+        # bytes (the file CI writes). /verify recompiles and compares against this.
+        return JSONResponse(
+            content={"status": "ok", "trace_id": trace_id, "playwright_code": code},
+            headers={SCRIPT_SHA256_HEADER: _script_sha256(code)},
+        )
 
     @router.get("/session/{trace_id}/playwright/download")
     async def download_compiled_repro(
@@ -1449,7 +1533,8 @@ def create_stepstitch_router(
         return PlainTextResponse(
             content=code,
             media_type="text/plain; charset=utf-8",
-            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+            headers={"Content-Disposition": f'attachment; filename="{filename}"',
+                     SCRIPT_SHA256_HEADER: _script_sha256(code)},
         )
 
     @router.delete("/session/by-user/{target_user_id}")

@@ -7,6 +7,14 @@ from stepstitch_service import create_stepstitch_router, generate_playwright_tes
 _PFX = "/api/stepstitch/v1"
 
 
+def _refereed(client, tid):
+    """The CI referee fields a template-v2 workflow sends (verification/verdict.py):
+    the pinned spec's hash, no changed test paths, the template version. Without them a
+    red->green is recorded as unverified_template, never confirmed_fixed."""
+    sha = client.get(f"{_PFX}/session/{tid}/playwright").headers["X-StepStitch-Script-SHA256"]
+    return {"script_sha256": sha, "changed_test_paths": [], "template_version": 2}
+
+
 class _DB:
     def __init__(self):
         self.traces = {}
@@ -81,7 +89,8 @@ def test_verify_red_then_green_is_confirmed_and_audited():
     client, db = _build()
     tid = _ingest(client)
     r = client.post(f"{_PFX}/session/{tid}/verify",
-                    json={"pre_passed": False, "post_passed": True, "fix_ref": "PR#9"})
+                    json={"pre_passed": False, "post_passed": True, "fix_ref": "PR#9",
+                          **_refereed(client, tid)})
     assert r.status_code == 200
     assert r.json()["verdict"] == "confirmed_fixed"
     assert any(a[0] == "stepstitch.verify" for a in db.audits)
@@ -98,7 +107,7 @@ def test_verifications_list_for_trace():
     client, _ = _build()
     tid = _ingest(client)
     client.post(f"{_PFX}/session/{tid}/verify",
-                json={"pre_passed": False, "post_passed": True})
+                json={"pre_passed": False, "post_passed": True, **_refereed(client, tid)})
     r = client.get(f"{_PFX}/session/{tid}/verifications")
     assert r.status_code == 200
     items = r.json()["verifications"]
@@ -109,7 +118,7 @@ def test_corpus_lists_only_confirmed_fixed_by_default():
     client, _ = _build()
     tid = _ingest(client)
     client.post(f"{_PFX}/session/{tid}/verify",
-                json={"pre_passed": False, "post_passed": True})
+                json={"pre_passed": False, "post_passed": True, **_refereed(client, tid)})
     client.post(f"{_PFX}/session/{tid}/verify",
                 json={"pre_passed": False, "post_passed": False})
     r = client.get(f"{_PFX}/corpus")
