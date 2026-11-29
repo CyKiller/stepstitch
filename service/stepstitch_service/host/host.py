@@ -894,7 +894,7 @@ def build_app(
             # The held-out test judges only a visible pass, under the same pins: its own
             # frozen bytes and the frozen envelope.
             held = None
-            if verdict.verdict == FIXED and held_armed:
+            if verdict.verdict == FIXED and held_armed and isinstance(held_script, str):
                 try:
                     held = await asyncio.to_thread(
                         run_reproduction,
