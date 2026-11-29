@@ -4,6 +4,24 @@ All notable changes to StepStitch are recorded here. Versions are repo-wide tags
 SDK (`@stepstitch/tracker`) and the backend (`stepstitch_service`) are versioned in
 lockstep per `RELEASE.md`.
 
+## [0.14.0](https://github.com/CyKiller/stepstitch/compare/v0.13.0...v0.14.0) (2026-11-29)
+
+
+### Features
+
+* **ingest:** bound what a report can cost — size, field and rate limits ([960976e](https://github.com/CyKiller/stepstitch/commit/960976e778e6df1b7973fb489638bcc9ffa745bc))
+* **referee:** five unanimous runs and a held-out test no agent sees ([831b16f](https://github.com/CyKiller/stepstitch/commit/831b16f9f051e95329ed58a58631c798282ec094))
+* **referee:** schema for run counts and a held-out test (migration 0012) ([23b4e68](https://github.com/CyKiller/stepstitch/commit/23b4e68cd924513fe47814f596856e24bea999c1))
+* **verify:** the CI verification path can no longer be gamed by the fixing agent ([cd6120b](https://github.com/CyKiller/stepstitch/commit/cd6120b2bc651b5d406ce62164fadfc340a05c89))
+
+
+### Bug Fixes
+
+* **ci:** release-please waits for the tag before drafting the next release ([7550ae4](https://github.com/CyKiller/stepstitch/commit/7550ae4231c206a6e71c74825646a7481c63e08e))
+* **privacy:** refusals and selectors carry no paths or record data ([c65391c](https://github.com/CyKiller/stepstitch/commit/c65391c7ca9b5833da9fc6b12b002f4194fff26b))
+* **referee:** narrow the held-out script type for mypy ([c5f1042](https://github.com/CyKiller/stepstitch/commit/c5f1042eb3372eca5ccf5e0feb51ec7cc0908ff3))
+* **runner:** reproductions launch on Windows ([434ebc5](https://github.com/CyKiller/stepstitch/commit/434ebc5c7082bceb01483258e173893faa48e8de))
+
 ## [0.13.0](https://github.com/CyKiller/stepstitch/compare/v0.12.0...v0.13.0) (2026-11-27)
 
 
