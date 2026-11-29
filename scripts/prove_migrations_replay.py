@@ -37,11 +37,15 @@ import sys
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
-EXPECTED_HEAD = "0010"
+EXPECTED_HEAD = "0012"
 ENVELOPE_COLUMNS = ("execution_envelope_sha256", "execution_envelope_json")
 # 0010's FixProof bindings — asserted post-replay like the envelope columns, so the
 # proof checks the migration DID something, not merely that the version stamp moved.
 FIXPROOF_COLUMNS = ("base_commit", "fixed_commit", "verified_by")
+# 0012: the referee's run counts and its held-out test, on both tables.
+REFEREE_FROZEN_COLUMNS = ("red_runs", "red_failures", "held_out_script", "held_out_sha256",
+                          "held_out_red_verdict")
+REFEREE_VERIFIED_COLUMNS = ("runs", "runs_passed", "held_out_result")
 REPO = Path(__file__).resolve().parent.parent
 
 # Lowercase letters, digits, underscores; well under Postgres's 63-byte identifier limit.
@@ -171,6 +175,10 @@ def main() -> None:
                 if missing:
                     raise ProofFailure(f"frozen-envelope columns missing: {missing}")
                 print("  ok   both frozen-envelope columns present")
+                missing = [c for c in REFEREE_FROZEN_COLUMNS if c not in columns]
+                if missing:
+                    raise ProofFailure(f"referee freeze columns missing: {missing}")
+                print("  ok   referee freeze columns present")
 
                 cur.execute(
                     "SELECT column_name FROM information_schema.columns "
@@ -180,6 +188,10 @@ def main() -> None:
                 if missing:
                     raise ProofFailure(f"fixproof binding columns missing: {missing}")
                 print("  ok   all three fixproof binding columns present")
+                missing = [c for c in REFEREE_VERIFIED_COLUMNS if c not in columns]
+                if missing:
+                    raise ProofFailure(f"referee verification columns missing: {missing}")
+                print("  ok   referee verification columns present")
 
             # Replaying a second time must change nothing and break nothing.
             upgrade("alembic upgrade head a second time (idempotency)")

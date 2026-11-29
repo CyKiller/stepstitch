@@ -64,6 +64,11 @@ CREATE TABLE IF NOT EXISTS stepstitch_verifications (
     base_commit  TEXT,
     fixed_commit TEXT,
     verified_by  TEXT,
+    -- The referee (migration 0012): how many runs the verification made, how many passed,
+    -- and what the held-out test said (passed / failed / not_applicable). NULL before 0012.
+    runs         INTEGER,
+    runs_passed  INTEGER,
+    held_out_result TEXT,
     created_at   TIMESTAMPTZ NOT NULL
 );
 CREATE INDEX IF NOT EXISTS ix_stepstitch_verif_trace   ON stepstitch_verifications (trace_id);
@@ -103,7 +108,16 @@ CREATE TABLE IF NOT EXISTS stepstitch_frozen_repros (
     -- enforced) rather than refusing. The JSON is the full envelope record so a refusal
     -- can say WHICH field moved; it holds settings, a browser build and env var NAMES.
     execution_envelope_sha256 TEXT,
-    execution_envelope_json   TEXT
+    execution_envelope_json   TEXT,
+    -- The referee (migration 0012). How many runs the freeze made and how many went red:
+    -- a reproduction is ready for an agent only when every run did. And a held-out test,
+    -- the same steps under a stricter oracle, frozen here and never served to an agent.
+    -- NULL on rows frozen before 0012; those degrade to "not measured", never refuse.
+    red_runs     INTEGER,
+    red_failures INTEGER,
+    held_out_script      TEXT,
+    held_out_sha256      TEXT,
+    held_out_red_verdict TEXT
 );
 CREATE INDEX IF NOT EXISTS ix_stepstitch_frozen_sha ON stepstitch_frozen_repros (sha256);
 
