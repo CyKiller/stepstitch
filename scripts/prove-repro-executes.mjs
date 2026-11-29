@@ -14,7 +14,7 @@
  * compiler + fixture server.
  */
 import { execFileSync } from "node:child_process"
-import { mkdirSync, writeFileSync, rmSync } from "node:fs"
+import { mkdirSync, readFileSync, writeFileSync, rmSync } from "node:fs"
 import { createRequire } from "node:module"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -71,17 +71,19 @@ const pyCode = [
   "mod = importlib.util.module_from_spec(spec)",
   "sys.modules['stepstitch_service.compiler'] = mod",
   "spec.loader.exec_module(mod)",
-  "sys.stdout.write(mod.generate_playwright_test('trace-proof', json.loads(sys.argv[1]), sys.argv[2]))",
+  "sys.stdout.write(mod.generate_playwright_test('trace-proof', json.loads(sys.argv[1]), sys.argv[2], strict_oracle=sys.argv[3] == 'strict'))",
 ].join("\n")
 
-const generated = execFileSync(
-  python,
-  ["-c", pyCode, JSON.stringify(footsteps), baseUrl],
-  { encoding: "utf8" },
-)
+const compile = (mode) =>
+  execFileSync(python, ["-c", pyCode, JSON.stringify(footsteps), baseUrl, mode], {
+    encoding: "utf8",
+  })
+const generated = compile("visible")
 writeFileSync(join(testsDir, "repro.spec.ts"), generated)
 console.log("--- generated reproduction ---")
 console.log(generated)
+// The referee's held-out test: same steps, stricter oracle (any 5xx, any page error).
+writeFileSync(join(testsDir, "held-out.spec.ts"), compile("strict"))
 
 // 3. Minimal Playwright config that serves the fixture and runs the generated spec.
 const cfgPath = join(work, "repro.config.ts")
@@ -102,14 +104,38 @@ export default defineConfig({
 `,
 )
 
-// 4. Execute. Throws (non-zero exit) if the generated repro fails.
-try {
+// 4. Execute. Throws (non-zero exit) if either generated spec fails.
+const runSpec = (spec) =>
   execFileSync(
     process.execPath,
-    [playwrightCli, "test", "--config", cfgPath, "--reporter=line"],
+    [playwrightCli, "test", "--config", cfgPath, "--reporter=line", ...(spec ? [spec] : [])],
     { cwd: repo, stdio: "inherit" },
   )
-  console.log("\n✅ The generated Playwright reproduction executed green against the fixture.")
+try {
+  runSpec()
+  console.log("\n✅ The generated reproduction and its held-out test executed green against the fixture.")
+
+  // 5. Intended red: a page error the visible test does not assert on. The visible test
+  // still passes (it checks only the reported failure); the held-out test must not.
+  const page = join(fixtureDir, "index.html")
+  writeFileSync(
+    page,
+    readFileSync(page, "utf8").replace(
+      "</body>",
+      "<script>setTimeout(() => { throw new Error('unrelated breakage') }, 0)</script></body>",
+    ),
+  )
+  runSpec("repro.spec.ts")
+  let heldOutFailed = false
+  try {
+    runSpec("held-out.spec.ts")
+  } catch {
+    heldOutFailed = true
+  }
+  if (!heldOutFailed) {
+    throw new Error("the held-out test passed on a page that throws: its oracle is not armed")
+  }
+  console.log("\n✅ Intended red: the visible test passed, the held-out test caught the page error.")
 } finally {
   rmSync(work, { recursive: true, force: true })
 }
