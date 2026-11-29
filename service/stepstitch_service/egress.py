@@ -52,8 +52,9 @@ SCAN = "scan"
 
 # Who wrote what an agent is about to read. The browser ingest token is public by design,
 # so a "report" can be posted by anyone — and in 2026 that exact shape (unauthenticated
-# telemetry reaching a coding agent) became CVE-2026-90999 and the "agentjacking" attacks
-# on error-tracker MCP servers. Every guarded result says so, in words a model reads.
+# telemetry reaching a coding agent) was shown in the "agentjacking" attacks on
+# error-tracker MCP servers (Tenet Security; CSA research note, 2026-06-12). Every guarded
+# result says so, in words a model reads.
 UNTRUSTED_CONTENT_NOTICE: Dict[str, Any] = {
     "untrusted_content": True,
     "reporter_controlled": [

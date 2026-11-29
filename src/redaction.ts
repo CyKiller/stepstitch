@@ -76,16 +76,36 @@ function cssEscape(value: string): string {
 }
 
 /**
+ * True when an element id looks rendered from a record rather than written by a developer:
+ * a run of 4+ digits (account, user or order numbers), an email, a UUID, or a long hex
+ * run. Such an id would carry the customer's data into the report, so it is never used.
+ */
+export function idCarriesData(id: string): boolean {
+  return (
+    /\d{4,}/.test(id) ||
+    id.includes("@") ||
+    /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i.test(id) ||
+    /[0-9a-f]{16,}/i.test(id)
+  )
+}
+
+/** The element's id when it is safe to put in a selector, else null. */
+function safeId(el: Element): string | null {
+  return el.id && !idCarriesData(el.id) ? el.id : null
+}
+
+/**
  * Build a stable, structural selector. Preference order:
  *   1. data-testid (test-stable, author-controlled, non-PII by convention)
- *   2. id
- *   3. tag + :nth-of-type path from the nearest id/testid ancestor or root
+ *   2. id, unless it carries data (see idCarriesData)
+ *   3. tag + :nth-of-type path from the nearest safe id/testid ancestor or root
  * Never emits class names or attribute *values* that could carry PII.
  */
 export function buildSelector(el: Element): string {
   const testId = el.getAttribute("data-testid")
   if (testId) return `[data-testid="${cssEscape(testId)}"]`
-  if (el.id) return `#${cssEscape(el.id)}`
+  const id = safeId(el)
+  if (id) return `#${cssEscape(id)}`
 
   const path: string[] = []
   let node: Element | null = el
@@ -96,8 +116,9 @@ export function buildSelector(el: Element): string {
       path.unshift(`[data-testid="${cssEscape(anchorTestId)}"]`)
       break
     }
-    if (node.id) {
-      path.unshift(`#${cssEscape(node.id)}`)
+    const anchorId = safeId(node)
+    if (anchorId) {
+      path.unshift(`#${cssEscape(anchorId)}`)
       break
     }
     const parent: Element | null = node.parentElement

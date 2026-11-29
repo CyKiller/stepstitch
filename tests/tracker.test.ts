@@ -139,6 +139,39 @@ describe("selector + route shaping", () => {
     expect(buildSelector(doc.getElementById("go")!)).toBe("#go")
   })
 
+  it("never puts an id that carries data into a selector", () => {
+    // Ids like these are rendered from records (an account number, a user, an email):
+    // the selector would carry the customer's data into the report.
+    const host = doc.createElement("section")
+    host.innerHTML =
+      '<ul id="txn-list"><li><button id="account-8675309">a</button></li>' +
+      '<li><button id="row-jane@example.test">b</button></li>' +
+      '<li><button id="u-550e8400-e29b-41d4-a716-446655440000">c</button></li>' +
+      '<li><button id="t-9f86d081884c7d659a2feaa0">d</button></li></ul>' +
+      '<div id="customer-48213"><button>e</button></div>'
+    doc.body.appendChild(host)
+    try {
+      for (const id of [
+        "account-8675309",
+        "row-jane@example.test",
+        "u-550e8400-e29b-41d4-a716-446655440000",
+        "t-9f86d081884c7d659a2feaa0",
+      ]) {
+        const sel = buildSelector(doc.getElementById(id)!)
+        expect(sel).not.toContain(id)
+        expect(sel.startsWith("#txn-list > ")).toBe(true)
+        expect(doc.querySelector(sel)).toBe(doc.getElementById(id))
+      }
+      // A data-carrying ancestor id is not used as an anchor either.
+      const inner = doc.getElementById("customer-48213")!.querySelector("button")!
+      expect(buildSelector(inner)).not.toContain("48213")
+      // Ordinary ids still win: short numbers are layout, not records.
+      expect(buildSelector(doc.getElementById("txn-list")!)).toBe("#txn-list")
+    } finally {
+      host.remove()
+    }
+  })
+
   it("templates ID-like segments and drops query strings", () => {
     expect(routeTemplate("/accounts/8675309?ssn=1")).toBe("/accounts/:id")
     expect(routeTemplate("/u/550e8400-e29b-41d4-a716-446655440000")).toBe("/u/:id")

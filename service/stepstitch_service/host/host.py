@@ -616,7 +616,7 @@ def build_app(
         @app.post("/admin/session/{trace_id}/reproduce")
         async def reproduce_locally(trace_id: str, req: ReproduceRequest,
                                     admin: Any = Depends(require_admin)) -> dict:
-            from ..runner import RunnerError, run_reproduction
+            from ..runner import RunnerError, refusal_detail, run_reproduction
 
             row = await fetchone(
                 "SELECT footsteps FROM stepstitch_traces WHERE id = ?", (trace_id,))
@@ -638,7 +638,7 @@ def build_app(
                 )
             except (RunnerError, EnvelopeMismatch) as exc:
                 # A refusal is an answer, not a server fault: say what and why.
-                return {"status": "refused", "detail": str(exc)}
+                return {"status": "refused", "detail": refusal_detail(exc)}
             payload = result.as_dict()
             payload["status"] = "ok"
             return payload
@@ -686,7 +686,7 @@ def build_app(
             stores what it observed — the verdict is never taken on trust later.
             """
             from ..fixcheck import failure_signature
-            from ..runner import REPRODUCED, RunnerError, run_reproduction
+            from ..runner import REPRODUCED, RunnerError, refusal_detail, run_reproduction
 
             row = await fetchone(
                 "SELECT footsteps FROM stepstitch_traces WHERE id = ?", (trace_id,))
@@ -708,7 +708,7 @@ def build_app(
                     diagnostics=True,
                 )
             except (RunnerError, EnvelopeMismatch) as exc:
-                return {"status": "refused", "detail": str(exc)}
+                return {"status": "refused", "detail": refusal_detail(exc)}
 
             if red.verdict == "needs_setup":
                 # Nothing ran, so there is nothing to freeze. Writing this row would
@@ -768,7 +768,7 @@ def build_app(
                              admin: Any = Depends(require_admin)) -> dict:
             """Rerun the frozen reproduction after a change and say what was observed."""
             from ..fixcheck import FIXED, UNABLE_TO_VERIFY, derive_fix_verdict
-            from ..runner import RunnerError, run_reproduction
+            from ..runner import RunnerError, refusal_detail, run_reproduction
 
             # The envelope column is selected defensively: a host that has not migrated
             # yet answers the four-column shape, and verification must not break on it.
@@ -821,7 +821,7 @@ def build_app(
                     runs=req.runs, timeout_seconds=req.timeout_seconds,
                 )
             except (RunnerError, EnvelopeMismatch) as exc:
-                return {"status": "refused", "detail": str(exc)}
+                return {"status": "refused", "detail": refusal_detail(exc)}
 
             verdict = derive_fix_verdict(red_verdict=red_verdict,
                                          red_signature=red_signature, after=after,

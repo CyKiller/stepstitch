@@ -161,7 +161,14 @@ class ExecutionEnvelope:
 
 
 class EnvelopeMismatch(Exception):
-    """The run would not be comparable to the frozen one. A refusal, not a warning."""
+    """The run would not be comparable to the frozen one. A refusal, not a warning.
+
+    ``detail`` is the authored refusal a caller may be shown (``runner.refusal_detail``).
+    """
+
+    def __init__(self, detail: str) -> None:
+        super().__init__(detail)
+        self.detail = detail
 
 
 def _record_may_explain(expected_sha256: str, expected_record: Any,

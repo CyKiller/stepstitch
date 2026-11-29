@@ -311,6 +311,15 @@ def clear_advisory_detectors() -> None:
     _ADVISORY_DETECTORS.clear()
 
 
+def redact_paths(text: str) -> str:
+    """Replace every filesystem path in ``text`` with ``[redacted:path]``.
+
+    Narrower than :func:`redact_text`: URLs, hashes and identifiers stay, because the
+    callers (refusals shown to operators and agents) need them to be useful.
+    """
+    return _PATH.sub("[redacted:path]", text)
+
+
 def redact_secrets(text: str, fired: Optional[Callable[[str], None]] = None) -> str:
     """Redact credentials and encoded payloads only — the first pass of ``redact_text``.
 
