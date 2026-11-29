@@ -140,8 +140,8 @@ def _private_sets() -> Optional[Tuple[Set[str], Set[str]]]:
 
 def check_local() -> List[str]:
     findings: List[str] = []
-    worktrees = [line[len("worktree "):] for line in git("worktree", "list", "--porcelain").splitlines()
-                 if line.startswith("worktree ")]
+    porcelain = git("worktree", "list", "--porcelain").splitlines()
+    worktrees = [line[len("worktree "):] for line in porcelain if line.startswith("worktree ")]
     extra = worktrees[1:]
     if len(extra) > MAX_WORKTREES:
         findings.append(f"{len(extra)} worktrees (limit {MAX_WORKTREES}): "
@@ -172,7 +172,8 @@ def check_remote() -> List[str]:
     base = f"{PUBLIC_REMOTE}/{MAIN}"
     now = time.time()
     fmt = "%(refname:short)\t%(committerdate:unix)"
-    for line in git("for-each-ref", f"refs/remotes/{PUBLIC_REMOTE}", f"--format={fmt}").splitlines():
+    refs = git("for-each-ref", f"refs/remotes/{PUBLIC_REMOTE}", f"--format={fmt}")
+    for line in refs.splitlines():
         ref, stamp = line.split("\t")
         if "/" not in ref:
             continue  # origin/HEAD, which for-each-ref shortens to plain "origin"

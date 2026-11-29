@@ -87,6 +87,9 @@ The adapter framework (`integrations/base.py`) is the only public extension seam
 - [ ] Privacy invariant preserved; `tests/redaction-proof.test.ts` + `test_compliance.py` green
 - [ ] Docs updated if behavior or claims changed
 - [ ] Conventional Commit title (e.g. `feat:`, `fix:`, `docs:`) so release-please can version
+- [ ] `python scripts/workspace_hygiene.py` is clean, or each finding is explained (no branch
+      pushed without a PR, no merged leftovers). Maintainers with the private remote install
+      its push guard once: `python scripts/workspace_hygiene.py install-hook`.
 
 ## Reporting security issues
 
