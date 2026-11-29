@@ -10,7 +10,12 @@ from unittest.mock import patch
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from stepstitch_service.diagnostics import EnvelopeMismatch
-from stepstitch_service.runner import ReproductionResult, RunAttempt, RunnerError
+from stepstitch_service.runner import (
+    REFEREE_RUNS,
+    ReproductionResult,
+    RunAttempt,
+    RunnerError,
+)
 
 from server.audit import make_db_audit
 from server.auth import build_auth
@@ -59,8 +64,10 @@ def _result(verdict, *, transcript="", passed=None, sha="a" * 64, envelope_sha="
         passed = verdict == "not_reproduced"
     return ReproductionResult(
         verdict=verdict, session_id="s", script_sha256=sha,
-        runs=[RunAttempt(index=0, exit_code=0 if passed else 1, passed=passed,
-                         timed_out=False, duration_seconds=1.0, transcript=transcript)],
+        # The runner's real shape at freeze and verify-fix: REFEREE_RUNS attempts.
+        runs=[RunAttempt(index=i, exit_code=0 if passed else 1, passed=passed,
+                         timed_out=False, duration_seconds=1.0, transcript=transcript)
+              for i in range(REFEREE_RUNS)],
         detail=f"runner said {verdict}",
         execution_envelope_sha256=envelope_sha,
         # A realistic full as_dict() shape, not a two-key stub: the stored record is now
@@ -136,7 +143,8 @@ def test_verification_reruns_the_frozen_bytes_not_a_fresh_compile(tmp_path):
                    return_value=_result("not_reproduced", sha=frozen_sha)) as run:
             body = client.post(f"/admin/session/{trace}/verify-fix", json={},
                                headers=_admin()).json()
-        kwargs = run.call_args.kwargs
+        # The first run is the visible test; the held-out test (if armed) runs after it.
+        kwargs = run.call_args_list[0].kwargs
         assert kwargs["script"] == stored_script
         assert kwargs["expected_sha256"] == frozen_sha   # the runner enforces it again
         assert body["verdict"] == "fixed"

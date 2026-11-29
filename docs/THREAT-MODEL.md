@@ -50,6 +50,7 @@ MCP/agent surface, the optional governed direct-write, and the reference ingest 
 | **Denial of service** | Capture flood / incident | Org-wide kill switch (`capture_enabled` → 503, fail-safe on error) | `router.py`, `test_router_smoke.py` |
 | DoS | Duplicate writes on retry storms | Idempotency key + durable store dedupe | `delivery/base.py`, `test_delivery_clients.py` |
 | **Tampering** (supply chain) | Compromised SDK bundle | Zero runtime deps, SBOM, SRI, signed provenance release | `RELEASE.md`, `sbom.cdx.json`, CodeQL/audit CI |
+| Tampering (fix verification) | A fixing agent games the test that judges it: edits the test, gets lucky on a flaky run, or satisfies the visible assertions without fixing the flow | The local referee reruns the frozen bytes (hash-checked) under the frozen envelope; freeze and verify-fix run at least 5 times and only a unanimous result counts; a held-out test (same steps, stricter oracle: any 5xx or uncaught page error) is frozen beside it, never served to an agent, and must also pass (`held_out_failed` otherwise). Run counts and the held-out result are bound into the FixProof. | `runner.REFEREE_RUNS`, `fixcheck.judge_held_out`, `test_referee.py`, `test_referee_host.py` |
 
 ## Assumptions / host responsibilities (residual risk)
 

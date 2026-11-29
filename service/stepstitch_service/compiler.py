@@ -115,8 +115,16 @@ def generate_playwright_test(
     footsteps: List[Dict[str, Any]],
     base_url: str = DEFAULT_BASE_URL,
     config: Optional[ReproConfig] = None,
+    strict_oracle: bool = False,
 ) -> str:
     """Compile footsteps into Playwright TS.
+
+    ``strict_oracle`` compiles the referee's HELD-OUT test: the same steps and assertions,
+    plus a check that no response in the whole flow was a server error and no uncaught page
+    error happened anywhere. It is frozen beside the visible test and never served to an
+    agent, so a change that satisfies the visible assertions without fixing the flow (the
+    exception renamed, the failure moved to another endpoint) still fails it. It collects
+    numbers only, never URLs or messages.
 
     ``config`` is the project's reproduction settings (see ``repro_config``). It supplies the
     things a structural trace cannot know: the real base URL, concrete values for templated
@@ -202,6 +210,17 @@ def generate_playwright_test(
             "  // message alone made every exception assertion vacuously true.",
             "  const pageErrors: string[] = [];",
             "  page.on('pageerror', (e) => pageErrors.push(`${e.name}: ${e.message}`));",
+            "",
+        ]
+
+    if strict_oracle:
+        lines += [
+            "  // HELD-OUT ORACLE: the flow as a whole, not only the reported failure.",
+            "  const heldOutServerErrors: number[] = [];",
+            "  let heldOutPageErrors = 0;",
+            "  page.on('response', (r) => { if (r.status() >= 500) "
+            "heldOutServerErrors.push(r.status()); });",
+            "  page.on('pageerror', () => { heldOutPageErrors += 1; });",
             "",
         ]
 
@@ -355,5 +374,13 @@ def generate_playwright_test(
         )
         lines.append("  // true regression test.")
 
+    if strict_oracle:
+        lines += [
+            "",
+            "  // HELD-OUT ORACLE: let in-flight responses land, then judge the whole flow.",
+            "  await page.waitForLoadState('networkidle', { timeout: 5000 }).catch(() => {});",
+            "  expect(heldOutServerErrors, 'no server error anywhere in the flow').toEqual([]);",
+            "  expect(heldOutPageErrors, 'no uncaught page error anywhere in the flow').toBe(0);",
+        ]
     lines.append("});")
     return "\n".join(lines) + "\n"

@@ -2501,15 +2501,17 @@ DASHBOARD_HTML = r"""<!doctype html>
 
   // The model's-eye view: the literal payload an agent receives. This is the one place raw JSON
   // is the right rendering — the bytes ARE the claim.
-  // The four answers a fix can get. Wording matches the CLI and the API exactly, so an
+  // The five answers a fix can get. Wording matches the CLI and the API exactly, so an
   // operator reading the console and an agent reading the packet see the same verdicts.
   var FIX_VERDICTS = {
     fixed: { label: "Fixed", tone: "ok",
-      plain: "Measured failing before the change, passing after — same frozen test." },
+      plain: "Failed in every run before the change, passed in every run after — same frozen test, and the held-out check agreed." },
     still_failing: { label: "Still failing", tone: "bad",
       plain: "The same failure, in the same way." },
     different_failure: { label: "Different failure", tone: "warn",
       plain: "It still fails, but not how it failed before — the change moved the problem." },
+    held_out_failed: { label: "Held-out check failed", tone: "bad",
+      plain: "The visible test passes, but a stricter hidden check of the same steps does not — the change satisfied the test without fixing the flow. Not a fix." },
     unable_to_verify: { label: "Unable to verify", tone: "warn",
       plain: "No reliable answer. Not a fix." }
   };

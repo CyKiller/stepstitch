@@ -115,6 +115,7 @@ def build_fixproof_statement(
     evidence_grade: str,
     issued_at: str,
     sdk_build: Optional[str] = None,
+    referee: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Assemble the in-toto statement. Pure: every input is passed in, nothing is read.
 
@@ -177,6 +178,11 @@ def build_fixproof_statement(
         "scope": "this reported failure, under this frozen test and envelope — "
                  "not a claim of overall program correctness",
     }
+    if referee is not None:
+        # How much evidence the verdict rests on: runs at freeze and at verification, and
+        # what the held-out test said. Absent for verifications made before the referee
+        # counted, so those proofs stay byte-identical rather than claiming zeros.
+        predicate["referee"] = dict(referee)
     return {
         "_type": STATEMENT_TYPE,
         "subject": [{"name": subject_name, "digest": {"gitCommit": fixed}}],

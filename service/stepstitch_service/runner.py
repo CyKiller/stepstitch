@@ -60,6 +60,10 @@ RUNNER_VERSION = "1"
 DEFAULT_TIMEOUT_SECONDS = 120
 MAX_TIMEOUT_SECONDS = 600
 MAX_RUNS = 10
+# The referee's minimum: freeze and verify-fix run the frozen test at least this many
+# times, and only a unanimous result counts. One failing run is an observation, not a
+# reproduction to hand an agent; one passing run is not a fix.
+REFEREE_RUNS = 5
 
 # The child process environment is built from this allowlist — never inherited wholesale.
 # PATH and the platform's loader variables are required to launch node at all; the rest is
@@ -376,6 +380,16 @@ class ReproductionResult:
             ],
             "blockers": self.blockers,
         }
+
+
+def referee_counts(result: "ReproductionResult") -> Dict[str, Any]:
+    """How many runs a result is made of, how many failed and passed, and whether they
+    all agreed across at least :data:`REFEREE_RUNS` runs (fewer is never unanimous)."""
+    runs = len(result.runs)
+    failed = sum(1 for attempt in result.runs if not attempt.passed)
+    passed = runs - failed
+    return {"runs": runs, "failed": failed, "passed": passed,
+            "unanimous": runs >= REFEREE_RUNS and (failed == runs or passed == runs)}
 
 
 def derive_verdict(attempts: Sequence[RunAttempt]) -> tuple[str, bool]:

@@ -29,6 +29,7 @@ import re
 from typing import Any, Dict, List, Optional
 
 from .egress import UNTRUSTED_CONTENT_NOTICE
+from .runner import REFEREE_RUNS
 
 # What is never taken from the reported session. This is the promise to the person who hit
 # the bug, and it is unchanged by anything on the reproduction side.
@@ -241,9 +242,20 @@ def build_packet(
         "verification": {
             "command": verification_command(trace_id, host),
             "run_by": NOT_AN_AGENT_INSTRUCTION,
-            "verdicts": ["fixed", "still_failing", "different_failure", "unable_to_verify"],
+            "verdicts": ["fixed", "still_failing", "different_failure", "held_out_failed",
+                         "unable_to_verify"],
             "detail": "StepStitch reruns the frozen reproduction and decides. This agent "
                       "cannot record a verdict on its own fix.",
+            "referee": {
+                "runs_required": REFEREE_RUNS,
+                "red": frozen.get("referee"),
+                "detail": (
+                    f"Verification runs the frozen test at least {REFEREE_RUNS} times and "
+                    "every run must pass. A held-out check of the same steps, which this "
+                    "packet does not include, must pass too: fix the flow, not the visible "
+                    "assertions."
+                ),
+            },
         },
         # --- provenance ----------------------------------------------------------------
         "privacy_posture": privacy_posture(policy_name, scrub, bool(diagnostics)),
