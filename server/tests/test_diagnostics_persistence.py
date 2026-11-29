@@ -2,7 +2,7 @@
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
-from stepstitch_service.runner import ReproductionResult, RunAttempt
+from stepstitch_service.runner import REFEREE_RUNS, ReproductionResult, RunAttempt
 
 from server.audit import make_db_audit
 from server.auth import build_auth
@@ -33,8 +33,10 @@ def _result(diagnostics):
     return ReproductionResult(
         verdict="reproduced", session_id="s", script_sha256="a" * 64,
         execution_envelope_sha256="b" * 64, diagnostics=diagnostics,
-        runs=[RunAttempt(index=0, exit_code=1, passed=False, timed_out=False,
-                         duration_seconds=1.0, transcript="Error: boom")],
+        # The runner's real shape at freeze: REFEREE_RUNS attempts, all red.
+        runs=[RunAttempt(index=i, exit_code=1, passed=False, timed_out=False,
+                         duration_seconds=1.0, transcript="Error: boom")
+              for i in range(REFEREE_RUNS)],
         detail="d")
 
 

@@ -675,19 +675,30 @@ def create_stepstitch_router(
             # frozen envelope, and the packet's promise to the agent ("verification reruns
             # these bytes under the same execution envelope") was false exactly when a
             # mismatch existed to detect.
-            try:
-                frozen_row = await fetchone(
-                    "SELECT sha256, execution_envelope_sha256 "
-                    "FROM stepstitch_frozen_repros WHERE trace_id = ?", (trace_id,))
-            except Exception:
-                # Pre-migration host: four-column table. The packet still works.
-                frozen_row = await fetchone(
-                    "SELECT sha256 FROM stepstitch_frozen_repros WHERE trace_id = ?",
-                    (trace_id,))
+            # Never the held-out script or its digest: the packet may say a held-out check
+            # exists, never what it is.
+            frozen_row = None
+            for columns in ("sha256, execution_envelope_sha256, red_runs, red_failures, "
+                            "held_out_red_verdict",
+                            "sha256, execution_envelope_sha256",
+                            "sha256"):   # pre-migration hosts: the packet still works
+                try:
+                    frozen_row = await fetchone(
+                        f"SELECT {columns} FROM stepstitch_frozen_repros "
+                        "WHERE trace_id = ?", (trace_id,))
+                    break
+                except Exception:
+                    continue
             if frozen_row:
                 frozen["script_sha256"] = frozen_row[0]
                 if len(frozen_row) > 1 and frozen_row[1]:
                     frozen["execution_envelope_sha256"] = frozen_row[1]
+                if len(frozen_row) > 4 and frozen_row[2] is not None:
+                    frozen["referee"] = {
+                        "red_runs": frozen_row[2], "red_failures": frozen_row[3],
+                        "held_out_check": ("armed" if frozen_row[4] == "reproduced"
+                                           else "not_applicable"),
+                    }
         except Exception:
             logger.debug("stepstitch: no frozen-repro store available", exc_info=True)
         if diagnostics and "execution_envelope_sha256" not in frozen:
@@ -1131,15 +1142,20 @@ def create_stepstitch_router(
         # Defensive column shape, same reasoning as verify_fix: a host that has not
         # migrated to 0010 yet answers the narrow query, and the answer is honest —
         # it has no commit-bearing verification to build a proof from.
-        try:
-            vrow = await fetchone(
-                "SELECT pre_passed, post_passed, verdict, fix_ref, evidence_grade, "
-                "base_commit, fixed_commit, verified_by, fingerprint "
-                "FROM stepstitch_verifications WHERE trace_id = ? "
-                "AND fixed_commit IS NOT NULL ORDER BY created_at DESC LIMIT 1",
-                (trace_id,))
-        except Exception:
-            vrow = None
+        vrow = None
+        for columns in ("pre_passed, post_passed, verdict, fix_ref, evidence_grade, "
+                        "base_commit, fixed_commit, verified_by, fingerprint, runs, "
+                        "runs_passed, held_out_result",
+                        "pre_passed, post_passed, verdict, fix_ref, evidence_grade, "
+                        "base_commit, fixed_commit, verified_by, fingerprint"):
+            try:
+                vrow = await fetchone(
+                    f"SELECT {columns} FROM stepstitch_verifications WHERE trace_id = ? "
+                    "AND fixed_commit IS NOT NULL ORDER BY created_at DESC LIMIT 1",
+                    (trace_id,))
+                break
+            except Exception:
+                continue
         if not vrow:
             raise HTTPException(
                 status_code=409,
@@ -1148,10 +1164,26 @@ def create_stepstitch_router(
                        "fixed_commit in the /verify payload; local: pass fixed_commit "
                        "to verify-fix), then export the proof again.")
 
-        frozen = await fetchone(
-            "SELECT sha256, red_verdict, red_signature, frozen_at, frozen_by, "
-            "execution_envelope_sha256, execution_envelope_json "
-            "FROM stepstitch_frozen_repros WHERE trace_id = ?", (trace_id,))
+        frozen = None
+        for columns in ("sha256, red_verdict, red_signature, frozen_at, frozen_by, "
+                        "execution_envelope_sha256, execution_envelope_json, red_runs, "
+                        "red_failures",
+                        "sha256, red_verdict, red_signature, frozen_at, frozen_by, "
+                        "execution_envelope_sha256, execution_envelope_json"):
+            try:
+                frozen = await fetchone(
+                    f"SELECT {columns} FROM stepstitch_frozen_repros WHERE trace_id = ?",
+                    (trace_id,))
+                break
+            except Exception:
+                continue
+        # How much evidence the verdict rests on, when both sides counted (migration
+        # 0012). A proof from before says nothing rather than claiming zeros.
+        referee = None
+        if (len(vrow) > 11 and vrow[9] is not None and frozen is not None
+                and len(frozen) > 8 and frozen[7] is not None):
+            referee = {"red_runs": frozen[7], "red_failures": frozen[8],
+                       "runs": vrow[9], "runs_passed": vrow[10], "held_out": vrow[11]}
         if not frozen:
             raise HTTPException(
                 status_code=409,
@@ -1196,6 +1228,7 @@ def create_stepstitch_router(
             evidence_grade=vrow[4] or ASSERTED,
             issued_at=datetime.now(timezone.utc).isoformat(),
             sdk_build=sdk_build,
+            referee=referee,
         )
         # Clean before it is signed — see the attestation above.
         statement, _ = guard_outbound(statement)

@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Tuple
 
 from .runner import (
     INCONCLUSIVE,
@@ -32,6 +32,9 @@ FIXED = "fixed"
 STILL_FAILING = "still_failing"
 DIFFERENT_FAILURE = "different_failure"
 UNABLE_TO_VERIFY = "unable_to_verify"
+# The visible test passes but the held-out test (same steps, stricter oracle, never shown
+# to the agent) does not: the change satisfied the test without fixing the flow.
+HELD_OUT_FAILED = "held_out_failed"
 
 # Lines Playwright prints when an assertion fails. The first match is the most specific
 # statement of what went wrong, which is what makes two failures comparable.
@@ -178,3 +181,30 @@ def derive_fix_verdict(
 
     base.detail = after.detail or "the reproduction did not produce a usable result."
     return base
+
+
+def judge_held_out(fix: FixVerdict, *, held: Optional[ReproductionResult],
+                   armed: bool) -> Tuple[FixVerdict, str]:
+    """Let the held-out test overrule a visible pass.
+
+    Returns the verdict and what the held-out test said: ``passed``, ``failed``,
+    ``inconclusive``, ``not_applicable`` (it did not catch the failure at freeze time, or
+    the session predates it) or ``not_run`` (the visible test did not pass, so there was
+    nothing to overrule). When armed, only a clean pass lets a fix stand: the same rule the
+    visible test lives by.
+    """
+    if fix.verdict != FIXED:
+        return fix, "not_run"
+    if not armed or held is None:
+        return fix, "not_applicable"
+    if held.verdict == NOT_REPRODUCED:
+        return fix, "passed"
+    result = "failed" if held.verdict == REPRODUCED else "inconclusive"
+    fix.verdict = HELD_OUT_FAILED
+    fix.detail = (
+        "the frozen test passes now, but a stricter held-out check of the same steps "
+        + ("still fails" if result == "failed" else "gave no reliable answer")
+        + ": the change satisfied the visible test without fixing the flow. Look for "
+        "another server error or page error along the same steps."
+    )
+    return fix, result

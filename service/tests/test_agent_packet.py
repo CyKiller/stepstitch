@@ -134,8 +134,13 @@ def test_the_agent_is_told_exactly_how_it_will_be_marked():
     verification = _packet()["verification"]
     assert "verify-fix" in verification["command"]
     assert verification["verdicts"] == [
-        "fixed", "still_failing", "different_failure", "unable_to_verify"]
+        "fixed", "still_failing", "different_failure", "held_out_failed", "unable_to_verify"]
     assert "cannot record a verdict" in verification["detail"]
+    # The marking scheme says how much evidence a pass needs and that a held-out check
+    # exists, without saying what the held-out check is.
+    referee = verification["referee"]
+    assert referee["runs_required"] == 5
+    assert "held-out" in referee["detail"] and "not include" in referee["detail"]
 
 
 def test_the_verification_command_names_the_session():

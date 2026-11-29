@@ -686,7 +686,14 @@ def build_app(
             stores what it observed — the verdict is never taken on trust later.
             """
             from ..fixcheck import failure_signature
-            from ..runner import REPRODUCED, RunnerError, refusal_detail, run_reproduction
+            from ..runner import (
+                REFEREE_RUNS,
+                REPRODUCED,
+                RunnerError,
+                referee_counts,
+                refusal_detail,
+                run_reproduction,
+            )
 
             row = await fetchone(
                 "SELECT footsteps FROM stepstitch_traces WHERE id = ?", (trace_id,))
@@ -697,12 +704,14 @@ def build_app(
             app_url = cfg.base_url or effective_base_url
             script = generate_playwright_test(trace_id, footsteps, app_url, config=cfg)
             items = readiness(cfg, footsteps, fallback_base_url=effective_base_url)
+            # The referee's floor: a caller may ask for more runs, never fewer.
+            runs = max(req.runs, REFEREE_RUNS)
 
             try:
                 red = await asyncio.to_thread(
                     run_reproduction,
                     session_id=trace_id, script=script, base_url=app_url,
-                    readiness=items, runs=req.runs, timeout_seconds=req.timeout_seconds,
+                    readiness=items, runs=runs, timeout_seconds=req.timeout_seconds,
                     # The red run is where the failure is actually present, so it is the
                     # run worth inspecting deeply — a green run has nothing to diagnose.
                     diagnostics=True,
@@ -730,6 +739,27 @@ def build_app(
                         break
 
             await _store_diagnostics(trace_id, red)
+            counts = referee_counts(red)
+            unanimous_red = red.verdict == REPRODUCED and counts["unanimous"]
+
+            # The held-out test: the same steps under a stricter oracle, frozen beside the
+            # visible test and never served to an agent. Armed only if it, too, caught the
+            # failure; a held-out test that passes on the broken app judges nothing.
+            held_script, held_digest, held_verdict = None, None, None
+            if red.verdict == REPRODUCED:
+                held_script = generate_playwright_test(trace_id, footsteps, app_url,
+                                                       config=cfg, strict_oracle=True)
+                held_digest = hashlib.sha256(held_script.encode("utf-8")).hexdigest()
+                try:
+                    held = await asyncio.to_thread(
+                        run_reproduction,
+                        session_id=trace_id, script=held_script, base_url=app_url,
+                        readiness=items, runs=runs, timeout_seconds=req.timeout_seconds,
+                    )
+                    held_verdict = held.verdict
+                except (RunnerError, EnvelopeMismatch):
+                    held_verdict = None   # recorded as not armed, never as a pass
+            held_armed = held_verdict == REPRODUCED
 
             digest = hashlib.sha256(script.encode("utf-8")).hexdigest()
             now = datetime.now(timezone.utc)
@@ -738,49 +768,74 @@ def build_app(
             await execute(
                 "INSERT INTO stepstitch_frozen_repros (trace_id, script, sha256, "
                 "red_verdict, red_signature, frozen_at, frozen_by, "
-                "execution_envelope_sha256, execution_envelope_json) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "execution_envelope_sha256, execution_envelope_json, red_runs, "
+                "red_failures, held_out_script, held_out_sha256, held_out_red_verdict) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (trace_id, script, digest, red.verdict, signature, now,
                  _actor_name(admin),
                  # HOW the red run was configured, pinned beside the bytes it judges. The
                  # JSON is the full record so a later refusal can say which field moved.
                  red.execution_envelope_sha256 or None,
-                 json.dumps(red.execution_envelope) if red.execution_envelope else None),
+                 json.dumps(red.execution_envelope) if red.execution_envelope else None,
+                 counts["runs"], counts["failed"], held_script, held_digest, held_verdict),
             )
             await audit("stepstitch.freeze", _actor_name(admin),
                         {"trace_id": trace_id, "sha256": digest,
-                         "red_verdict": red.verdict})
+                         "red_verdict": red.verdict, "runs": counts["runs"],
+                         "failed": counts["failed"], "held_out_armed": held_armed})
+            if unanimous_red:
+                detail = ("the failure was measured in every run and the test is frozen — "
+                          "an agent may change the application, not this test.")
+            elif red.verdict == REPRODUCED:
+                detail = (f"the failure was seen in {counts['failed']} of {counts['runs']} "
+                          f"run(s); an agent gets a reproduction only after {REFEREE_RUNS} "
+                          "runs that all fail.")
+            else:
+                detail = ("the failure was NOT observed, so there is nothing to prove a fix "
+                          f"against yet: {red.detail}")
             return {
                 "status": "ok", "trace_id": trace_id, "script_sha256": digest,
                 "red": red.as_dict(),
-                "ready_for_agent": red.verdict == REPRODUCED,
-                "detail": (
-                    "the failure was measured and the test is frozen — an agent may change "
-                    "the application, not this test."
-                    if red.verdict == REPRODUCED else
-                    "the failure was NOT observed, so there is nothing to prove a fix "
-                    f"against yet: {red.detail}"
-                ),
+                "ready_for_agent": unanimous_red,
+                "confidence": {"runs": counts["runs"], "failed": counts["failed"],
+                               "unanimous": counts["unanimous"]},
+                # Whether a held-out check exists, never what it is.
+                "held_out": "armed" if held_armed else "not_applicable",
+                "detail": detail,
             }
 
         @app.post("/admin/session/{trace_id}/verify-fix")
         async def verify_fix(trace_id: str, req: ReproduceRequest,
                              admin: Any = Depends(require_admin)) -> dict:
             """Rerun the frozen reproduction after a change and say what was observed."""
-            from ..fixcheck import FIXED, UNABLE_TO_VERIFY, derive_fix_verdict
-            from ..runner import RunnerError, refusal_detail, run_reproduction
+            from ..fixcheck import FIXED, UNABLE_TO_VERIFY, derive_fix_verdict, judge_held_out
+            from ..runner import (
+                REFEREE_RUNS,
+                REPRODUCED,
+                RunnerError,
+                referee_counts,
+                refusal_detail,
+                run_reproduction,
+            )
 
-            # The envelope column is selected defensively: a host that has not migrated
-            # yet answers the four-column shape, and verification must not break on it.
-            try:
-                frozen = await fetchone(
-                    "SELECT script, sha256, red_verdict, red_signature, "
-                    "execution_envelope_sha256, execution_envelope_json "
-                    "FROM stepstitch_frozen_repros WHERE trace_id = ?", (trace_id,))
-            except Exception:
-                frozen = await fetchone(
-                    "SELECT script, sha256, red_verdict, red_signature "
-                    "FROM stepstitch_frozen_repros WHERE trace_id = ?", (trace_id,))
+            # Columns are selected defensively: a host that has not migrated yet answers a
+            # narrower shape, and verification must not break on it.
+            frozen = None
+            for columns in (
+                "script, sha256, red_verdict, red_signature, execution_envelope_sha256, "
+                "execution_envelope_json, red_runs, red_failures, held_out_script, "
+                "held_out_sha256, held_out_red_verdict",
+                "script, sha256, red_verdict, red_signature, execution_envelope_sha256, "
+                "execution_envelope_json",
+                "script, sha256, red_verdict, red_signature",
+            ):
+                try:
+                    frozen = await fetchone(
+                        f"SELECT {columns} FROM stepstitch_frozen_repros "
+                        "WHERE trace_id = ?", (trace_id,))
+                    break
+                except Exception:
+                    continue
             if not frozen:
                 return {
                     "status": "ok", "verdict": UNABLE_TO_VERIFY,
@@ -802,6 +857,14 @@ def build_app(
                                    "valid JSON; refusals fall back to digest prefixes",
                                    trace_id)
 
+            red_runs = frozen[6] if len(frozen) > 6 else None
+            red_failures = frozen[7] if len(frozen) > 7 else None
+            held_script = frozen[8] if len(frozen) > 8 else None
+            held_digest = frozen[9] if len(frozen) > 9 else None
+            held_armed = bool(held_script and held_digest and len(frozen) > 10
+                              and frozen[10] == REPRODUCED)
+            runs = max(req.runs, REFEREE_RUNS)
+
             cfg = await _read_repro_config()
             app_url = cfg.base_url or effective_base_url
             try:
@@ -818,7 +881,7 @@ def build_app(
                     expected_envelope_sha256=frozen_envelope_sha or None,
                     expected_envelope_record=frozen_envelope_record,
                     readiness=readiness(cfg, [], fallback_base_url=effective_base_url),
-                    runs=req.runs, timeout_seconds=req.timeout_seconds,
+                    runs=runs, timeout_seconds=req.timeout_seconds,
                 )
             except (RunnerError, EnvelopeMismatch) as exc:
                 return {"status": "refused", "detail": refusal_detail(exc)}
@@ -826,6 +889,25 @@ def build_app(
             verdict = derive_fix_verdict(red_verdict=red_verdict,
                                          red_signature=red_signature, after=after,
                                          envelope_enforced=bool(frozen_envelope_sha))
+            green = referee_counts(after)
+
+            # The held-out test judges only a visible pass, under the same pins: its own
+            # frozen bytes and the frozen envelope.
+            held = None
+            if verdict.verdict == FIXED and held_armed:
+                try:
+                    held = await asyncio.to_thread(
+                        run_reproduction,
+                        session_id=trace_id, script=held_script, base_url=app_url,
+                        expected_sha256=held_digest,
+                        expected_envelope_sha256=frozen_envelope_sha or None,
+                        expected_envelope_record=frozen_envelope_record,
+                        readiness=readiness(cfg, [], fallback_base_url=effective_base_url),
+                        runs=runs, timeout_seconds=req.timeout_seconds,
+                    )
+                except (RunnerError, EnvelopeMismatch) as exc:
+                    return {"status": "refused", "detail": refusal_detail(exc)}
+            verdict, held_result = judge_held_out(verdict, held=held, armed=held_armed)
 
             # A fix StepStitch watched fail and then pass belongs in the corpus as MEASURED
             # evidence — the whole point of the local runner. Only a real red-to-green is
@@ -849,8 +931,9 @@ def build_app(
                 await execute(
                     "INSERT INTO stepstitch_verifications (id, trace_id, pre_passed, "
                     "post_passed, verdict, fix_ref, run_url, fingerprint, evidence_grade, "
-                    "base_commit, fixed_commit, verified_by, created_at) "
-                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    "base_commit, fixed_commit, verified_by, runs, runs_passed, "
+                    "held_out_result, created_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (str(uuid.uuid4()), trace_id, False, True, "confirmed_fixed",
                      None, None, fp_json,
                      # measured_by_stepstitch=True: both runs happened here, under the
@@ -859,14 +942,22 @@ def build_app(
                      # The commits are the caller's claim about WHICH code was under test
                      # (validated 40-hex); the measurement itself stays StepStitch's own.
                      req.base_commit, req.fixed_commit, _actor_name(admin),
+                     green["runs"], green["passed"], held_result,
                      datetime.now(timezone.utc)),
                 )
 
             await audit("stepstitch.verify_fix", _actor_name(admin),
                         {"trace_id": trace_id, "verdict": verdict.verdict,
-                         "sha256": digest})
+                         "sha256": digest, "runs": green["runs"],
+                         "passed": green["passed"], "held_out": held_result})
             payload = verdict.as_dict()
             payload["status"] = "ok"
+            payload["confidence"] = {"runs": green["runs"], "passed": green["passed"],
+                                     "unanimous": green["unanimous"]}
+            # What the held-out test said, never what it is.
+            payload["held_out"] = held_result
+            if red_runs is not None:
+                payload["red_confidence"] = {"runs": red_runs, "failed": red_failures}
             return payload
 
     # --- Agent connections (named, scoped tokens) -------------------------------------
