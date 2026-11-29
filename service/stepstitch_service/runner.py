@@ -42,6 +42,7 @@ from .diagnostics import (
     scrub_diagnostics,
 )
 from .node_tools import npx_argv
+from .scrubber import redact_paths
 
 logger = logging.getLogger("stepstitch.runner")
 
@@ -96,7 +97,28 @@ _TRANSCRIPT_PATTERNS: Sequence[tuple[re.Pattern[str], str]] = (
 
 
 class RunnerError(Exception):
-    """A refusal: the run must not proceed as asked."""
+    """A refusal: the run must not proceed as asked.
+
+    ``detail`` is the authored refusal a caller may be shown; see :func:`refusal_detail`.
+    """
+
+    def __init__(self, detail: str) -> None:
+        super().__init__(detail)
+        self.detail = detail
+
+
+def refusal_detail(exc: BaseException) -> str:
+    """What a caller is told when a run is refused.
+
+    Only the authored ``detail`` of a refusal (:class:`RunnerError`, ``EnvelopeMismatch``)
+    is ever shown, never the text of an arbitrary exception, and any filesystem path in it
+    is redacted: the host returns this to operators and agents, and a home folder names
+    the person who ran it.
+    """
+    detail = getattr(exc, "detail", None)
+    if not isinstance(detail, str) or not detail:
+        return "the run was refused"
+    return redact_paths(detail)
 
 
 @dataclass(frozen=True)

@@ -2,8 +2,8 @@
 
 The browser ingest token is public by design — it ships in the page — so anyone can post a
 "report". In 2026 that exact shape (unauthenticated telemetry → an agent's or a runner's
-execution context) produced CVE-2026-90999 ("PhantomFix") and the "agentjacking" attacks
-on error-tracker MCP servers. Two boundaries are pinned here:
+execution context) was shown in the "agentjacking" attacks on error-tracker MCP servers
+(Tenet Security; CSA research note, 2026-06-12). Two boundaries are pinned here:
 
 1. **The compiled reproduction is inert data until a human runs it — and then it runs only
    what StepStitch wrote.** Every reported string (route, selector, label, endpoint, method,

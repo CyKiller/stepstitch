@@ -115,7 +115,10 @@ const server = createServer(async (req, res) => {
       res.writeHead(upstream.status, { "Content-Type": MIME[".json"] })
       return res.end(text)
     } catch (err) {
-      return send(res, 502, { error: "ingest_unreachable", detail: String(err) })
+      // The cause stays in this server's log. The browser learns only that the host did
+      // not answer: an error's text can carry the host address and the stack of this file.
+      console.error("ingest proxy: StepStitch host unreachable:", err)
+      return send(res, 502, { error: "ingest_unreachable", detail: "the StepStitch host did not answer" })
     }
   }
 
