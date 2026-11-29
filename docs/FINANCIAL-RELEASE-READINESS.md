@@ -57,6 +57,7 @@ Wording banned from the product and site, and guarded by test: "No PII", "No NPI
 | Generated draft | Immediately runnable test | `execution_state`: `draft` vs `ready` |
 | Declared outcome | Measured red/green | `evidence_grade`: `asserted` vs `measured` |
 | `confirmed_fixed` | Partially executed evidence | `derive_verdict` needs pre-fail **and** post-pass |
+| CI says it passed | CI ran StepStitch's spec, untouched | `referee_verdict`: `repro_mismatch` / `tests_modified` / `unverified_template` |
 | Pattern-clean result | Verified absence of customer data | `customer_data_status: "not_verified"` |
 
 ## Verification table — observed this run

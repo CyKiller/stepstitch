@@ -10,7 +10,8 @@ structural, scrubbed knowledge base you can query and that compounds over time.
 ## How it works
 
 Every time CI reports a confirmed **red→green** fix (`POST /session/{id}/verify` with
-`pre_passed=false, post_passed=true`), StepStitch reduces the trace to a **structural
+`pre_passed=false, post_passed=true`, refereed — `repro_mismatch`, `tests_modified` and
+`unverified_template` rows are never matched), StepStitch reduces the trace to a **structural
 fingerprint** and stores it alongside the verdict:
 
 - route template (`/accounts/:id/transfer`), diagnostic type (`api_error`), failing HTTP status,

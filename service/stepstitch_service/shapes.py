@@ -27,6 +27,7 @@ from .verification.verdict import (
     VERDICT_NOT_FIXED,
     VERDICT_NOT_REPRODUCED,
     VERDICT_REPRODUCED_UNFIXED,
+    VERDICT_UNVERIFIED_TEMPLATE,
 )
 
 # The fields a fingerprint is made of, in a fixed order. Derived from fix_memory's weight table
@@ -56,10 +57,17 @@ STAGE_ORDER = (
 
 # Most-advanced-verdict-wins. A shape that has ever been confirmed fixed reads as fixed even if an
 # earlier run failed, because the corpus entry is the durable fact.
+#
+# The CI referee's verdicts never reach STAGE_FIXED. ``unverified_template`` is a red->green
+# reported by a workflow too old to be refereed: the red half is as good as it ever was, the
+# green half is not admissible, so the shape still reads as reproduced (awaiting a fix that
+# can be confirmed). ``repro_mismatch`` and ``tests_modified`` are deliberately absent: a run
+# of some other script, or one the fix may have rigged, moves the shape nowhere.
 _VERDICT_STAGE = {
     VERDICT_CONFIRMED_FIXED: STAGE_FIXED,
     VERDICT_NOT_FIXED: STAGE_FIX_FAILED,
     VERDICT_REPRODUCED_UNFIXED: STAGE_REPRODUCED,
+    VERDICT_UNVERIFIED_TEMPLATE: STAGE_REPRODUCED,
     VERDICT_NOT_REPRODUCED: STAGE_REPRO_INVALID,
 }
 _STAGE_RANK = {

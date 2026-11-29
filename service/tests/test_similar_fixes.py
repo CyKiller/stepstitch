@@ -12,6 +12,14 @@ from stepstitch_service.evidence import ASSERTED, MEASURED
 _PFX = "/api/stepstitch/v1"
 
 
+def _refereed(client, tid):
+    """The CI referee fields a template-v2 workflow sends (verification/verdict.py):
+    the pinned spec's hash, no changed test paths, the template version. Without them a
+    red->green is recorded as unverified_template, never confirmed_fixed."""
+    sha = client.get(f"{_PFX}/session/{tid}/playwright").headers["X-StepStitch-Script-SHA256"]
+    return {"script_sha256": sha, "changed_test_paths": [], "template_version": 2}
+
+
 class CorpusDB:
     def __init__(self):
         self.traces = {}
@@ -99,7 +107,8 @@ def test_a_measured_fix_is_matched_by_a_new_trace_of_the_same_shape():
     client, db = _client()
     a = _ingest(client)
     v = client.post(f"{_PFX}/session/{a}/verify",
-                    json={"pre_passed": False, "post_passed": True, "fix_ref": "PR#1"})
+                    json={"pre_passed": False, "post_passed": True, "fix_ref": "PR#1",
+                          **_refereed(client, a)})
     assert v.status_code == 200 and v.json()["verdict"] == "confirmed_fixed"
     # Promote it to MEASURED, as a local host does when it runs the frozen reproduction
     # itself. Only then may it advise anyone.
@@ -123,7 +132,8 @@ def test_a_merely_asserted_fix_never_advises():
     client, db = _client()
     a = _ingest(client)
     client.post(f"{_PFX}/session/{a}/verify",
-                json={"pre_passed": False, "post_passed": True, "fix_ref": "PR#1"})
+                json={"pre_passed": False, "post_passed": True, "fix_ref": "PR#1",
+                      **_refereed(client, a)})
     assert db.verifs[-1]["evidence_grade"] == ASSERTED   # what the CI path records
 
     b = _ingest(client, route="/accounts/42/transfer")
@@ -138,7 +148,8 @@ def test_self_is_excluded_and_unrelated_trace_has_no_match():
     client, _ = _client()
     a = _ingest(client)
     client.post(f"{_PFX}/session/{a}/verify",
-                json={"pre_passed": False, "post_passed": True, "fix_ref": "PR#1"})
+                json={"pre_passed": False, "post_passed": True, "fix_ref": "PR#1",
+                      **_refereed(client, a)})
     # Querying the same trace excludes itself.
     assert client.get(f"{_PFX}/session/{a}/similar-fixes").json()["similar_fixes"] == []
 

@@ -242,7 +242,7 @@ reported in an `X-StepStitch-Egress` header, so a signature is never broken. Pro
 | `GET /session/{id}/replayability` | reproducibility score only | ✅ agent-safe | `stepstitch.replayability` |
 | `GET /session/{id}/privacy-posture` | per-trace scrub report + never-captured list | ✅ agent-safe | `stepstitch.privacy_posture` |
 | `GET /session/{id}/diagnostic-summary` | sanitized frontend/API diagnostic summary | ✅ agent-safe | `stepstitch.diagnostic_summary` |
-| `GET /session/{id}/playwright` | compile repro (text only) | ✅ agent-safe | `stepstitch.compile` |
+| `GET /session/{id}/playwright` | compile repro (text only); the `X-StepStitch-Script-SHA256` header pins the served bytes | ✅ agent-safe | `stepstitch.compile` |
 | `GET /session/{id}/similar-fixes` | structural match to the verified-fix corpus (no raw values) | ✅ agent-safe | `stepstitch.similar_fixes` |
 | `GET /session/{id}/attestation` | signed, independently-verifiable evidence bundle (no raw values) | ✅ agent-safe | `stepstitch.attestation` |
 | `GET /session/{id}/fragility` | per-step fragility ranking, worst-first (no raw values) | ✅ agent-safe | `stepstitch.fragility` |
@@ -255,7 +255,7 @@ reported in an `X-StepStitch-Egress` header, so a signature is never broken. Pro
 | `GET /audit` | governance read of the durable audit trail | admin-only | `stepstitch.audit_read` |
 | `GET /session/{id}/verifications` | verification history for a trace | admin-only | `stepstitch.verifications` |
 | `GET /corpus` | regression corpus (reproduced failures by verdict) | admin-only | `stepstitch.corpus` |
-| `POST /session/{id}/verify` | CI reports the repro outcome; StepStitch derives + stores the verdict | admin-only | `stepstitch.verify` |
+| `POST /session/{id}/verify` | CI reports the repro outcome; StepStitch derives + stores the verdict, refereed (`repro_mismatch` / `tests_modified` / `unverified_template` are never a fix — see docs/integrations/verified-fix.md) | admin-only | `stepstitch.verify` |
 | `POST /session/{id}/github/issue` | Repair Loop: open/label a GitHub issue from the summary (off unless a bridge is injected) | admin-only · human-gated | `stepstitch.github_issue` |
 | `POST /session/{id}/github/pr` | Repair Loop: open a regression-test PR (dry-run default; never merges) | admin-only · human-gated | `stepstitch.github_pr` |
 | `POST /session/{id}/deliver` | optional governed direct-write of the sanitized draft (off unless writers injected; dry-run default; named approver + idempotency key) | admin-only · human-gated | `stepstitch.deliver` |

@@ -34,7 +34,11 @@ confirm it in CI. Pass the optional `issue_number` input to have the workflow ap
 `stepstitch:confirmed-repro` label to that issue (via `gh`) when the repro run is green.
 
 The workflow also reports the run outcome to the Verified-Fix engine — see
-[verified-fix.md](verified-fix.md).
+[verified-fix.md](verified-fix.md). Since template version 2 it runs the hash-pinned spec
+from `$RUNNER_TEMP/stepstitch/` under its own Playwright config and reports which test,
+test-config and CI files the fix changed; only such a report can record `confirmed_fixed`,
+and the `stepstitch:confirmed-fix` label follows StepStitch's verdict. **Regenerate any
+copy made before version 2** — its red->green reports land as `unverified_template`.
 
 ## FixProof merge gate (required check)
 

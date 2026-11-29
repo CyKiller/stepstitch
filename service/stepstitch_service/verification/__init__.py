@@ -1,20 +1,36 @@
 """StepStitch Verified-Fix engine — certify red->green and accumulate a regression corpus."""
 from .verdict import (
     ALL_VERDICTS,
+    CONFIRMED_VERDICTS,
+    INADMISSIBLE_VERDICTS,
+    REFEREE_MIN_TEMPLATE_VERSION,
     VERDICT_CONFIRMED_FIXED,
     VERDICT_NOT_FIXED,
     VERDICT_NOT_REPRODUCED,
+    VERDICT_REPRO_MISMATCH,
     VERDICT_REPRODUCED_UNFIXED,
+    VERDICT_TESTS_MODIFIED,
+    VERDICT_UNVERIFIED_TEMPLATE,
     VerificationResult,
     derive_verdict,
+    is_confirmed,
+    referee_verdict,
 )
 
 __all__ = [
     "ALL_VERDICTS",
+    "CONFIRMED_VERDICTS",
+    "INADMISSIBLE_VERDICTS",
+    "REFEREE_MIN_TEMPLATE_VERSION",
     "derive_verdict",
+    "is_confirmed",
+    "referee_verdict",
     "VerificationResult",
     "VERDICT_CONFIRMED_FIXED",
     "VERDICT_NOT_FIXED",
     "VERDICT_NOT_REPRODUCED",
     "VERDICT_REPRODUCED_UNFIXED",
+    "VERDICT_REPRO_MISMATCH",
+    "VERDICT_TESTS_MODIFIED",
+    "VERDICT_UNVERIFIED_TEMPLATE",
 ]

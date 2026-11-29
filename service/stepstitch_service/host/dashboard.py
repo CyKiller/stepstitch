@@ -2401,12 +2401,18 @@ DASHBOARD_HTML = r"""<!doctype html>
       "  -H 'Content-Type: application/json' \\\n" +
       "  -d '{\"pre_passed\": false, \"post_passed\": true,\n" +
       "       \"fix_ref\": \"'\"$GIT_COMMIT\"'\", \"run_url\": \"'\"$CI_RUN_URL\"'\"}'\n" +
-      "\n# Only pre=fail -> post=pass is recorded as confirmed_fixed.";
+      "\n# Only pre=fail -> post=pass is a fix, and only a refereed report confirms it:" +
+      "\n# a report like this one (no script_sha256 / changed_test_paths /" +
+      "\n# template_version) lands as unverified_template. Use the generated" +
+      "\n# stepstitch-repro workflow (template v2) to record confirmed_fixed.";
 
     if (list.length) {
       var rows = list.map(function (v) {
+        // Referee verdicts (repro_mismatch / tests_modified / unverified_template) are
+        // never a fix: warn, like an invalid repro — the run says nothing either way.
         var tone = v.verdict === "confirmed_fixed" ? "ok"
-                 : (v.verdict === "not_reproduced" ? "warn" : "bad");
+                 : (["not_reproduced", "repro_mismatch", "tests_modified",
+                     "unverified_template"].indexOf(v.verdict) >= 0 ? "warn" : "bad");
         return el("tr", {}, [
           el("td", {}, [el("span", { class: "pill " + tone, text: v.verdict })]),
           el("td", { class: "k mono", text: v.trace_id || "—" }),
@@ -2422,8 +2428,9 @@ DASHBOARD_HTML = r"""<!doctype html>
           el("tbody", {}, rows)
         ]),
         el("div", { class: "note", text: "confirmed_fixed derives only from pre_passed=false " +
-                                         "plus post_passed=true. StepStitch never runs code and " +
-                                         "never merges." })
+                                         "plus post_passed=true, reported by a CI run that ran " +
+                                         "the hash-pinned reproduction and changed no tests. " +
+                                         "StepStitch never runs code and never merges." })
       ]));
     } else {
       wrap.appendChild(box("No CI result reported yet", [

@@ -90,7 +90,7 @@ def test_repro_workflow_parses_as_yaml_with_three_jobs():
     assert list(doc["jobs"]) == ["red", "green", "report"]
     # red and green each publish whether they ran and whether they passed.
     for job in ("red", "green"):
-        assert set(doc["jobs"][job]["outputs"]) == {"passed", "ran", "sha"}
+        assert set(doc["jobs"][job]["outputs"]) == {"passed", "ran", "sha", "script_sha256"}
     assert doc["jobs"]["report"]["needs"] == ["red", "green"]
 
 

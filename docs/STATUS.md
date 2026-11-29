@@ -60,6 +60,7 @@ repros-scoped token → verify.mjs with a verify-scoped token → freeze/verify-
 | Project reproduction config (base URL, auth fixture, route/form values, API match) | `repro_config.py` | `test_repro_config.py`, `test_repro_config_host.py` |
 | Config refuses to store credentials (names only) | `repro_config.py` | `test_repro_config.py::TestSecretRefusal` |
 | **Measured** red run in the CI template (no assumed `pre_passed`) | `github_bridge/workflow.py` | `test_github_content.py::test_the_red_half_is_measured_not_assumed` |
+| CI referee — hash-pinned spec (`X-StepStitch-Script-SHA256`) run under a StepStitch-owned Playwright config; a fix that changed tests/test config/CI, ran another spec, or came from a pre-v2 template is `tests_modified` / `repro_mismatch` / `unverified_template`, never `confirmed_fixed` | `verification/verdict.py`, `router.py`, `github_bridge/workflow.py` | `test_ci_referee.py` |
 | Narrow `verify` CI scope (fetch repro + post verdict, nothing else) | `stepstitch_service/host/agents.py` | `test_agents.py::test_verify_scope_can_do_nothing_else` |
 | Reproduction + attestation downloads | `router.py` | `test_repro_config_host.py` (downloads) |
 | Fingerprint backfill for pre-0005 traces | `scripts/backfill_fingerprints.py` | `test_backfill_fingerprints.py` |

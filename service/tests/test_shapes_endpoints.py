@@ -22,6 +22,14 @@ from stepstitch_service.shapes import (
 _PFX = "/api/stepstitch/v1"
 
 
+def _refereed(client, tid):
+    """The CI referee fields a template-v2 workflow sends (verification/verdict.py):
+    the pinned spec's hash, no changed test paths, the template version. Without them a
+    red->green is recorded as unverified_template, never confirmed_fixed."""
+    sha = client.get(f"{_PFX}/session/{tid}/playwright").headers["X-StepStitch-Script-SHA256"]
+    return {"script_sha256": sha, "changed_test_paths": [], "template_version": 2}
+
+
 class _DB:
     def __init__(self):
         self.traces = {}          # id -> dict
@@ -137,7 +145,8 @@ def test_a_verification_moves_the_shape_between_columns():
     assert client.get(f"{_PFX}/shapes").json()["shapes"][0]["stage"] == STAGE_REPRODUCED
 
     client.post(f"{_PFX}/session/{tid}/verify",
-                json={"pre_passed": False, "post_passed": True, "fix_ref": "PR-42"})
+                json={"pre_passed": False, "post_passed": True, "fix_ref": "PR-42",
+                      **_refereed(client, tid)})
     assert client.get(f"{_PFX}/shapes").json()["shapes"][0]["stage"] == STAGE_FIXED
 
 
@@ -145,7 +154,8 @@ def test_a_new_report_of_an_already_fixed_shape_lands_in_known():
     client, _ = _build()
     old = _ingest(client)
     client.post(f"{_PFX}/session/{old}/verify",
-                json={"pre_passed": False, "post_passed": True, "fix_ref": "PR-42"})
+                json={"pre_passed": False, "post_passed": True, "fix_ref": "PR-42",
+                      **_refereed(client, old)})
     # The regression comes back as a fresh trace with the same structure.
     new = _ingest(client)
     shapes = client.get(f"{_PFX}/shapes").json()["shapes"]
@@ -159,7 +169,8 @@ def test_prior_fix_from_a_different_shape_promotes_to_known():
     client, _ = _build()
     old = _ingest(client, route="/accounts/:id/transfer")
     client.post(f"{_PFX}/session/{old}/verify",
-                json={"pre_passed": False, "post_passed": True, "fix_ref": "PR-42"})
+                json={"pre_passed": False, "post_passed": True, "fix_ref": "PR-42",
+                      **_refereed(client, old)})
     # Same route + diagnostic shape, different terminal selector -> similar, not identical.
     _ingest(client, route="/accounts/:id/transfer", selector="[data-testid=confirm-transfer]")
     shapes = client.get(f"{_PFX}/shapes").json()["shapes"]
