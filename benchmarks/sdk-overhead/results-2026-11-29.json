@@ -1,0 +1,196 @@
+{
+  "generated_at": "2026-11-29T03:27:31.917Z",
+  "runs": 5,
+  "workload_seconds": 6,
+  "versions": {
+    "stepstitch": "0.13.0",
+    "rrweb": "2.2.2",
+    "chromium": "159.0.8154.6"
+  },
+  "library_gzip_bytes": {
+    "stepstitch": 6990,
+    "rrweb": 88019
+  },
+  "median": {
+    "none": {
+      "taskMs": 4107.686999999999,
+      "scriptMs": 106.943,
+      "longTasks": 0,
+      "longTaskMs": 0,
+      "heapBytes": 2325584,
+      "capturedBytes": 0
+    },
+    "stepstitch": {
+      "taskMs": 4124.27,
+      "scriptMs": 110.758,
+      "longTasks": 0,
+      "longTaskMs": 0,
+      "heapBytes": 2419292,
+      "capturedBytes": 6628
+    },
+    "rrweb": {
+      "taskMs": 4337.3859999999995,
+      "scriptMs": 421.074,
+      "longTasks": 1,
+      "longTaskMs": 57,
+      "heapBytes": 10226748,
+      "capturedBytes": 2754518
+    }
+  },
+  "task_ms_range": {
+    "none": [
+      3705.127,
+      6282.714999999999
+    ],
+    "stepstitch": [
+      3766.7619999999997,
+      5529.784
+    ],
+    "rrweb": [
+      4035.672,
+      5476.943
+    ]
+  },
+  "added_over_baseline": {
+    "stepstitch": {
+      "taskMs": 16.583000000001448,
+      "scriptMs": 3.8149999999999977,
+      "longTasks": 0,
+      "heapBytes": 93708
+    },
+    "rrweb": {
+      "taskMs": 229.69900000000052,
+      "scriptMs": 314.13100000000003,
+      "longTasks": 1,
+      "heapBytes": 7901164
+    }
+  },
+  "raw": {
+    "none": [
+      {
+        "taskMs": 6282.714999999999,
+        "scriptMs": 167.708,
+        "longTasks": 0,
+        "longTaskMs": 0,
+        "heapBytes": 2339036,
+        "capturedBytes": 0
+      },
+      {
+        "taskMs": 4740.9710000000005,
+        "scriptMs": 124.94,
+        "longTasks": 1,
+        "longTaskMs": 63,
+        "heapBytes": 2325584,
+        "capturedBytes": 0
+      },
+      {
+        "taskMs": 4107.686999999999,
+        "scriptMs": 106.943,
+        "longTasks": 1,
+        "longTaskMs": 73,
+        "heapBytes": 2327024,
+        "capturedBytes": 0
+      },
+      {
+        "taskMs": 3963.509,
+        "scriptMs": 102.44200000000001,
+        "longTasks": 0,
+        "longTaskMs": 0,
+        "heapBytes": 2323348,
+        "capturedBytes": 0
+      },
+      {
+        "taskMs": 3705.127,
+        "scriptMs": 95.489,
+        "longTasks": 0,
+        "longTaskMs": 0,
+        "heapBytes": 2319636,
+        "capturedBytes": 0
+      }
+    ],
+    "stepstitch": [
+      {
+        "taskMs": 5529.784,
+        "scriptMs": 152.547,
+        "longTasks": 0,
+        "longTaskMs": 0,
+        "heapBytes": 2431388,
+        "capturedBytes": 6628
+      },
+      {
+        "taskMs": 4616.115000000001,
+        "scriptMs": 126.748,
+        "longTasks": 0,
+        "longTaskMs": 0,
+        "heapBytes": 2420080,
+        "capturedBytes": 6628
+      },
+      {
+        "taskMs": 4124.27,
+        "scriptMs": 110.758,
+        "longTasks": 0,
+        "longTaskMs": 0,
+        "heapBytes": 2419292,
+        "capturedBytes": 6628
+      },
+      {
+        "taskMs": 3875.003,
+        "scriptMs": 106.23,
+        "longTasks": 0,
+        "longTaskMs": 0,
+        "heapBytes": 2414852,
+        "capturedBytes": 6628
+      },
+      {
+        "taskMs": 3766.7619999999997,
+        "scriptMs": 102.268,
+        "longTasks": 0,
+        "longTaskMs": 0,
+        "heapBytes": 2413608,
+        "capturedBytes": 6628
+      }
+    ],
+    "rrweb": [
+      {
+        "taskMs": 5476.943,
+        "scriptMs": 573.729,
+        "longTasks": 1,
+        "longTaskMs": 92,
+        "heapBytes": 10005832,
+        "capturedBytes": 2589140
+      },
+      {
+        "taskMs": 5064.511,
+        "scriptMs": 486.25,
+        "longTasks": 1,
+        "longTaskMs": 61,
+        "heapBytes": 10088380,
+        "capturedBytes": 2640479
+      },
+      {
+        "taskMs": 4337.3859999999995,
+        "scriptMs": 421.074,
+        "longTasks": 1,
+        "longTaskMs": 57,
+        "heapBytes": 10226748,
+        "capturedBytes": 2754518
+      },
+      {
+        "taskMs": 4060.4610000000002,
+        "scriptMs": 388.955,
+        "longTasks": 0,
+        "longTaskMs": 0,
+        "heapBytes": 10256144,
+        "capturedBytes": 2771728
+      },
+      {
+        "taskMs": 4035.672,
+        "scriptMs": 386.523,
+        "longTasks": 0,
+        "longTaskMs": 0,
+        "heapBytes": 10254176,
+        "capturedBytes": 2782950
+      }
+    ]
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "name": "stepstitch-sdk-overhead-benchmark",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Main-thread, memory and capture-size cost of the StepStitch SDK next to a DOM recorder (rrweb), on the same page and workload.",
+  "scripts": {
+    "bench": "node run.mjs"
+  },
+  "devDependencies": {
+    "playwright-core": "1.65.1",
+    "rrweb": "2.2.2"
+  }
+}
