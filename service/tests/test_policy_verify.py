@@ -9,7 +9,9 @@ Two theses:
    matching scrub status). If someone adds a schema field or changes the 422
    behavior, this parity test fails before a tenant's fixture run tells a lie.
 """
+import datetime as _dt
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -91,6 +93,32 @@ class _DB:
         return []
 
 
+_UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I)
+
+
+def _persisted_text(params) -> str:
+    """The stored row as text, minus the values the server generates itself.
+
+    A trace id is a random UUID and the timestamps are the clock: neither came from the
+    reporter, so neither can leak what the reporter sent. Left in, a random trace id that
+    happened to contain a fixture's sentinel digits ('...1f88427ebaaf' holds '8842')
+    failed the leak scan for a value no report carried. Only whole values are dropped;
+    an id embedded in reporter text is still scanned.
+    """
+    kept = [p for p in params
+            if not isinstance(p, (_dt.datetime, _dt.date))
+            and not (isinstance(p, str) and _UUID.fullmatch(p))]
+    return json.dumps([str(p) for p in kept])
+
+
+def test_leak_scan_ignores_only_what_the_server_generated():
+    trace_id = "6750744e-855f-4919-b4ba-1f88427ebaaf"  # holds the sentinel digits 8842
+    now = _dt.datetime(2026, 11, 27, 22, 52, 25, tzinfo=_dt.timezone.utc)
+    assert "8842" not in _persisted_text((trace_id, "tenant-app", now, "[masked]"))
+    # An id the reporter put inside a field is still in the haystack.
+    assert "8842" in _persisted_text((trace_id, '[{"note": "ref ' + trace_id + '"}]'))
+
+
 def _client(policy):
     db = _DB()
 
@@ -135,7 +163,7 @@ def test_classifier_agrees_with_the_live_router_on_every_shipped_fixture():
                 assert scrub["scrub_status"] == "scrubbed", fx["name"]
         # Leak scan parity: nothing the classifier cleared may sit in the stored row.
         if r.status_code == 200 and db.inserted is not None:
-            stored = json.dumps([str(p) for p in db.inserted])
+            stored = _persisted_text(db.inserted)
             for lit in fx.get("must_not_persist") or []:
                 assert lit not in stored, f"{fx['name']} leaked {lit!r} into storage"
 
