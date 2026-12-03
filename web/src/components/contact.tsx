@@ -6,7 +6,17 @@ import { ArrowRight, CheckCircle } from "@phosphor-icons/react";
 
 type State = "idle" | "submitting" | "done" | "error" | "not_delivered";
 
-export function Contact() {
+export function Contact({
+  title = "Book a pilot",
+  body = "Self-host the open-source core today, or talk to us about a managed pilot with white-glove integration and a compliance packet for your reviewers.",
+  question = "What are you trying to reproduce?",
+  submit = "Book a pilot",
+}: {
+  title?: string;
+  body?: string;
+  question?: string;
+  submit?: string;
+} = {}) {
   const [state, setState] = useState<State>("idle");
 
   async function onSubmit(e: React.FormEvent<HTMLFormElement>) {
@@ -44,12 +54,10 @@ export function Contact() {
       <div className="mx-auto grid max-w-7xl gap-12 px-4 py-20 sm:px-6 md:grid-cols-2 md:py-28">
         <div className="flex flex-col justify-center">
           <h2 className="text-3xl font-semibold tracking-tight text-fg md:text-4xl">
-            Book a pilot
+            {title}
           </h2>
           <p className="mt-4 max-w-md text-lg leading-relaxed text-muted">
-            Self-host the open-source core today, or talk to us about a managed
-            pilot with white-glove integration and a compliance packet for your
-            reviewers.
+            {body}
           </p>
         </div>
 
@@ -105,7 +113,7 @@ export function Contact() {
                   htmlFor="message"
                   className="text-sm font-medium text-fg"
                 >
-                  What are you trying to reproduce?
+                  {question}
                 </label>
                 <textarea
                   id="message"
@@ -128,7 +136,7 @@ export function Contact() {
                 disabled={state === "submitting"}
                 className="group mt-1 inline-flex items-center justify-center gap-2.5 self-start rounded-full bg-accent-solid py-2 pl-5 pr-2 text-sm font-semibold text-accent-fg shadow-[var(--shadow-brand)] transition-transform duration-300 ease-[var(--ease-spring)] active:scale-[0.98] disabled:opacity-60"
               >
-                {state === "submitting" ? "Sending" : "Book a pilot"}
+                {state === "submitting" ? "Sending" : submit}
                 <span className="grid size-8 place-items-center rounded-full bg-black/15 transition-transform duration-300 ease-[var(--ease-spring)] group-hover:translate-x-0.5 group-hover:-translate-y-px dark:bg-black/25">
                   <ArrowRight size={15} weight="bold" />
                 </span>

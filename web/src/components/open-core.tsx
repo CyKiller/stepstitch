@@ -84,7 +84,7 @@ export function OpenCore() {
               ))}
             </ul>
             <div className="mt-7">
-              <Button href="/#contact">Book a pilot</Button>
+              <Button href="/security#contact">Book a pilot</Button>
             </div>
           </div>
         </Reveal>

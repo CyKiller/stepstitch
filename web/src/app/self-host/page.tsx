@@ -137,7 +137,7 @@ python -m stepstitch_service.mcp_cli`}
             <Button href={`${GITHUB_URL}#readme`} external trailingIcon={null}>
               Read the full docs
             </Button>
-            <Button href="/#contact" variant="secondary" trailingIcon={null}>
+            <Button href="/security#contact" variant="secondary" trailingIcon={null}>
               Talk to us about a managed pilot
             </Button>
           </div>
