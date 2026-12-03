@@ -71,7 +71,7 @@ COLLECTED_FROM_REPRODUCTION: List[str] = [
 # lists commands without saying who runs them is asking to be misread.
 NOT_AN_AGENT_INSTRUCTION = (
     "Run by the developer or by StepStitch itself, never by this agent. Shown so you can "
-    "see how your fix will be exercised — it is context, not a step to carry out."
+    "see how your fix will be exercised. It is context, not a step to carry out."
 )
 
 
@@ -124,7 +124,7 @@ def privacy_posture(policy_name: str, scrub: Optional[Dict[str, Any]],
             "customer_data_status": "not_verified",
             "collected": list(COLLECTED_FROM_REPRODUCTION) if has_diagnostics else [],
             "detail": (
-                "collected by replaying the generated test on this machine — none of it "
+                "collected by replaying the generated test on this machine. None of it "
                 "comes from the reported session, and every string passed the scrubber. "
                 "The application under test is operator-configured, so whether its own "
                 "output names customers is not something StepStitch can verify."
@@ -225,7 +225,7 @@ def build_packet(
             "detail": (
                 "This test is frozen. Verification reruns these exact bytes under the "
                 "same execution envelope, so changing the test does not change the "
-                "verdict — fix the application."
+                "verdict. Fix the application."
                 if frozen.get("script_sha256") else
                 "Not frozen yet. Freezing records the script and the browser/timeout "
                 "envelope so the same experiment judges before and after."
@@ -251,9 +251,10 @@ def build_packet(
                 "red": frozen.get("referee"),
                 "detail": (
                     f"Verification runs the frozen test at least {REFEREE_RUNS} times and "
-                    "every run must pass. A held-out check of the same steps, which this "
+                    "every run must pass. A hidden check of the same steps, which this "
                     "packet does not include, must pass too: fix the flow, not the visible "
-                    "assertions."
+                    "assertions. If it fails, the verdict is held_out_failed (failed the "
+                    "hidden check)."
                 ),
             },
         },

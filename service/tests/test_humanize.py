@@ -117,17 +117,17 @@ def test_non_numeric_status_does_not_crash():
 # ---- the whole sentence ------------------------------------------------------------------
 
 def test_plain_summary_reads_as_a_sentence():
-    assert plain_summary(TRANSFER) == "Transfer — the server errored after Review transfer"
+    assert plain_summary(TRANSFER) == "Transfer: the server errored after Review transfer"
 
 
 def test_plain_summary_drops_the_clause_when_the_action_is_unnamed():
     fp = dict(TRANSFER, terminal_selector=".btn.btn-primary")
-    assert plain_summary(fp) == "Transfer — the server errored"
+    assert plain_summary(fp) == "Transfer: the server errored"
 
 
 def test_plain_summary_survives_an_empty_fingerprint():
-    assert plain_summary({}) == "Unknown page — something went wrong"
-    assert plain_summary(None) == "Unknown page — something went wrong"
+    assert plain_summary({}) == "Unknown page: something went wrong"
+    assert plain_summary(None) == "Unknown page: something went wrong"
 
 
 def test_plain_summary_contains_no_structural_vocabulary():
@@ -205,3 +205,38 @@ def test_stage_labels_avoid_jargon():
 
 def test_unknown_stage_degrades_readably():
     assert stage_label("some_new_stage") == "some new stage"
+
+
+# ---- the vocabulary (spec section 9) -----------------------------------------------------
+
+@pytest.mark.parametrize("fp", [
+    TRANSFER,
+    {**TRANSFER, "terminal_selector": None},
+    {"route": "/search", "diagnostic_type": "exception"},
+    {},
+])
+def test_plain_summary_has_no_dash_aside(fp):
+    # The summary is the title of every failure in the console (Needs you, Failures, the
+    # failure page heading), so it follows the copy rules: no em-dash asides.
+    summary = plain_summary(fp)
+    assert "—" not in summary and "–" not in summary, summary
+    assert ": " in summary
+
+
+def test_every_plain_sentence_follows_the_copy_rules():
+    from stepstitch_service.execution import STATE_MEANING, execution_summary
+
+    sentences = list(STAGE_LABELS.values()) + list(STAGE_HELP.values())
+    sentences += [confidence_band(s) for s in (0.9, 0.75, 0.6, 0.45, 0.1)]
+    sentences += [confidence_help(s) for s in (0.9, 0.75, 0.6, 0.45, 0.1)]
+    sentences += [warning_text(code) for code in (
+        "templated_route_needs_fixture", "unstable_selector", "missing_selector",
+        "no_terminal_action", "long_trace", "empty_trace", "unknown_step_type")]
+    sentences += list(STATE_MEANING.values())
+    sentences += [execution_summary([])["next_action"],
+                  execution_summary([], frozen={"red_verdict": "reproduced"})["next_action"]]
+    for text in sentences:
+        assert "—" not in text, f"em dash in plain copy: {text!r}"
+    # The stage labels use the vocabulary.
+    assert STAGE_LABELS["reproduced"] == "Fails as reported"
+    assert STAGE_LABELS["fixed"] == "Fix verified"

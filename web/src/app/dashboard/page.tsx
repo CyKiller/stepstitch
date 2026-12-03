@@ -32,7 +32,7 @@ const DEMO_URL = "/dashboard/demo";
 const stages = [
   {
     icon: CheckCircle,
-    name: "Fixed and proven",
+    name: "Fix verified",
     body: "The reproduction failed on the buggy commit and passed on the fix. Both runs happened. That pair is the only thing StepStitch accepts as proof, and it is what fills the memory the console matches new reports against.",
     featured: true,
   },
@@ -48,7 +48,7 @@ const stages = [
   },
   {
     icon: FileCode,
-    name: "Confirmed broken",
+    name: "Fails as reported",
     body: "The reproduction failed as expected. The bug is real and reproducible on demand.",
   },
   {

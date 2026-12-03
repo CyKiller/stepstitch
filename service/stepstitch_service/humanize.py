@@ -26,16 +26,16 @@ STAGE_LABELS: Dict[str, str] = {
     "untriaged": "Waiting for a test run",
     "known_shape": "Seen before",
     "repro_invalid": "Test needs fixing",
-    "reproduced": "Confirmed broken",
+    "reproduced": "Fails as reported",
     "fix_failed": "Still broken",
-    "fixed": "Fixed and proven",
+    "fixed": "Fix verified",
 }
 
 STAGE_HELP: Dict[str, str] = {
     "untriaged": "Nobody has run the generated test against this yet, so we cannot say whether "
                  "it is reproducible.",
     "known_shape": "This broke the same way as something you already fixed. Start from that fix.",
-    "repro_invalid": "The test we generated passed even before the fix — so it is not actually "
+    "repro_invalid": "The test we generated passed even before the fix, so it is not actually "
                      "catching this bug and needs adjusting.",
     "reproduced": "The test fails exactly as reported, so the bug is real and reproducible. It "
                   "is waiting on a fix.",
@@ -54,7 +54,7 @@ _CONFIDENCE_BANDS = (
     (0.55, "Might be reproducible",
      "Some steps are vague, so reproducing this may take a few attempts."),
     (0.40, "Hard to reproduce",
-     "Key details are missing or unstable — expect to guess at some steps."),
+     "Key details are missing or unstable, so expect to guess at some steps."),
 )
 
 
@@ -159,15 +159,18 @@ def failure_phrase(fp: Dict[str, Any]) -> str:
 def plain_summary(fp: Optional[Dict[str, Any]]) -> str:
     """One sentence naming the page, the failure, and where it happened.
 
-    "Transfer — the server errored after Review transfer"
+    "Transfer: the server errored after Review transfer"
+
+    The separator is a colon, never a dash aside: this sentence is the title of every
+    failure in the console (spec section 9).
     """
     fp = fp or {}
     page = page_name(fp.get("route"))
     phrase = failure_phrase(fp)
     action = action_name(fp.get("terminal_selector"))
     if action:
-        return f"{page} — {phrase} after {action}"
-    return f"{page} — {phrase}"
+        return f"{page}: {phrase} after {action}"
+    return f"{page}: {phrase}"
 
 
 # ---- warnings --------------------------------------------------------------------------
@@ -178,7 +181,7 @@ _WARNING_TEXT: Dict[str, str] = {
         "the page address contains an ID, so the test needs a real account to run against",
     "unstable_selector":
         "some buttons are identified by their position or styling, which changes when the page "
-        "is redesigned — the test may break for the wrong reason",
+        "is redesigned, so the test may break for the wrong reason",
     "missing_selector":
         "we could not tell which control was used, so the test has to guess",
     "no_terminal_action":
@@ -189,7 +192,7 @@ _WARNING_TEXT: Dict[str, str] = {
         "nothing was captured for this report, so there is nothing to rebuild",
     "unknown_step_type":
         "one of the recorded steps is a kind this system cannot replay, so the rebuilt "
-        "test skips it — treat its results with care",
+        "test skips it, so treat its results with care",
 }
 
 

@@ -183,24 +183,26 @@ def test_dashboard_is_organised_around_failure_shapes():
     for stage in ("untriaged", "known_shape", "repro_invalid", "reproduced", "fix_failed",
                   "fixed"):
         assert f'"{stage}"' in body, f"board missing stage column: {stage}"
-    # Four destinations, not a row of equal-weight buttons. "Board" became "Failures" when the
-    # metrics Overview took the landing slot — the queue is no longer the front door.
-    for dest in ("Overview", "Failures", "Agents", "Governance"):
+    # A handful of destinations, not a row of equal-weight buttons. "Board" became "Failures"
+    # when the metrics overview took the landing slot; in 0.15.0 "Needs you" lands and the
+    # overview's charts moved to "Trends".
+    for dest in ("Needs you", "Failures", "Trends", "Agents", "Governance"):
         assert f'label: "{dest}"' in body
 
 
-def test_dashboard_leads_with_metrics_not_a_queue():
-    # The landing screen answers "how are things?" before "what should I work on?" — every
-    # figure derived from /shapes + /admin/status, with the maths mirrored in metrics.py.
+def test_dashboard_leads_with_what_needs_you_and_keeps_the_metrics():
+    # The landing screen answers "what is waiting on me?" first (0.15.0, screen F), grouped by
+    # the next action, with its numbers computed in metrics.py. "How are things?" lives one
+    # click away in Trends, every figure still derived from /shapes + /admin/status.
     client, _ = _client()
     body = client.get("/dashboard").text
-    assert 'var current = "overview"' in body
-    # Boot goes through the hash router, which falls back to the overview for an empty or
-    # unknown fragment — so the console still opens on metrics, and a deep link still works.
+    assert 'var current = "needs"' in body
+    # Boot goes through the hash router, which falls back to Needs you for an empty or
+    # unknown fragment, so the console still opens on it, and a deep link still works.
     assert "routeFromHash();" in body, "the console must boot through the hash router"
-    assert 'go(known ? known.id : "overview"' in body, "the fallback route is the overview"
+    assert 'go(known ? known.id : "needs"' in body, "the fallback route is Needs you"
     for metric in ("Open failures", "People affected", "Proven fixed", "Repeat rate"):
-        assert metric in body, f"overview missing metric tile: {metric}"
+        assert metric in body, f"Trends missing metric tile: {metric}"
     assert "function overviewMetrics" in body and "function areaChart" in body
     assert "function donut" in body
 
@@ -257,7 +259,7 @@ def test_dashboard_reads_plainly_by_default():
     client, _ = _client()
     body = client.get("/dashboard").text
     for plain in ("Waiting for a test run", "Seen before", "Test needs fixing",
-                  "Confirmed broken", "Still broken", "Fixed and proven"):
+                  "Fails as reported", "Still broken", "Fix verified"):
         assert plain in body, f"missing plain column label: {plain}"
     # Plain tab names, and the plain rendering of the pipeline banner.
     for plain in ("What happened", "The test", "Proof it's fixed", "What an AI sees",
@@ -275,13 +277,16 @@ def test_dashboard_onboards_without_a_shell_command():
     client, _ = _client()
     body = client.get("/dashboard").text
     assert "seed-demo-trace" not in body, "onboarding must not hand the operator a shell command"
-    assert "Send a sample report" in body
-    for step in ("Connect to your host", "Receive your first report", "Let CI report results",
-                 "Connect an AI agent"):
-        assert step in body, f"setup checklist missing step: {step}"
-    # Each step is DETECTED, never ticked by hand, so the checklist cannot claim something false.
-    assert "(s.traces || 0) > 0" in body
-    assert "(s.verifications || 0) > 0" in body
+    # 0.15.0: the console's sample report is retired; an empty host offers the demo or
+    # "Set up my app", which opens the Setup page and its four steps.
+    assert "Send a sample report" not in body
+    assert "Set up my app" in body
+    for step in ("Capture bugs from your app", "Run tests against your app",
+                 "Verify fixes in your CI", "Connect your coding agent"):
+        assert step in body, f"setup page missing step: {step}"
+    # Each step is DETECTED by the host (GET /admin/setup), never ticked by hand, so the
+    # page cannot claim something false.
+    assert 'adminApi("/setup")' in body
 
 
 def test_dashboard_is_keyboard_navigable_and_announces_updates():
@@ -391,12 +396,13 @@ def test_running_or_exporting_the_repro_is_the_primary_action():
     client, _ = _client()
     page = client.get("/dashboard").text
     assert "primary-actions" in page
-    assert "Run or export the reproduction" in page
     assert "Download .spec.ts" in page
     assert "/playwright/download" in page
     assert "/attestation/download" in page
-    # And the plain-language register is served too.
-    assert "Take the test to your code" in page
+    # 0.15.0: one green action, picked by nextAction() and shared with the guide; the
+    # test download stays one click away beside it.
+    assert "function nextAction(" in page
+    assert 'actionButton(act, "primary")' in page
 
 
 def test_dashboard_offers_the_safe_agent_packet():

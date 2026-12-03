@@ -151,7 +151,7 @@ const COLUMNS: {
     ],
   },
   {
-    label: "Confirmed broken",
+    label: "Fails as reported",
     why: "reproduced, awaiting a fix",
     cards: [
       {
@@ -162,7 +162,7 @@ const COLUMNS: {
     ],
   },
   {
-    label: "Fixed and proven",
+    label: "Fix verified",
     why: "failed before the fix, passed after",
     tone: "text-ok",
     cards: [

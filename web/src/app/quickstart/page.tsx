@@ -7,6 +7,8 @@ import { Button } from "@/components/button";
 import { CodeBlock } from "@/components/code-block";
 import { NPM_URL } from "@/lib/links";
 import {
+  DEMO_PROOF_VERIFY,
+  DEMO_START,
   DOCKER_DOCTOR,
   DOCKER_SEED,
   DOCKER_UP,
@@ -20,7 +22,7 @@ import {
 export const metadata: Metadata = {
   title: "Quickstart: StepStitch",
   description:
-    "Three ways in: add the zero-dependency SDK with npm alone, prove the whole loop offline with Node and Python, or run the full host with Docker and walk a trace to a verified red-to-green fix. Every command works in the order shown.",
+    "Four ways in: watch the guided demo fix a planted bug, add the zero-dependency SDK with npm alone, prove the whole loop offline with Node and Python, or run the full host with Docker and walk a trace to a verified red-to-green fix. Every command works in the order shown.",
 };
 
 // Each journey states its real prerequisites up front, and its commands are imported from
@@ -30,6 +32,25 @@ type Step = { title: string; body: string; code?: string; caption?: string };
 type Journey = { name: string; prereqs: string; intro: string; steps: Step[] };
 
 const journeys: Journey[] = [
+  {
+    name: "Watch it fix a bug, start to finish",
+    prereqs:
+      "Needs Node 20+, git and uv. Without uv, the launcher prints the command that installs it, or add --install-uv and it installs uv for you. Nothing leaves your machine.",
+    intro:
+      "One command opens the console on a separate demo store and serves a small demo bank app with one planted bug on its own loopback port (8322 by default). A guide in the console walks the loop. There are no fallbacks: without git it stops with a plain message.",
+    steps: [
+      {
+        title: "Start the guided demo",
+        body: "The console opens on its own demo store in .stepstitch/demo/, so your real local store is untouched, and a .gitignore there keeps the demo out of your commits. The first run may ask to install the test browser, about 150 MB, once. The guide then has you run the test 5 times (it fails 5 of 5), apply the fix (a real git commit in the demo repository), and verify it (5 of 5 pass, and the hidden check passes).",
+        code: DEMO_START,
+      },
+      {
+        title: "Check the signed proof offline",
+        body: "The last guide step downloads the signed proof as fixproof.json. Run this in the folder where it was saved. The demo already wrote proof-policy.json in its own folder, and the guide shows this command with that folder's full path filled in. It needs no network and no account.",
+        code: DEMO_PROOF_VERIFY,
+      },
+    ],
+  },
   {
     name: "Add the SDK to your app",
     prereqs: "Needs Node and npm. Nothing else.",
@@ -103,7 +124,7 @@ const journeys: Journey[] = [
   },
 ];
 
-// Continuous step numbering across the three journeys, computed statically because the
+// Continuous step numbering across the journeys, computed statically because the
 // React compiler (rightly) refuses render-time mutation.
 const stepOffsets = journeys.map((_, i) =>
   journeys.slice(0, i).reduce((acc, j) => acc + j.steps.length, 0),
@@ -125,8 +146,8 @@ export default function QuickstartPage() {
           <SectionHeader
             as="h1"
             eyebrow="Quickstart"
-            title="Three ways in, smallest first"
-            body="Add the SDK to your app with npm alone. Prove the whole loop offline with Node and Python. Or run the full host and watch a submitted trace become a Playwright repro and a confirmed fix. Each path states its real prerequisites, and every command works in the order shown."
+            title="Four ways in, smallest first"
+            body="Watch the guided demo fix a planted bug with one command. Add the SDK to your app with npm alone. Prove the whole loop offline with Node and Python. Or run the full host and watch a submitted trace become a Playwright repro and a confirmed fix. Each path states its real prerequisites, and every command works in the order shown."
           />
         </div>
 
