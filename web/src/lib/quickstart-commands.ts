@@ -4,6 +4,18 @@
 // Every command here must work, in this order, on a clean machine with only the stated
 // prerequisites: that claim is enforced by the clean-install CI gate.
 
+/** Journey 0: the guided demo. Needs Node 20+, git and uv (or `--install-uv`). */
+export const DEMO_START = "npx stepstitch start --demo";
+
+/**
+ * The last step of the guided demo: check the downloaded proof offline. Run where
+ * fixproof.json was saved; the console's guide shows this command with the demo folder's
+ * full path in place of the placeholder. `npx`, because a person who started the demo with
+ * npx has no `stepstitch` on their PATH.
+ */
+export const DEMO_PROOF_VERIFY =
+  'npx stepstitch proof verify fixproof.json --policy "<demo folder>/proof-policy.json"';
+
 /** Journey A: add the SDK to an app. Needs Node and npm only. */
 export const SDK_INSTALL = "npm install @stepstitch/tracker";
 

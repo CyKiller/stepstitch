@@ -13,10 +13,10 @@ nothing. The full CI gate is re-run as the release gate before any artifact is p
 
 | Suite | Tests | Command |
 |---|---|---|
-| Service (compiler, router, privacy, connectors) | **1271** (4 skipped) | `PYTHONPATH=service pytest service/tests/` |
-| Host (auth, dashboard, real Postgres) | **276** (1 skipped) | `PYTHONPATH=service pytest server/tests/` |
+| Service (compiler, router, privacy, connectors) | **1333** (4 skipped) | `PYTHONPATH=service pytest service/tests/` |
+| Host (auth, dashboard, real Postgres) | **414** (1 skipped) | `PYTHONPATH=service pytest server/tests/` |
 | SDK (type-check + redaction proof) | **41** | `npx vitest run` |
-| Web (marketing site + copy claims) | **232** | `cd web && npx vitest run` |
+| Web (marketing site + copy claims) | **233** | `cd web && npx vitest run` |
 
 Counts are the number pytest/vitest **collect**, and every row is enforced: each suite
 verifies its own row — `test_status_ledger.py` (Service), `test_status_ledger_host.py`
@@ -76,6 +76,8 @@ repros-scoped token → verify.mjs with a verify-scoped token → freeze/verify-
 | **FixProof merge protocol (proof-only commit)** — the executable customer flow the second audit demanded: commit A is the tested code the signed proof names, commit B (the PR head) adds only `fixproof.json`; `stepstitch proof gate` enforces one parent + only-proof diff + subject == HEAD^ with read-only git queries; the gate workflow runs from the protected base via `pull_request_target` (a PR can weaken neither the gate nor the policy; the head is fetched as data, never executed) and pins actions + verifier version; the repro workflow reports resolved `base_commit`/`fixed_commit` from its own checkouts; proven in real temporary git repositories — happy path, code-after-proof, stowaway file, self-referential proof, merge head, forged and small-order keys | `cli.py` (`proof gate`), `github_bridge/workflow.py` | `test_proof_gate.py`, `test_github_content.py`, `test_fixproof_adversarial.py` |
 | Public demo console — real UI, synthetic data, no credentials, read-only | `stepstitch_service/host/demo.py`, `scripts/build_demo_dataset.py` | `test_demo_app.py`, CI job `demo-console` (15 browser tests) |
 | Deep-linkable failures (`#/shape/…`) | `stepstitch_service/host/dashboard.py` | `test_host.py`, `dashboard-demo.spec.ts` |
+| Guided demo — `stepstitch start --demo` uses a separate store (`.stepstitch/demo/`, git-ignored), serves a bundled demo bank app with a planted bug (its own git repo, own loopback port), and walks run 5 times, apply the fix, verify, then download the signed proof and check it offline | `host/demo_mode.py`, `host/demo_runner.py`, `host/demo_actions.py`, `host/demo_bank/`, `host/guide.py` | `test_demo_bank.py`, `test_demo_mode.py`, `test_demo_runner.py`, `test_guide_state.py`, `demo-guide.spec.ts` |
+| Console Setup page — four live steps derived from what the host holds (capture, test against your app, verify fixes in CI, connect your coding agent); blockers and stage names in plain words; an unreachable app is reported as "Couldn't reach the app", never as a reproduced bug | `host/setup_state.py`, `blockers.py`, `humanize.py` | `test_setup_state.py`, `test_blockers.py`, `test_humanize.py`, `test_dashboard_contrast.py` |
 | Execution state — `draft` / `ready` / `reproduced` / `confirmed_fixed`, so a compiled draft that cannot run is never mistaken for one that was measured; the console names every missing prerequisite (base URL, route params, form values, auth fixture, browser, strict allowlists) instead of one boolean, and shows whether red and green **actually ran**, the evidence grade, the profile, `schema_status`, `customer_data_status`, and the replayability reasons | `execution.py`, `host.py` `/admin/session/{id}/execution` + `/admin/status`, `dashboard.py` | `test_execution_state.py` (every combination), `test_execution_endpoint.py` |
 | Site's advertised MCP tool list matches the server | `web/src/lib/mcp-tools.ts` | `test_mcp_site_parity.py` |
 | Claim registry — every material marketing statement mapped to the file and test that proves it; the buyer copy may not assert an absolute the scrubber cannot demonstrate (`no NPI`, `never captures PII`, `guarantees`), and competitor rows carry a source and a date | `web/src/lib/claims.ts`, `comparison.tsx` | `claims-registry.test.ts`, `copy-claims.test.ts` (negation-aware + absolute scanners, both self-tested) |

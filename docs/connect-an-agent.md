@@ -8,6 +8,9 @@ That is the whole thing — one process, one terminal. It starts the host, issue
 least-privilege token, registers StepStitch through **that agent's own `mcp add` command**,
 checks that the server actually starts, and keeps serving.
 
+You can also do this from the console. Its **Setup** page has a "Connect your coding agent"
+step that shows this command and is done once a connected agent has read evidence.
+
 One command on purpose. The two-terminal version this doc used to show
 (`npx stepstitch start`, then `stepstitch connect claude`) failed twice on a fresh machine:
 `npx` does not leave a persistent `stepstitch` on PATH for the second terminal, and
