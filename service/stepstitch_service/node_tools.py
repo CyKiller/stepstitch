@@ -20,15 +20,28 @@ from typing import List
 
 _WINDOWS = os.name == "nt"
 
+# The oldest Node the demo runner and its Playwright accept. One number, read by the runner
+# check, the blocker sentence and the docs' tests, so "Node 20+" cannot drift.
+MIN_NODE_MAJOR = 20
+
+
+def _node_cli_argv(tool: str, cli_name: str, args: tuple) -> List[str]:
+    if not _WINDOWS:
+        return [tool, *args]
+    node = shutil.which("node")
+    if node:
+        cli = Path(node).parent / "node_modules" / "npm" / "bin" / cli_name
+        if cli.is_file():
+            return [node, str(cli), *args]
+    found = shutil.which(tool)
+    return [found or tool, *args]
+
+
+def npm_argv(*args: str) -> List[str]:
+    """The argv that runs ``npm <args>`` on this platform without a shell (same pattern)."""
+    return _node_cli_argv("npm", "npm-cli.js", args)
+
 
 def npx_argv(*args: str) -> List[str]:
     """The argv that runs ``npx <args>`` on this platform without a shell."""
-    if not _WINDOWS:
-        return ["npx", *args]
-    node = shutil.which("node")
-    if node:
-        cli = Path(node).parent / "node_modules" / "npm" / "bin" / "npx-cli.js"
-        if cli.is_file():
-            return [node, str(cli), *args]
-    npx = shutil.which("npx")
-    return [npx or "npx", *args]
+    return _node_cli_argv("npx", "npx-cli.js", args)
