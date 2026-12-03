@@ -86,6 +86,12 @@ _RULES: Tuple[Tuple[str, str, frozenset], ...] = (
     ("POST", rf"^{_PFX}/session/[^/]+/financial-services-export-preview$", _from_tier("drafts")),
     # Writing a verdict is exclusive to 'verify' — no read tier can record evidence.
     ("POST", rf"^{_PFX}/session/[^/]+/verify$", frozenset({"verify"})),
+    # Links from a failure to its tickets and pull requests. Reading them is repro-tier
+    # (they name the work in flight on a reproduced failure). Writing is 'verify' only, and
+    # the route narrows it further to traces that credential itself verified.
+    ("GET", rf"^{_PFX}/session/[^/]+/links$", _from_tier("repros")),
+    ("POST", rf"^{_PFX}/session/[^/]+/links$", frozenset({"verify"})),
+    ("PUT", rf"^{_PFX}/links/[^/]+$", frozenset({"verify"})),
 )
 
 
