@@ -102,6 +102,40 @@ def test_freeze_runs_both_tests_five_times_and_stores_the_counts(tmp_path):
         conn.close()
 
 
+def _dead_app_result(n=5):
+    from stepstitch_service.runner import classify_run
+    text = "Error: page.goto: net::ERR_CONNECTION_REFUSED at http://127.0.0.1:4321\n  1 failed\n"
+    passed, errored, detail = classify_run(1, text, "http://127.0.0.1:4321")
+    return ReproductionResult(
+        verdict="inconclusive", session_id="s", script_sha256="a" * 64,
+        runs=[RunAttempt(index=i, exit_code=1, passed=passed, timed_out=False,
+                         duration_seconds=1.0, transcript=text, errored=errored,
+                         error_detail=detail) for i in range(n)],
+        detail=f"the reproduction never ran, so nothing was learned about the application: "
+               f"{detail}",
+        execution_envelope_sha256="e" * 64,
+        execution_envelope={"browser": "chromium", "envelope_schema_version": 3},
+    )
+
+
+def test_a_dead_app_is_never_frozen_as_a_red_baseline(tmp_path):
+    client, conn, trace = _client(tmp_path)
+    try:
+        body, calls = _freeze(client, trace, _dead_app_result(), _dead_app_result())
+        assert body["ready_for_agent"] is False
+        assert "Couldn't reach the app" in body["detail"]
+        assert body["confidence"]["unanimous"] is False
+        assert body["confidence"]["failed"] == 0
+        assert len(calls) == 1   # no held-out run against an app that is not there
+        row = conn.execute(
+            "SELECT red_verdict, red_failures FROM stepstitch_frozen_repros "
+            "WHERE trace_id = ?", (trace,)).fetchone()
+        assert row is not None, "the inconclusive baseline is stored, not dropped"
+        assert row[0] == "inconclusive" and row[1] == 0
+    finally:
+        conn.close()
+
+
 def test_a_caller_cannot_ask_for_fewer_runs(tmp_path):
     client, conn, trace = _client(tmp_path)
     try:
@@ -157,7 +191,7 @@ def test_the_agent_packet_says_a_held_out_check_exists_without_showing_it(tmp_pa
         _freeze(client, trace, _result("reproduced"), _result("reproduced"))
         packet = client.get(f"{_PFX}/session/{trace}/agent-packet", headers=_admin()).json()
         text = str(packet)
-        assert "held-out" in text and "5" in text
+        assert "hidden check" in text and "5" in text
     finally:
         conn.close()
 
