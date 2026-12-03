@@ -32,7 +32,7 @@ stepstitch = "stepstitch_service.cli:main"
 # PyYAML is test-only (never a runtime dep): the CI workflow we hand customers is a template
 # string, and a template that does not parse is worthless — so a test parses it.
 test = ["httpx>=0.27", "pytest>=8.0", "PyYAML>=6.0"]
-# The universal agentic connector (docs/PRODUCT-PLAN.md P1). Optional so the core
+# The universal agentic connector. Optional so the core
 # service stays dependency-free; the MCP tool registry + dispatch are pure Python and
 # need no extra — only `serve_stdio` (the stdio transport) requires this.
 mcp = ["mcp>=1.0", "httpx>=0.27"]
@@ -43,7 +43,7 @@ github = ["httpx>=0.27"]
 # StepStitch Local (`stepstitch start`): the packaged host served locally. Optional so
 # the base wheel stays two-dependency; the CLI names this extra when uvicorn is missing.
 local = ["uvicorn>=0.30"]
-# Architecture/layering boundary enforcement (docs/PRODUCT-PLAN.md P3). The boundary is also
+# Architecture/layering boundary enforcement. The boundary is also
 # proven dependency-free by tests/test_open_core_boundary.py; this is for CI `lint-imports`.
 # ruff/mypy are pinned-floor here so CI installs blocking-gate versions (no ad-hoc installs).
 lint = ["import-linter>=2.0", "ruff>=0.6", "mypy>=1.8"]

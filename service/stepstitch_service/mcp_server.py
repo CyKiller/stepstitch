@@ -4,7 +4,7 @@ StepStitch is a capability *provider*, not an agent *orchestrator*. This module 
 the **Copilot-safe** operation set (read-only / draft-only, already proven non-destructive
 by ``test_copilot_surface.py``) over the Model Context Protocol, so any MCP client —
 Microsoft Copilot Studio, OpenAI, Google Vertex/Gemini, LangGraph, AWS Bedrock, Claude —
-can consume the same surface without a bespoke adapter. See docs/PRODUCT-PLAN.md (P1).
+can consume the same surface without a bespoke adapter.
 
 Design (mirrors ``router.create_stepstitch_router``): this module never imports a host,
 an HTTP client, or the MCP SDK at import time. The host injects ``call_route`` — an async

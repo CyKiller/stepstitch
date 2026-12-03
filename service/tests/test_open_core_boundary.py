@@ -1,4 +1,4 @@
-"""Architecture/layering boundary proof (docs/PRODUCT-PLAN.md P3).
+"""Architecture/layering boundary proof.
 
 Everything here is Apache-2.0; this is a *layering* rule, not a licensing one. Two
 invariants keep the privacy seam intact and the adapter set cleanly swappable:

@@ -1,4 +1,4 @@
-"""MCP surface proof (docs/PRODUCT-PLAN.md P0 + P1).
+"""MCP surface proof.
 
 P0 (parity): the MCP tool set, the OpenAPI pack, and the live router routes are the
 SAME Copilot-safe operation set — none may drift from the others.

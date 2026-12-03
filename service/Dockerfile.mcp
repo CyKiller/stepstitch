@@ -1,4 +1,4 @@
-# StepStitch MCP connector — the universal agentic connector (docs/PRODUCT-PLAN.md P1/P3).
+# StepStitch MCP connector — the universal agentic connector.
 #
 # Packages the read-only/draft MCP server. It talks to a deployed StepStitch service over
 # HTTP (the service itself is a library a host mounts with its own auth + DB — see
