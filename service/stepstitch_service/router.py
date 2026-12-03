@@ -27,6 +27,7 @@ from .agent_packet import (
     NEVER_FROM_REPORTED_SESSION,
 )
 from .agent_packet import build_packet as build_agent_packet
+from .app_labels import AppLabels
 from .attestation import (
     build_attestation,
     bundle_sha256,
@@ -1473,7 +1474,51 @@ def create_stepstitch_router(
                 "verdicts": verdicts_by_trace.get(row[0], []),
             })
         # Default match weights, same as /similar-fixes — one notion of "similar" everywhere.
-        return cluster_shapes(traces, corpus=corpus)
+        shapes = cluster_shapes(traces, corpus=corpus)
+        await _annotate_apps(shapes, limit)
+        return shapes
+
+    async def _read_app_labels() -> AppLabels:
+        """The operator's app names. Missing, unreadable or corrupt means no names: every app
+        then shows its raw id, exactly as before names existed."""
+        try:
+            row = await fetchone(
+                "SELECT value FROM stepstitch_config WHERE key = ?", ("app_labels",))
+            if row and row[0]:
+                return AppLabels.from_dict(_loads(row[0]))
+        except Exception:
+            logger.debug("stepstitch: app labels unavailable; showing raw ids", exc_info=True)
+        return AppLabels()
+
+    async def _annotate_apps(shapes: List[Dict[str, Any]], limit: int) -> None:
+        """Add ``apps`` (id, name, count) to each shape: one grouped read for the whole list,
+        over the same newest-first window the shapes were built from. A store that cannot
+        answer leaves ``apps`` empty."""
+        for shape in shapes:
+            shape["apps"] = []
+        if not shapes:
+            return
+        try:
+            rows = await fetchall(
+                "SELECT id, app_id FROM stepstitch_traces "
+                "WHERE fingerprint IS NOT NULL ORDER BY created_at DESC LIMIT ?",
+                (limit,)) or []
+        except Exception as exc:
+            if not is_older_schema(exc):
+                raise
+            logger.debug("stepstitch: trace apps unavailable", exc_info=True)
+            return
+        app_of = {row[0]: row[1] for row in rows if row[1]}
+        labels = await _read_app_labels()
+        for shape in shapes:
+            counts: Dict[str, int] = {}
+            for tid in shape["trace_ids"]:
+                app_id = app_of.get(tid)
+                if app_id:
+                    counts[app_id] = counts.get(app_id, 0) + 1
+            shape["apps"] = [
+                {"id": a, "name": labels.name(a), "count": n}
+                for a, n in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))]
 
     def _now() -> datetime:
         # Injectable so a fixed sample dataset can be viewed at the moment it was recorded.
@@ -1619,10 +1664,15 @@ def create_stepstitch_router(
     async def list_shapes(
         admin: Any = Depends(require_admin),
         limit: int = Query(200, ge=1, le=1000),
+        app: Optional[str] = Query(None, max_length=200),
     ) -> Dict[str, Any]:
         # Failure Shapes: traces grouped by what actually broke, arranged into the pipeline
         # columns derived from the verdict state machine. Forty reports of one bug is one shape.
         shapes = await _load_shapes(limit)
+        if app:
+            # Additive filter: shapes with at least one trace from that app. Applied before
+            # the board and the overview so every number on the page agrees with the list.
+            shapes = [s for s in shapes if any(a["id"] == app for a in s["apps"])]
         await _annotate_for_needs_you(shapes)
         await _audit("stepstitch.shapes", _actor_id(admin), {"shapes": len(shapes)})
         return {"status": "ok", "stages": list(STAGE_ORDER), "shapes": shapes,
