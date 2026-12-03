@@ -11,8 +11,7 @@ requires each hit to be **explicitly justified**, rather than requiring each fil
 explicitly included. A new page, a new MCP tool description, a new runbook or a new
 issue template is covered the moment it exists.
 
-The claim being enforced is the one the product actually keeps
-(`docs/FINANCIAL-RELEASE-READINESS.md`): capture is minimized, known patterns are
+The claim being enforced is the one the product actually keeps: capture is minimized, known patterns are
 scrubbed, and **arbitrary customer-data absence is not independently verified** — a
 customer's name or street address in free text matches no SSN, card, email, phone, date
 or long-digit pattern. "No NPI" was never a statement the code could support.
@@ -57,8 +56,6 @@ JUSTIFIED = {
     "service/tests/test_claim_surface.py": "this guard's own patterns",
     "web/tests/copy-claims.test.ts": "the website scanner's patterns and self-tests",
     "web/tests/claims-registry.test.ts": "asserts registered claims contain no absolute",
-    # The canonical report lists the banned wording and documents the removals.
-    "docs/FINANCIAL-RELEASE-READINESS.md": "records the banned wording and the fixes",
     # Documents that define the rule must be able to quote the wording they forbid.
     "contracts/stepstitch.md": "states the scrub report carries schema_status rather "
                                "than an unprovable 'no NPI' claim",

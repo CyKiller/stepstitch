@@ -40,6 +40,11 @@ permissions:
   id-token: write      # npm provenance / PyPI trusted publishing (OIDC)
   packages: write      # push images to GHCR
 
+# Releases queue behind each other and are never cancelled mid-publish.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 jobs:
   # Run the entire CI workflow as the release gate. This is the single source of truth for
   # "what must pass" — adding/removing a gate in ci.yml automatically applies here too, so

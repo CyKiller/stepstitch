@@ -4,10 +4,6 @@ name: workspace hygiene
 # more than a day ago with no open pull request (a fix once sat 20 days that way). It only
 # reports — a red run is the notice; nothing is deleted. One short ubuntu job a week, free
 # on this public repository (owner OK, 2026-11-28).
-#
-# The private-path guard is deliberately NOT here: it compares against the private repo,
-# whose file list must never be written into this public one. It runs on the owner's
-# machine as a pre-push hook (`python scripts/workspace_hygiene.py install-hook`).
 on:
   schedule:
     - cron: "41 6 * * 1"  # weekly, Monday 06:41 UTC
