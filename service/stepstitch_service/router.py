@@ -21,6 +21,7 @@ from typing import Any, Awaitable, Callable, Dict, List, Literal, Optional
 from fastapi import APIRouter, Body, Depends, HTTPException, Query
 from fastapi.responses import JSONResponse, PlainTextResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+from starlette.concurrency import run_in_threadpool
 
 from .agent_packet import (
     NEVER_FROM_PRODUCTION,
@@ -49,6 +50,8 @@ from .metrics import headline as overview_headline
 from .metrics import needs_you as overview_needs_you
 from .metrics import summary as overview_summary
 from .replayability import score_trace
+from .report_status import newest as newest_timestamp
+from .report_status import report_status
 from .repro_config import readiness
 from .retention import purge_expired_traces
 from .scrubber import (
@@ -278,6 +281,28 @@ def is_older_schema(exc: BaseException) -> bool:
     text = str(exc).lower()
     return ("no such column" in text or "no such table" in text
             or ("does not exist" in text and ("column" in text or "relation" in text)))
+
+
+def _soft(dep: Callable[..., Any]) -> Callable[..., Any]:
+    """``dep`` with the same parameters, but a refusal comes back as ``(False, None)``
+    instead of an error, so one route can try two credentials in turn. Only an
+    ``HTTPException`` counts as a refusal; any other failure still surfaces."""
+    sig = inspect.signature(dep, eval_str=True)
+
+    async def attempt(**kwargs: Any) -> Any:
+        try:
+            if inspect.iscoroutinefunction(dep):
+                result = await dep(**kwargs)
+            else:
+                result = await run_in_threadpool(dep, **kwargs)
+                if inspect.isawaitable(result):
+                    result = await result
+        except HTTPException:
+            return (False, None)
+        return (True, result)
+
+    attempt.__signature__ = sig  # type: ignore[attr-defined]
+    return attempt
 
 
 def _loads(value: Any) -> Any:
@@ -1122,6 +1147,61 @@ def create_stepstitch_router(
             rows = []     # a store that predates the table has no links
         await _audit("stepstitch.links_read", _actor_id(admin), {"trace_id": trace_id})
         return {"links": [_link_row(r) for r in rows or []]}
+
+    @router.get("/session/{trace_id}/status")
+    async def get_report_status(
+        trace_id: str,
+        as_admin: Any = Depends(_soft(require_admin)),
+        as_reporter: Any = Depends(_soft(get_user_id)),
+    ) -> Dict[str, Any]:
+        """The reporter-safe status of one report: three keys, no report text.
+
+        Readable by an operator (``require_admin``) or by the identity that submitted the
+        trace (``get_user_id`` equals the trace's ``user_id``). Each credential is checked
+        by its own dependency, so neither is widened by the other. A trace that does not
+        exist and a trace the caller may not read answer identically. Not in the agent
+        scope table: an agent token is refused before it gets here."""
+        admin_ok, admin = as_admin
+        reporter_ok, reporter = as_reporter
+        if not admin_ok and not reporter_ok:
+            raise HTTPException(status_code=401, detail="credentials required")
+        trace = await fetchone(
+            "SELECT user_id, created_at FROM stepstitch_traces WHERE id = ?", (trace_id,))
+        if not trace or not (admin_ok or str(trace[0]) == str(reporter)):
+            raise HTTPException(status_code=404, detail="Trace not found")
+
+        async def _rows(query: str) -> List[Any]:
+            try:
+                return list(await fetchall(query, (trace_id,)) or [])
+            except Exception as exc:
+                if not is_older_schema(exc):
+                    raise
+                return []     # a store that predates the table has none of it
+
+        frozen_row = None
+        try:
+            frozen_row = await fetchone(
+                "SELECT red_verdict, frozen_at FROM stepstitch_frozen_repros "
+                "WHERE trace_id = ?", (trace_id,))
+        except Exception as exc:
+            if not is_older_schema(exc):
+                raise
+        verifications = await _rows(
+            "SELECT verdict, created_at FROM stepstitch_verifications WHERE trace_id = ?")
+        links = await _rows(
+            "SELECT updated_at FROM stepstitch_trace_links WHERE trace_id = ?")
+
+        status = report_status(
+            frozen={"red_verdict": frozen_row[0]} if frozen_row else None,
+            verifications=[{"verdict": r[0]} for r in verifications],
+            links=[{"updated_at": r[0]} for r in links],
+        )
+        updated_at = newest_timestamp(
+            [trace[1], frozen_row[1] if frozen_row else None]
+            + [r[1] for r in verifications] + [r[0] for r in links])
+        await _audit("stepstitch.status_read",
+                     _actor_id(admin) if admin_ok else str(reporter), {"trace_id": trace_id})
+        return {"trace_id": trace_id, "status": status, "updated_at": updated_at}
 
     @router.post("/session/{trace_id}/links")
     async def post_link(
