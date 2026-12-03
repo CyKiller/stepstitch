@@ -26,6 +26,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Res
 from pydantic import BaseModel, field_validator
 
 from stepstitch_service import create_stepstitch_router, generate_playwright_test
+from stepstitch_service.app_labels import AppLabels
 from stepstitch_service.compiler import DEFAULT_BASE_URL
 from stepstitch_service.diagnostics import SOURCE_LOCAL_REPRODUCTION, EnvelopeMismatch
 from stepstitch_service.egress import REDACT, SCAN, UNTRUSTED_CONTENT_NOTICE, guard_outbound
@@ -102,6 +103,12 @@ class ReproduceRequest(BaseModel):
         if not re.fullmatch(r"[0-9a-f]{40}", v):
             raise ValueError("commit must be a full 40-hex git commit id")
         return v
+
+
+class AppLabelsBody(BaseModel):
+    """App names, keyed by app id. Validated by ``AppLabels.from_dict``."""
+
+    apps: dict = {}
 
 
 class ReproConfigBody(BaseModel):
@@ -702,6 +709,47 @@ def build_app(
                      "route_params": len(cfg.route_params),
                      "input_values": len(cfg.input_by_selector) + len(cfg.input_by_kind)})
         return {"status": "ok", "config": doc}
+
+    # --- App names (plain text; an app without one shows its raw id) ---
+    @app.get("/admin/config/apps")
+    async def get_app_labels(admin: Any = Depends(require_admin)) -> dict:
+        labels = AppLabels()
+        try:
+            row = await fetchone(
+                "SELECT value FROM stepstitch_config WHERE key = ?", ("app_labels",))
+            if row and row[0]:
+                labels = AppLabels.from_dict(json.loads(row[0]))
+        except Exception:
+            logger.warning("stepstitch: stored app_labels could not be read; showing none")
+        try:
+            rows = await fetchall(
+                "SELECT DISTINCT app_id FROM stepstitch_traces ORDER BY app_id LIMIT ?",
+                (500,)) or []
+        except Exception as exc:
+            if not _is_older_schema(exc):
+                raise
+            rows = []
+        return {"status": "ok", **labels.as_dict(), "seen": [r[0] for r in rows if r[0]]}
+
+    @app.put("/admin/config/apps")
+    async def put_app_labels(
+        req: AppLabelsBody, admin: Any = Depends(require_admin)
+    ) -> dict:
+        try:
+            labels = AppLabels.from_dict({"apps": req.apps})
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        doc = labels.as_dict()
+        await execute("DELETE FROM stepstitch_config WHERE key = ?", ("app_labels",))
+        await execute(
+            "INSERT INTO stepstitch_config (key, value, updated_at, updated_by) "
+            "VALUES (?, ?, ?, ?)",
+            ("app_labels", json.dumps(doc), datetime.now(timezone.utc), _actor_name(admin)),
+        )
+        # Audit the SHAPE of the change, never the names.
+        await audit("stepstitch.app_labels_update", _actor_name(admin),
+                    {"apps": len(labels.apps)})
+        return {"status": "ok", **doc}
 
     @app.post("/admin/scrub/preview")
     async def scrub_preview(req: ScrubPreview, admin: Any = Depends(require_admin)) -> dict:
