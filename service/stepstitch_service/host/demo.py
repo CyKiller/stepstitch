@@ -123,6 +123,11 @@ class _ReadOnlyStore:
             return [(a["id"], a["action"], a["actor"], a["detail"], a["created_at"])
                     for a in rows[:limit]]
 
+        if q.startswith("SELECT id, app_id FROM stepstitch_traces"):
+            limit = int(params[0]) if params else 500
+            return [(t["id"], t["app_id"]) for t in self._traces_desc
+                    if t["fingerprint"]][:limit]
+
         if q.startswith("SELECT id, fingerprint, created_at FROM stepstitch_traces"):
             limit = int(params[0]) if params else 500
             return [(t["id"], t["fingerprint"], t["created_at"])
