@@ -42,8 +42,8 @@ STATE_CONFIRMED_FIXED = "confirmed_fixed"
 EXECUTION_STATES = (STATE_DRAFT, STATE_READY, STATE_REPRODUCED, STATE_CONFIRMED_FIXED)
 
 STATE_MEANING: Dict[str, str] = {
-    STATE_DRAFT: "A reproduction was generated, but something it needs is missing — "
-                 "running it now would test the configuration, not the bug.",
+    STATE_DRAFT: "The test is written, but it needs one setting first. Running it now "
+                 "would test the configuration, not the bug.",
     STATE_READY: "Everything the reproduction needs is configured. Nothing has run yet, "
                  "so the failure is still unproven.",
     STATE_REPRODUCED: "StepStitch ran the reproduction and measured the failure. The bug "
@@ -124,7 +124,7 @@ def execution_summary(
         next_action = ("Hand the agent packet to your assistant; StepStitch will verify "
                        "any fix against the same frozen test.")
     else:
-        next_action = "Nothing — the fix is proven, and this test now guards the route."
+        next_action = "Nothing. The fix is proven, and this test now guards the route."
     return {
         "execution_state": state,
         "meaning": STATE_MEANING[state],

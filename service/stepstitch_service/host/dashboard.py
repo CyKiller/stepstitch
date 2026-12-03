@@ -41,22 +41,74 @@ DASHBOARD_HTML = r"""<!doctype html>
 
   :root {
     /* Near-black with a hint of blue, layered rather than flat. Borders are alpha so they sit
-       ON the surface instead of fighting it. */
+       ON the surface instead of fighting it. Every colour the page uses is a token here, and
+       the light theme below redefines them: a hard-coded white-alpha hover or green would
+       vanish on a light background. Each text token meets 4.5:1 on every background token
+       (server/tests/test_dashboard_contrast.py). */
+    color-scheme:dark;
     --bg:#08090a;
     --panel:#0c0d0f;
     --surface:#101114;
     --raised:#16171b;
     --line:rgba(255,255,255,.07);
     --line-strong:rgba(255,255,255,.12);
+    /* Washes for hover, selection and quiet fills, weakest first. */
+    --tint-1:rgba(255,255,255,.025);
+    --tint-2:rgba(255,255,255,.05);
+    --tint-3:rgba(255,255,255,.08);
+    --tint-4:rgba(255,255,255,.14);
     --fg:#eceef1;
     --muted:#8a8f98;
-    --faint:#5c616a;
+    --faint:#7e838c;
+    --code:#c9ccd1;
     --accent:#34d399;
+    --accent-2:#2dd4bf;
+    --accent-solid:#34d399;
+    --accent-hover:#4ade9f;
+    --accent-fg:#04241a;
     --accent-dim:rgba(52,211,153,.13);
     --ok:#34d399; --bad:#f87171; --warn:#fbbf24; --info:#7aa2f7;
+    --shadow:rgba(0,0,0,.9);
+    --card-shadow:none;
+    --s-untriaged:#5c616a; --s-known_shape:#34d399; --s-repro_invalid:#fbbf24;
+    --s-reproduced:#7aa2f7; --s-fix_failed:#f87171; --s-fixed:#34d399;
     --r:6px; --r-lg:9px;
     --ease:cubic-bezier(.32,.72,0,1);
     --sidebar:244px;
+  }
+  /* The light theme: the same tokens as web/ (zinc neutrals, emerald-700 accent). It follows
+     the system setting; there is no separate switch to forget. */
+  @media (prefers-color-scheme: light) {
+    :root {
+      color-scheme:light;
+      --bg:#fafafa;
+      --panel:#f4f4f5;
+      --surface:#ffffff;
+      --raised:#ffffff;
+      --line:rgba(24,24,27,.1);
+      --line-strong:rgba(24,24,27,.17);
+      --tint-1:rgba(24,24,27,.025);
+      --tint-2:rgba(24,24,27,.045);
+      --tint-3:rgba(24,24,27,.07);
+      --tint-4:rgba(24,24,27,.13);
+      --fg:#18181b;
+      --muted:#52525b;
+      --faint:#67676f;
+      --code:#27272a;
+      --accent:#047857;
+      --accent-2:#0d9488;
+      --accent-solid:#047857;
+      --accent-hover:#065f46;
+      --accent-fg:#ffffff;
+      --accent-dim:rgba(4,120,87,.06);
+      /* Status text sits on its own 8% tint in pills; these stay at 4.5:1 or better there. */
+      --ok:#036b4c; --bad:#b91c1c; --warn:#92400e; --info:#1d4ed8;
+      --shadow:rgba(24,24,27,.22);
+      /* White cards on a near-white page need a hairline of depth to read as cards. */
+      --card-shadow:0 1px 2px rgba(24,24,27,.05), 0 6px 18px -12px rgba(24,24,27,.14);
+      --s-untriaged:#71717a; --s-known_shape:#059669; --s-repro_invalid:#d97706;
+      --s-reproduced:#2563eb; --s-fix_failed:#dc2626; --s-fixed:#059669;
+    }
   }
   * { box-sizing:border-box; }
   [hidden] { display:none !important; }
@@ -69,11 +121,11 @@ DASHBOARD_HTML = r"""<!doctype html>
     display:flex; overflow:hidden;
   }
   .mono, code, pre { font-family:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,monospace; letter-spacing:0; }
-  ::selection { background:rgba(52,211,153,.26); }
+  ::selection { background:color-mix(in srgb, var(--accent) 26%, transparent); }
   :focus-visible { outline:2px solid var(--accent); outline-offset:1px; border-radius:var(--r); }
   ::-webkit-scrollbar { width:9px; height:9px; }
-  ::-webkit-scrollbar-thumb { background:rgba(255,255,255,.09); border-radius:9px; }
-  ::-webkit-scrollbar-thumb:hover { background:rgba(255,255,255,.16); }
+  ::-webkit-scrollbar-thumb { background:var(--tint-3); border-radius:9px; }
+  ::-webkit-scrollbar-thumb:hover { background:var(--tint-4); }
   ::-webkit-scrollbar-track { background:transparent; }
 
   .grain {
@@ -90,8 +142,8 @@ DASHBOARD_HTML = r"""<!doctype html>
   .brandrow { display:flex; align-items:center; gap:8px; padding:4px 8px 14px; }
   .mark {
     width:20px; height:20px; border-radius:5px; flex:0 0 auto;
-    background:linear-gradient(150deg, var(--accent), #2dd4bf);
-    box-shadow:0 0 0 1px rgba(52,211,153,.25), 0 4px 14px -6px rgba(52,211,153,.6);
+    background:linear-gradient(150deg, var(--accent), var(--accent-2));
+    box-shadow:0 0 0 1px color-mix(in srgb, var(--accent) 25%, transparent), 0 4px 14px -6px color-mix(in srgb, var(--accent) 60%, transparent);
   }
   .brandrow b { font-size:13.5px; font-weight:600; letter-spacing:-.02em; }
   .brandrow .env { font-size:10.5px; color:var(--faint); margin-left:auto; }
@@ -105,8 +157,8 @@ DASHBOARD_HTML = r"""<!doctype html>
     padding:6px 8px; border:none; background:none; color:var(--muted);
     font:inherit; font-size:13px; border-radius:var(--r); cursor:pointer; text-align:left;
     transition:background-color .12s var(--ease), color .12s var(--ease); }
-  .snav:hover { background:rgba(255,255,255,.045); color:var(--fg); }
-  .snav[aria-current="page"] { background:rgba(255,255,255,.07); color:var(--fg); font-weight:500; }
+  .snav:hover { background:var(--tint-2); color:var(--fg); }
+  .snav[aria-current="page"] { background:var(--tint-3); color:var(--fg); font-weight:500; }
   .snav .dot { width:7px; height:7px; border-radius:2px; flex:0 0 auto; background:var(--faint); }
   .snav .ct { margin-left:auto; font-size:11.5px; color:var(--faint); font-variant-numeric:tabular-nums; }
   .snav.on .ct { color:var(--muted); }
@@ -126,12 +178,12 @@ DASHBOARD_HTML = r"""<!doctype html>
   .legend i { display:block; font-style:normal; padding:2px 0 2px 16px; position:relative;
     counter-increment:fl; }
   .legend i::before { content:counter(fl); position:absolute; left:0; top:2px;
-    color:rgba(52,211,153,.7); font-variant-numeric:tabular-nums; font-size:10px; }
+    color:color-mix(in srgb, var(--accent) 70%, transparent); font-variant-numeric:tabular-nums; font-size:10px; }
 
   .sfoot { margin-top:auto; padding:10px 8px 2px; border-top:1px solid var(--line); }
   .privacy { font-size:10.5px; line-height:1.65; color:var(--faint); }
   .privacy strong { display:block; color:var(--muted); font-weight:550; margin-bottom:3px; }
-  .privacy .never { text-decoration:line-through; text-decoration-color:rgba(248,113,113,.5); }
+  .privacy .never { text-decoration:line-through; text-decoration-color:color-mix(in srgb, var(--bad) 50%, transparent); }
   .guarantees { font-size:10px; line-height:1.6; color:var(--faint); margin-top:9px; }
 
   /* ---- main ---- */
@@ -150,23 +202,23 @@ DASHBOARD_HTML = r"""<!doctype html>
   .spacer { flex:1; }
   .kbd {
     display:inline-flex; align-items:center; gap:3px; padding:2px 5px; border-radius:4px;
-    border:1px solid var(--line); background:rgba(255,255,255,.03);
+    border:1px solid var(--line); background:var(--tint-1);
     font-size:10.5px; color:var(--faint); font-family:inherit;
   }
   .searchbtn {
     display:flex; align-items:center; gap:8px; height:27px; padding:0 8px 0 9px;
-    border:1px solid var(--line); background:rgba(255,255,255,.025); color:var(--faint);
+    border:1px solid var(--line); background:var(--tint-1); color:var(--faint);
     border-radius:var(--r); font:inherit; font-size:12.5px; cursor:pointer; min-width:190px;
     transition:border-color .15s var(--ease), background-color .15s var(--ease);
   }
-  .searchbtn:hover { border-color:var(--line-strong); background:rgba(255,255,255,.05); }
+  .searchbtn:hover { border-color:var(--line-strong); background:var(--tint-2); }
   .searchbtn .kbd { margin-left:auto; }
   input#search { position:absolute; width:1px; height:1px; opacity:0; pointer-events:none; }
 
   .switch { display:inline-flex; align-items:center; gap:7px; font-size:12px; color:var(--muted); cursor:pointer; white-space:nowrap; }
-  .switch input { appearance:none; width:28px; height:16px; border-radius:999px; background:rgba(255,255,255,.09); border:1px solid var(--line); position:relative; cursor:pointer; transition:background-color .18s var(--ease); }
+  .switch input { appearance:none; width:28px; height:16px; border-radius:999px; background:var(--tint-3); border:1px solid var(--line); position:relative; cursor:pointer; transition:background-color .18s var(--ease); }
   .switch input::after { content:""; position:absolute; top:1.5px; left:1.5px; width:11px; height:11px; border-radius:50%; background:var(--faint); transition:transform .18s var(--ease), background-color .18s var(--ease); }
-  .switch input:checked { background:var(--accent-dim); border-color:rgba(52,211,153,.4); }
+  .switch input:checked { background:var(--accent-dim); border-color:color-mix(in srgb, var(--accent) 40%, transparent); }
   .switch input:checked::after { transform:translateX(12px); background:var(--accent); }
   .switch:hover { color:var(--fg); }
   .status { font-size:11.5px; color:var(--faint); white-space:nowrap; }
@@ -175,11 +227,8 @@ DASHBOARD_HTML = r"""<!doctype html>
   .content { flex:1 1 auto; overflow:auto; min-height:0; }
 
   /* ---- overview ---- */
-  /* Stage colours are tokens so the donut, the legend and the sidebar dots can never drift. */
-  :root{
-    --s-untriaged:#5c616a; --s-known_shape:#34d399; --s-repro_invalid:#fbbf24;
-    --s-reproduced:#7aa2f7; --s-fix_failed:#f87171; --s-fixed:#34d399;
-  }
+  /* Stage colours are tokens (in :root, above) so the donut, the legend and the sidebar
+     dots can never drift. */
   .ov{padding:0 30px 64px;max-width:1340px;margin:0 auto}
   .ov .hero{display:grid;grid-template-columns:1.05fr .95fr;gap:40px;align-items:center;
     padding:46px 0 38px}
@@ -195,12 +244,12 @@ DASHBOARD_HTML = r"""<!doctype html>
   /* Every open failure as its own mark — the glyph stops being decoration. */
   .cst{position:relative;height:320px}
   .cnode{position:absolute;padding:9px;border-radius:12px;border:1px solid var(--line);
-    background:rgba(22,23,27,.72);cursor:pointer;
-    box-shadow:0 12px 34px -18px rgba(0,0,0,.9);
+    background:color-mix(in srgb, var(--raised) 72%, transparent);cursor:pointer;
+    box-shadow:0 12px 34px -18px var(--shadow);
     transition:transform .3s var(--ease),border-color .3s var(--ease)}
-  .cnode:hover{transform:translateY(-3px);border-color:rgba(52,211,153,.5)}
-  .cnode.lead{padding:16px;border-color:rgba(52,211,153,.34);
-    box-shadow:0 0 0 1px rgba(52,211,153,.12),0 22px 60px -26px rgba(52,211,153,.5)}
+  .cnode:hover{transform:translateY(-3px);border-color:color-mix(in srgb, var(--accent) 50%, transparent)}
+  .cnode.lead{padding:16px;border-color:color-mix(in srgb, var(--accent) 34%, transparent);
+    box-shadow:0 0 0 1px color-mix(in srgb, var(--accent) 12%, transparent),0 22px 60px -26px color-mix(in srgb, var(--accent) 50%, transparent)}
   .cnode .cl{display:block;font-size:9.5px;color:var(--faint);margin-top:5px;text-align:center}
 
   .stripe{display:grid;grid-template-columns:repeat(4,1fr);
@@ -215,8 +264,8 @@ DASHBOARD_HTML = r"""<!doctype html>
   .ov .two{display:grid;grid-template-columns:1.5fr 1fr;gap:18px;margin-top:30px}
   .ov .card{background:var(--surface);border:1px solid var(--line);border-radius:16px;
     padding:22px 24px}
-  .ov .card.accent{border-color:rgba(52,211,153,.16);
-    background:linear-gradient(158deg,rgba(52,211,153,.075),var(--surface) 52%)}
+  .ov .card.accent{border-color:color-mix(in srgb, var(--accent) 16%, transparent);
+    background:linear-gradient(158deg,color-mix(in srgb, var(--accent) 7.5%, transparent),var(--surface) 52%)}
   .ov .ch{display:flex;align-items:baseline;gap:11px;margin-bottom:18px}
   .ov .ch h2{margin:0;font-size:14.5px;font-weight:550;letter-spacing:-.022em}
   .ov .ch .sub{font-size:12px;color:var(--faint)}
@@ -238,7 +287,7 @@ DASHBOARD_HTML = r"""<!doctype html>
   .prow{display:flex;align-items:center;gap:13px;padding:10px 0;border-top:1px solid var(--line)}
   .prow:first-child{border-top:none;padding-top:0}
   .prow .nm{font-size:12.5px;min-width:92px}
-  .prow .bar{flex:1;height:7px;border-radius:99px;background:rgba(255,255,255,.05);
+  .prow .bar{flex:1;height:7px;border-radius:99px;background:var(--tint-2);
     overflow:hidden}
   .prow .fill{display:block;height:100%;border-radius:99px;
     background:linear-gradient(90deg,var(--accent-2),var(--accent))}
@@ -249,7 +298,7 @@ DASHBOARD_HTML = r"""<!doctype html>
     background:none;border:none;border-top:1px solid var(--line);color:var(--fg);font:inherit;
     cursor:pointer}
   .orow:first-child{border-top:none}
-  .orow:hover{background:rgba(255,255,255,.025)}
+  .orow:hover{background:var(--tint-1)}
   .orow .t{flex:1;font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .orow .pp{font-size:11.5px;color:var(--muted);min-width:62px;text-align:right}
   .orow .wh{font-size:11.5px;color:var(--faint);min-width:70px;text-align:right}
@@ -274,8 +323,8 @@ DASHBOARD_HTML = r"""<!doctype html>
     color:var(--fg); font:inherit; cursor:pointer; position:relative;
     transition:background-color .12s var(--ease);
   }
-  .row:hover { background:rgba(255,255,255,.028); }
-  .row.sel { background:rgba(255,255,255,.05); }
+  .row:hover { background:var(--tint-1); }
+  .row.sel { background:var(--tint-2); }
   .row.sel::before { content:""; position:absolute; left:0; top:0; bottom:0; width:2px; background:var(--accent); }
   .row .rt { font-size:13px; font-weight:450; letter-spacing:-.008em; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; flex:1 1 auto; }
   .row .rt.mono { font-size:12.5px; }
@@ -291,7 +340,7 @@ DASHBOARD_HTML = r"""<!doctype html>
   .palette {
     width:min(560px, 92vw); background:var(--raised); border:1px solid var(--line-strong);
     border-radius:11px; overflow:hidden;
-    box-shadow:0 24px 70px -18px rgba(0,0,0,.8), 0 0 0 1px rgba(255,255,255,.02) inset;
+    box-shadow:0 24px 70px -18px var(--shadow), 0 0 0 1px var(--tint-1) inset;
   }
   .palette input {
     width:100%; border:none; background:none; color:var(--fg); font:inherit; font-size:14.5px;
@@ -304,7 +353,7 @@ DASHBOARD_HTML = r"""<!doctype html>
     padding:9px 16px; border:none; background:none; color:var(--fg); font:inherit; font-size:13px; cursor:pointer;
   }
   .pitem .pk { margin-left:auto; font-size:11px; color:var(--faint); }
-  .pitem.on { background:rgba(255,255,255,.06); }
+  .pitem.on { background:var(--tint-3); }
   .pitem .ps { color:var(--faint); font-size:11.5px; }
   .pempty { padding:16px; color:var(--faint); font-size:12.5px; }
 
@@ -315,7 +364,7 @@ DASHBOARD_HTML = r"""<!doctype html>
   .verdict .facts { display:flex; flex-wrap:wrap; gap:6px 12px; margin-top:8px; font-size:12.5px; color:var(--faint); }
   .next {
     margin-top:18px; padding:11px 13px; border-radius:var(--r-lg);
-    border:1px solid rgba(52,211,153,.22); background:var(--accent-dim); font-size:13px; line-height:1.55;
+    border:1px solid color-mix(in srgb, var(--accent) 22%, transparent); background:var(--accent-dim); font-size:13px; line-height:1.55;
   }
   .next .lab { font-size:10.5px; letter-spacing:.07em; text-transform:uppercase; color:var(--accent); margin-bottom:3px; }
   /* The primary act on a failure: get the reproduction out of the browser and into CI. */
@@ -332,7 +381,7 @@ DASHBOARD_HTML = r"""<!doctype html>
   .demobar {
     position:sticky; top:0; z-index:60; display:flex; gap:10px; align-items:baseline;
     flex-wrap:wrap; padding:8px 16px; font-size:12.5px; line-height:1.5;
-    background:var(--accent-dim); border-bottom:1px solid rgba(52,211,153,.32); color:var(--fg);
+    background:var(--accent-dim); border-bottom:1px solid color-mix(in srgb, var(--accent) 32%, transparent); color:var(--fg);
   }
   .demobar b { color:var(--accent); font-weight:560; flex:0 0 auto; }
   .demobar span { color:var(--muted); }
@@ -353,7 +402,7 @@ DASHBOARD_HTML = r"""<!doctype html>
   pre {
     white-space:pre-wrap; word-break:break-word; margin:0;
     background:var(--bg); border:1px solid var(--line); border-radius:var(--r);
-    padding:12px; font-size:12px; line-height:1.62; max-height:420px; overflow:auto; color:#c9ccd1;
+    padding:12px; font-size:12px; line-height:1.62; max-height:420px; overflow:auto; color:var(--code);
   }
   table { width:100%; border-collapse:collapse; font-size:12.5px; }
   th { text-align:left; color:var(--faint); font-weight:550; padding:3px 12px 6px 0; }
@@ -362,8 +411,8 @@ DASHBOARD_HTML = r"""<!doctype html>
   ul.tight { margin:6px 0 0; padding-left:17px; font-size:12.5px; color:var(--muted); }
   ul.tight li { margin-bottom:2px; }
   .chips { display:flex; flex-wrap:wrap; gap:5px; margin-top:8px; }
-  .chip { border:1px solid var(--line); background:rgba(255,255,255,.02); border-radius:5px; padding:2px 7px; font-size:11.5px; color:var(--muted); }
-  .chip.strike { text-decoration:line-through; text-decoration-color:rgba(248,113,113,.5); }
+  .chip { border:1px solid var(--line); background:var(--tint-1); border-radius:5px; padding:2px 7px; font-size:11.5px; color:var(--muted); }
+  .chip.strike { text-decoration:line-through; text-decoration-color:color-mix(in srgb, var(--bad) 50%, transparent); }
   .note { font-size:11.5px; color:var(--faint); margin-top:8px; line-height:1.6; }
   .row-actions { display:flex; gap:7px; flex-wrap:wrap; margin-bottom:12px; }
 
@@ -375,18 +424,18 @@ DASHBOARD_HTML = r"""<!doctype html>
   button { cursor:pointer; transition:background-color .14s var(--ease), border-color .14s var(--ease); }
   button:hover { border-color:var(--line-strong); background:var(--raised); }
   button:active { transform:translateY(.5px); }
-  button.primary { background:var(--accent); border-color:var(--accent); color:#04241a; font-weight:550; }
-  button.primary:hover { background:#4ade9f; border-color:#4ade9f; }
+  button.primary { background:var(--accent-solid); border-color:var(--accent-solid); color:var(--accent-fg); font-weight:550; }
+  button.primary:hover { background:var(--accent-hover); border-color:var(--accent-hover); }
   button.ghost { background:none; }
   button.link { background:none; border:none; color:var(--accent); padding:0; font-size:12.5px; }
   button.link:hover { background:none; text-decoration:underline; }
   a { color:var(--accent); text-underline-offset:2px; }
 
   .pill { display:inline-block; padding:1px 7px; border-radius:5px; font-size:11px; border:1px solid var(--line); color:var(--muted); white-space:nowrap; }
-  .pill.ok { color:var(--ok); border-color:rgba(52,211,153,.32); background:rgba(52,211,153,.08); }
-  .pill.bad { color:var(--bad); border-color:rgba(248,113,113,.32); background:rgba(248,113,113,.08); }
-  .pill.warn { color:var(--warn); border-color:rgba(251,191,36,.32); background:rgba(251,191,36,.08); }
-  .pill.acc { color:var(--accent); border-color:rgba(52,211,153,.32); background:var(--accent-dim); }
+  .pill.ok { color:var(--ok); border-color:color-mix(in srgb, var(--accent) 32%, transparent); background:color-mix(in srgb, var(--accent) 8%, transparent); }
+  .pill.bad { color:var(--bad); border-color:color-mix(in srgb, var(--bad) 32%, transparent); background:color-mix(in srgb, var(--bad) 8%, transparent); }
+  .pill.warn { color:var(--warn); border-color:color-mix(in srgb, var(--warn) 32%, transparent); background:color-mix(in srgb, var(--warn) 8%, transparent); }
+  .pill.acc { color:var(--accent); border-color:color-mix(in srgb, var(--accent) 32%, transparent); background:var(--accent-dim); }
   .muted { color:var(--muted); } .err { color:var(--bad); }
 
   /* ---- skeletons, teaching, setup ---- */
@@ -400,22 +449,12 @@ DASHBOARD_HTML = r"""<!doctype html>
   .teach {
     display:flex; gap:8px; align-items:baseline;
     padding:8px 16px 8px 45px; border-bottom:1px solid var(--line);
-    font-size:11.5px; color:var(--faint); line-height:1.55; background:rgba(255,255,255,.012);
+    font-size:11.5px; color:var(--faint); line-height:1.55; background:var(--tint-1);
   }
   .teach span { flex:1 1 auto; }
   .teach button { background:none; border:none; color:var(--faint); padding:0 3px; font-size:13px; line-height:1; flex:0 0 auto; }
   .teach button:hover { color:var(--fg); background:none; }
 
-  .setup { max-width:600px; }
-  .setup h1 { font-size:19px; margin:0 0 6px; font-weight:560; letter-spacing:-.02em; }
-  .setup ol { list-style:none; margin:16px 0 0; padding:0; }
-  .setup li { display:flex; gap:12px; padding:13px 0; border-top:1px solid var(--line); }
-  .setup li:first-child { border-top:none; }
-  .setup .tick { flex:0 0 auto; width:19px; height:19px; border-radius:50%; display:grid; place-items:center; border:1px solid var(--line-strong); color:var(--faint); font-size:10px; margin-top:1px; }
-  .setup li.done .tick { border-color:rgba(52,211,153,.5); color:var(--ok); background:var(--accent-dim); }
-  .setup li.done .st { color:var(--muted); }
-  .setup .st { font-size:13.5px; font-weight:500; }
-  .setup .sd { font-size:12.5px; color:var(--faint); margin-top:3px; line-height:1.55; }
   .setupbar { display:flex; align-items:center; gap:12px; padding:8px 16px; border-bottom:1px solid var(--line); font-size:11.5px; color:var(--faint); background:var(--panel); }
   .setupbar b { color:var(--accent); font-weight:550; }
 
@@ -424,6 +463,304 @@ DASHBOARD_HTML = r"""<!doctype html>
   .gate p { color:var(--muted); font-size:13px; margin:0 0 16px; line-height:1.6; }
   .gate .field { display:flex; gap:7px; }
   .gate input { flex:1; padding:7px 10px; }
+
+  /* ---- 0.15.0: lifecycle strip, next action, guide dock, first screen ---- */
+  .verdict .facts .pill { padding:2px 9px; border-radius:99px; }
+  .lifecycle { list-style:none; margin:20px 0 0; padding:0; display:grid;
+    grid-template-columns:repeat(4,minmax(0,1fr)); gap:6px; }
+  .lifecycle li { border-top:3px solid var(--line-strong); padding-top:7px; font-size:12px;
+    color:var(--faint); min-width:0; }
+  .lifecycle li b { display:block; color:var(--muted); font-weight:500; font-size:12.5px; }
+  .lifecycle li.done { border-top-color:var(--accent); }
+  .lifecycle li.done b, .lifecycle li.cur b { color:var(--fg); }
+  .lifecycle li.cur { border-top-color:var(--fg); }
+  .lifecycle li.red { border-top-color:var(--bad); }
+  .next-card { margin-top:18px; padding:16px 18px; border-radius:12px;
+    border:1px solid color-mix(in srgb, var(--accent) 30%, transparent); background:color-mix(in srgb, var(--accent) 6%, transparent); }
+  .next-card h2 { margin:0; font-size:15px; font-weight:600; letter-spacing:-.018em; }
+  .next-card .why { margin:5px 0 13px; color:var(--muted); font-size:13px; line-height:1.55;
+    max-width:66ch; }
+  .next-card .row-actions { margin-bottom:0; }
+  .next-card button, .gd-card button, .gd-choice button, .choice button {
+    border-radius:99px; padding:6px 14px; }
+  button[data-act]:disabled { opacity:.72; cursor:progress; }
+  .out { margin:11px 0 0; font-size:12.5px; line-height:1.5; }
+  .out.ok { color:var(--ok); } .out.bad { color:var(--bad); } .out.warn { color:var(--warn); }
+  .hint { margin-top:14px; padding:11px 13px; border-radius:var(--r-lg);
+    border:1px solid var(--line-strong); background:var(--surface); font-size:13px; line-height:1.55; }
+  .hint .lab { font-size:10.5px; letter-spacing:.07em; text-transform:uppercase;
+    color:var(--muted); margin-bottom:3px; }
+  .rebaseline { margin-top:10px; display:flex; flex-wrap:wrap; gap:10px; align-items:center; }
+  .rebaseline .note { margin:0; }
+  .ba { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; margin-top:14px; }
+  .ba > div { border:1px solid var(--line); border-radius:10px; padding:12px; background:var(--surface);
+    display:flex; flex-direction:column; gap:3px; min-width:0; }
+  .ba small { color:var(--faint); font-size:11.5px; }
+  .ba b { font-size:17px; font-weight:600; letter-spacing:-.015em; font-variant-numeric:tabular-nums; }
+  .ba span { color:var(--muted); font-size:12px; }
+  .ba .r b { color:var(--bad); } .ba .g b { color:var(--accent); }
+  pre.diffview span { display:block; }
+  .whys { margin-top:14px; display:flex; flex-direction:column; gap:6px; }
+  details.why summary { cursor:pointer; width:max-content; max-width:100%; color:var(--muted);
+    font-size:12.5px; }
+  details.why summary:hover { color:var(--fg); }
+  details.why p { margin:6px 0 4px 14px; color:var(--muted); font-size:12.5px; line-height:1.6;
+    max-width:70ch; }
+  pre.diffview .add { color:var(--ok); background:color-mix(in srgb, var(--accent) 8%, transparent); }
+  pre.diffview .del { color:var(--bad); background:color-mix(in srgb, var(--bad) 8%, transparent); }
+
+  .guide-slot { display:contents; }
+  .guide-dock { position:fixed; z-index:50; right:0; top:var(--guide-top,45px); bottom:0;
+    width:300px; overflow:auto; display:flex; flex-direction:column; gap:16px;
+    padding:18px 16px 16px; background:var(--panel); border-left:1px solid var(--line);
+    font-size:13px; line-height:1.5; }
+  .content.guided { padding-right:300px; }
+  .gd-head { order:-2; display:flex; align-items:baseline; gap:8px; }
+  .gd-head h2 { margin:0; font-size:13.5px; font-weight:600; letter-spacing:-.012em; }
+  .gd-count { font-size:11.5px; color:var(--faint); }
+  .gd-hide { margin-left:auto; background:none; border:none; color:var(--muted); padding:2px 4px;
+    font-size:12px; }
+  .gd-hide:hover { background:none; color:var(--fg); }
+  .gd-prog { order:-1; display:grid; grid-template-columns:repeat(4,1fr); gap:4px; }
+  .gd-prog i { height:4px; border-radius:99px; background:var(--line-strong); }
+  .gd-prog i.d { background:var(--accent); } .gd-prog i.c { background:var(--fg); }
+  .gd-steps { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:15px; }
+  .gd-step { display:grid; grid-template-columns:22px minmax(0,1fr); gap:10px; align-items:start; }
+  .gd-step .ic { width:22px; height:22px; border-radius:99px; border:1px solid var(--line-strong);
+    display:grid; place-items:center; font-size:11px; color:var(--faint);
+    font-variant-numeric:tabular-nums; }
+  .gd-step.d .ic { background:var(--accent-solid); border-color:var(--accent-solid); color:var(--accent-fg); }
+  .gd-step.c .ic { border-color:var(--fg); color:var(--fg); }
+  .gd-step .gb { min-width:0; }
+  .gd-step .gt { display:block; color:var(--muted); font-size:13px; padding-top:1px; }
+  .gd-step.d .gt, .gd-step.c .gt { color:var(--fg); font-weight:500; }
+  .gd-step small { display:block; color:var(--faint); font-size:12px; margin-top:2px; }
+  .gd-step .gb > button { margin-top:8px; }
+  .gd-card { margin-top:9px; padding:12px; border:1px solid var(--line-strong); border-radius:10px;
+    background:var(--bg); display:flex; flex-direction:column; align-items:flex-start; gap:10px; }
+  .gd-card p { margin:0; font-size:12.5px; color:var(--muted); }
+  .gd-card .out { margin:0; }
+  .gd-small { font-size:11.5px !important; color:var(--faint) !important; }
+  .gd-finish { display:flex; flex-direction:column; gap:10px; padding-top:14px;
+    border-top:1px solid var(--line); }
+  .gd-finish p { margin:0; font-size:12.5px; color:var(--muted); overflow-wrap:anywhere; }
+  .gd-next { margin:6px 0 0; font-size:13px; font-weight:600; }
+  .gd-choice { display:flex; flex-direction:column; align-items:flex-start; gap:6px; padding:11px 12px;
+    border:1px solid var(--line-strong); border-radius:10px; background:var(--bg); }
+  .gd-choice span { font-size:12px; color:var(--muted); }
+  .gd-choice button { order:3; }
+  .gd-finish .fo-1 { order:1; } .gd-finish .fo-2 { order:2; } .gd-finish .fo-3 { order:3; }
+  .gd-finish .fo-4 { order:4; } .gd-finish .fo-5 { order:5; } .gd-finish .fo-6 { order:6; }
+  .gd-finish .fo-7 { order:7; }
+  .gd-finish .link { text-align:left; color:var(--muted); font-size:12px; }
+  .gd-foot { order:3; margin-top:auto; display:flex; justify-content:space-between; gap:10px;
+    align-items:center; font-size:11.5px; color:var(--faint); }
+  .gd-foot .link { color:var(--muted); font-size:11.5px; }
+  .guide-dock.min { top:auto; bottom:14px; right:14px; width:auto; padding:0; overflow:visible;
+    background:none; border:none; }
+  .gd-min { display:flex; align-items:center; gap:10px; border-radius:99px; padding:8px 8px 8px 15px;
+    background:var(--raised); border:1px solid color-mix(in srgb, var(--accent) 35%, transparent);
+    box-shadow:0 14px 34px -16px var(--shadow); font-size:12.5px; }
+  .gd-min span { color:var(--muted); }
+  .gd-min .gd-show { color:var(--accent); padding:2px 8px 2px 2px; font-weight:550; }
+  .content.guided-min { padding-bottom:64px; }
+  .snav.gnav { margin-top:12px; border:1px solid color-mix(in srgb, var(--accent) 30%, transparent); background:color-mix(in srgb, var(--accent) 6%, transparent);
+    color:var(--fg); }
+  .snav.gnav .ct { color:var(--accent); }
+  .cmd { display:flex; align-items:center; justify-content:space-between; gap:10px;
+    background:var(--bg); border:1px solid var(--line-strong); border-radius:8px; padding:5px 5px 5px 10px; }
+  .cmd code { font-size:12px; color:var(--fg); white-space:nowrap; overflow-x:auto; min-width:0; }
+  .gd-finish .cmd code { white-space:pre-wrap; overflow-wrap:anywhere; font-size:11.5px; }
+  .cmd .prompt { color:var(--accent); }
+  code.nowrap { white-space:nowrap; font-size:11.5px; color:var(--muted); }
+  .cmd button { flex:0 0 auto; padding:3px 9px; font-size:11.5px; }
+
+  .first { max-width:840px; padding-top:44px; }
+  .first h1 { margin:0; font-size:24px; font-weight:600; letter-spacing:-.028em; line-height:1.2; }
+  .first .lede { color:var(--muted); font-size:14px; line-height:1.6; max-width:60ch; margin:9px 0 0; }
+  .choose { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; margin-top:26px; }
+  .choice { display:flex; flex-direction:column; gap:12px; padding:18px; border-radius:14px;
+    border:1px solid var(--line); background:var(--surface); min-width:0; }
+  .choice.pick { border-color:color-mix(in srgb, var(--accent) 40%, transparent); background:color-mix(in srgb, var(--accent) 6%, transparent); }
+  .choice h2 { margin:0; font-size:16px; font-weight:600; letter-spacing:-.02em; }
+  .choice p { margin:0; color:var(--muted); font-size:13px; line-height:1.55; }
+  .choice .note { margin:0; }
+  .choice .row-actions { margin:auto 0 0; }
+
+  /* ---- the Setup page (screen E): four numbered tracks on one rail ---- */
+  .sp { max-width:760px; padding-top:40px; }
+  .sp h1 { margin:0; font-size:24px; font-weight:600; letter-spacing:-.028em; line-height:1.2;
+    overflow-wrap:anywhere; }
+  .sp-lede { color:var(--muted); font-size:14px; line-height:1.6; margin:9px 0 0; max-width:62ch; }
+  .sp-steps, .sp-summary { list-style:none; margin:26px 0 0; padding:0; counter-reset:none; }
+  .sp-step { display:grid; grid-template-columns:30px minmax(0,1fr); gap:16px; position:relative;
+    padding:0 0 26px; }
+  /* The rail: a hairline joining each number to the next, lit once the step is done. */
+  .sp-step::before { content:""; position:absolute; left:14px; top:32px; bottom:4px; width:1px;
+    background:var(--line-strong); }
+  .sp-step:last-child::before { display:none; }
+  .sp-step.d::before { background:linear-gradient(var(--accent), color-mix(in srgb, var(--accent) 18%, transparent)); }
+  .sp-num { width:30px; height:30px; border-radius:50%; display:grid; place-items:center;
+    border:1px solid var(--line-strong); color:var(--muted); font-size:12.5px; font-weight:600;
+    font-variant-numeric:tabular-nums; background:var(--bg); position:relative; }
+  .sp-step.d .sp-num { border-color:color-mix(in srgb, var(--accent) 50%, transparent); color:var(--ok); background:var(--accent-dim); }
+  .sp-step.c .sp-num { border-color:var(--fg); color:var(--fg);
+    box-shadow:0 0 0 4px var(--tint-2); }
+  .sp-main { min-width:0; display:flex; flex-direction:column; gap:11px; padding-top:4px; }
+  .sp-top { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+  .sp-top h2 { margin:0; font-size:16px; font-weight:600; letter-spacing:-.02em; }
+  .sp-top .pill { margin-left:auto; border-radius:99px; padding:2px 9px; }
+  .sp-step.d .sp-top h2 { color:var(--muted); font-weight:550; }
+  .sp-line, .sp-text { margin:-4px 0 0; color:var(--muted); font-size:13px; line-height:1.55;
+    max-width:66ch; }
+  .sp-text { margin:0; }
+  .sp-step.c .sp-main { padding:16px 18px 18px; margin-top:-4px; border-radius:14px;
+    border:1px solid var(--line-strong); background:var(--surface); }
+  .sp-step.c .sp-line { margin:-4px 0 0; color:var(--fg); }
+  .sp-main > .row-actions { margin:0; }
+  .sp-main p, .sp-main .note, .sp-main .out { margin:0; }
+  .sp-main button.primary, .sp-main button.ghost { border-radius:99px; padding:6px 14px; }
+  .sp-main .cmd button { padding:3px 9px; }
+  /* A command wraps rather than scrolls: Copy is right there, and a clipped flag reads as
+     the whole command. */
+  .sp .cmd code { white-space:pre-wrap; overflow-wrap:anywhere; }
+  .sp-hint { color:var(--faint); font-size:12px; line-height:1.5; }
+  .sp-fields { display:flex; flex-direction:column; gap:12px; }
+  .sp-field { display:flex; flex-direction:column; gap:5px; max-width:440px; }
+  .sp-lab { font-size:13px; color:var(--fg); }
+  .sp-field input { width:100%; padding:7px 10px; font-size:13px; background:var(--bg);
+    border-color:var(--line-strong); }
+  .sp-field input:focus-visible { border-color:var(--accent); }
+  .sp-main > .link { align-self:flex-start; }
+  .sp-tabs { display:inline-flex; align-self:flex-start; padding:3px; gap:2px; border-radius:99px;
+    border:1px solid var(--line); background:var(--bg); flex-wrap:wrap; }
+  .sp-tabs .seg { border:none; background:none; border-radius:99px; padding:4px 12px;
+    color:var(--muted); font-size:12.5px; }
+  .sp-tabs .seg:hover { color:var(--fg); background:var(--tint-2); }
+  .sp-tabs .seg.on { background:var(--raised); color:var(--fg); box-shadow:inset 0 0 0 1px var(--line-strong); }
+  .sp-change[open] { display:flex; flex-direction:column; gap:11px; }
+  .sp-change p { margin:0; }
+  .sp-main details.why pre { max-height:260px; overflow:auto; margin:8px 0; font-size:11.5px; }
+  .sp-env { display:flex; flex-direction:column; gap:6px; }
+  .sp-secrets { display:flex; flex-direction:column; gap:7px; padding:12px; border-radius:10px;
+    border:1px solid color-mix(in srgb, var(--accent) 30%, transparent); background:color-mix(in srgb, var(--accent) 6%, transparent); }
+  .sp-secret { display:grid; grid-template-columns:minmax(0,190px) minmax(0,1fr) auto; gap:10px;
+    align-items:center; }
+  .sp-secret b { font:500 11.5px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; color:var(--muted); }
+  .sp-secret code { font-size:12px; color:var(--fg); overflow-wrap:anywhere; min-width:0; }
+  .sp-secret button { padding:3px 9px; font-size:11.5px; }
+  .sp-summary { display:flex; flex-direction:column; border:1px solid var(--line);
+    border-radius:14px; background:var(--surface); overflow:hidden; }
+  .sp-summary li { display:grid; grid-template-columns:24px minmax(0,190px) minmax(0,1fr); gap:12px;
+    align-items:center; padding:12px 16px; border-top:1px solid var(--line); font-size:13px; }
+  .sp-summary li:first-child { border-top:none; }
+  .sp-summary .sp-num { width:22px; height:22px; font-size:11px; border-color:color-mix(in srgb, var(--accent) 50%, transparent);
+    color:var(--ok); background:var(--accent-dim); }
+  .sp-summary b { font-weight:550; }
+  .sp-summary li > span:last-child { color:var(--muted); }
+  .sp > .link { margin-top:14px; }
+  .sp > .box { margin-top:22px; }
+
+  /* ---- Needs you (screen F): open failures grouped by the next thing to do ---- */
+  .ny { max-width:1000px; padding-top:36px; }
+  .ny-top { display:flex; flex-wrap:wrap; align-items:baseline; gap:8px 28px;
+    padding-bottom:22px; margin-bottom:22px; border-bottom:1px solid var(--line); }
+  .ny-top h1 { margin:0; font-size:26px; font-weight:600; letter-spacing:-.03em; line-height:1.15; }
+  .ny-top h1 b { color:var(--accent); font-weight:650; font-variant-numeric:tabular-nums;
+    margin-right:1px; }
+  .ny-stats { list-style:none; margin:0; padding:0; display:flex; flex-wrap:wrap; gap:6px 0;
+    color:var(--muted); font-size:13.5px; }
+  .ny-stats li { display:flex; align-items:baseline; gap:6px; }
+  .ny-stats li + li::before { content:""; align-self:center; width:1px; height:13px;
+    background:var(--line-strong); margin:0 16px 0 18px; }
+  .ny-stats b { color:var(--fg); font-weight:600; font-size:15px; font-variant-numeric:tabular-nums; }
+  .ny-group { background:var(--surface); border:1px solid var(--line); border-radius:14px;
+    margin-bottom:14px; box-shadow:var(--card-shadow); }
+  .ny-gh { display:grid; grid-template-columns:auto auto minmax(0,1fr); align-items:center;
+    column-gap:9px; padding:14px 18px 13px; border-bottom:1px solid var(--line); }
+  .ny-gh h2 { margin:0; font-size:14.5px; font-weight:600; letter-spacing:-.015em;
+    display:flex; align-items:center; gap:9px; }
+  .ny-dot { width:8px; height:8px; border-radius:3px; flex:0 0 auto; background:var(--faint); }
+  .t-bad .ny-dot { background:var(--bad); } .t-acc .ny-dot { background:var(--accent); }
+  .t-warn .ny-dot { background:var(--warn); }
+  .ny-ct { font-size:11.5px; color:var(--muted); border:1px solid var(--line-strong);
+    border-radius:99px; padding:0 7px; line-height:18px; font-variant-numeric:tabular-nums; }
+  .ny-gh p { grid-column:1 / -1; margin:3px 0 0 17px; color:var(--muted); font-size:12.5px;
+    line-height:1.5; }
+  .ny-rows { list-style:none; margin:0; padding:0; }
+  /* A fixed button column keeps people and age aligned from one group to the next. */
+  .ny-row { display:grid; grid-template-columns:minmax(0,1fr) 76px 84px 152px; align-items:center;
+    gap:16px; padding:12px 18px; border-top:1px solid var(--line);
+    transition:background-color .12s var(--ease); }
+  .ny-row:first-child { border-top:none; }
+  .ny-row:hover { background:var(--tint-1); }
+  .ny-rows .ny-row:last-child { border-radius:0 0 13px 13px; }
+  .ny-main { min-width:0; display:flex; flex-direction:column; align-items:flex-start; gap:2px; }
+  .ny-title { background:none; border:none; padding:0; text-align:left; max-width:100%;
+    font-size:13.5px; font-weight:500; color:var(--fg); letter-spacing:-.008em;
+    white-space:nowrap; overflow:hidden; text-overflow:ellipsis; border-radius:4px; }
+  .ny-title.mono { font-size:12.5px; }
+  .ny-title:hover { background:none; text-decoration:underline; text-underline-offset:3px;
+    text-decoration-color:var(--line-strong); }
+  .ny-why { font-size:12.5px; color:var(--muted); line-height:1.45; }
+  .ny-people, .ny-age { font-size:12px; color:var(--faint); text-align:right; white-space:nowrap;
+    font-variant-numeric:tabular-nums; }
+  .ny-row > button { border-radius:99px; padding:6px 14px; white-space:nowrap; justify-self:end; }
+  .ny-lead { display:flex; align-items:center; gap:18px; margin-bottom:16px; padding:16px 18px;
+    border-radius:14px; border:1px solid color-mix(in srgb, var(--accent) 30%, transparent);
+    background:var(--accent-dim); box-shadow:var(--card-shadow); }
+  .ny-lead-text { flex:1 1 auto; min-width:0; }
+  .ny-lead-k { margin:0 0 3px; font-size:10.5px; letter-spacing:.07em; text-transform:uppercase;
+    color:var(--accent); }
+  .ny-lead h2 { margin:0; font-size:15px; font-weight:600; letter-spacing:-.018em; }
+  .ny-lead-text > p:last-child { margin:4px 0 0; color:var(--muted); font-size:12.5px;
+    line-height:1.5; }
+  .ny-lead button { flex:0 0 auto; border-radius:99px; padding:6px 14px; }
+  .ny-empty { padding:6px 0; }
+  .ny-empty p { margin:0 0 14px; color:var(--muted); font-size:14px; }
+  @media (max-width: 640px) {
+    .ny { padding-top:24px; }
+    .ny-top { flex-direction:column; align-items:flex-start; gap:10px; padding-bottom:18px; }
+    .ny-top h1 { font-size:22px; }
+    .ny-stats { flex-direction:column; gap:3px; }
+    .ny-stats li + li::before { display:none; }
+    .ny-gh { padding:13px 14px 12px; }
+    .ny-row { grid-template-columns:auto auto minmax(0,1fr); gap:6px 12px; padding:13px 14px; }
+    .ny-row > button { justify-self:end; }
+    .ny-main { grid-column:1 / -1; }
+    .ny-title { white-space:normal; }
+    .ny-people, .ny-age { text-align:left; }
+    .ny-lead { flex-direction:column; align-items:flex-start; gap:12px; padding:14px; }
+  }
+
+  @media (max-width: 900px) {
+    .guide-dock:not(.min) { top:auto; left:0; width:auto; max-height:46vh; border-left:none;
+      border-top:1px solid var(--line-strong); border-radius:14px 14px 0 0;
+      box-shadow:0 -18px 40px -22px var(--shadow); }
+    .content.guided { padding-right:0; padding-bottom:46vh; }
+    .guide-dock.min { left:12px; right:12px; }
+    .gd-min { width:100%; justify-content:space-between; }
+  }
+  @media (min-width: 861px) and (max-width: 900px) {
+    .guide-dock:not(.min) { left:var(--sidebar); }
+  }
+  @media (max-width: 640px) {
+    .choose { grid-template-columns:1fr; }
+    .lifecycle { grid-template-columns:repeat(2,minmax(0,1fr)); row-gap:12px; }
+    .ba { grid-template-columns:1fr; }
+    .first { padding-top:28px; }
+    .sp { padding-top:26px; }
+    .sp h1 { font-size:21px; }
+    .sp-step { grid-template-columns:24px minmax(0,1fr); gap:11px; }
+    .sp-step::before { left:11px; top:28px; }
+    .sp-num { width:24px; height:24px; font-size:11.5px; }
+    .sp-step.c .sp-main { padding:13px 13px 15px; }
+    .sp-top .pill { margin-left:0; }
+    .sp-secret { grid-template-columns:minmax(0,1fr) auto; }
+    .sp-secret b { grid-column:1 / -1; }
+    .sp-summary li { grid-template-columns:22px minmax(0,1fr); row-gap:2px; }
+    .sp-summary li > span:last-child { grid-column:2; }
+  }
 
   @media (max-width: 860px) {
     body { overflow:auto; }
@@ -680,12 +1017,47 @@ DASHBOARD_HTML = r"""<!doctype html>
     }));
     return el("table", {}, [body]);
   }
+  // Copy text, and say so only when it really was copied. Without the Clipboard API (or when
+  // it refuses), the text is selected in a hidden field and copied the older way; when that
+  // fails too, the promise rejects with a plain sentence for the button to show.
+  var COPY_FAILED = "Couldn't copy. This browser blocked the clipboard.";
+  function copyByHand(text) {
+    var area = el("textarea", { readonly: "readonly", "aria-hidden": "true",
+                                style: "position:fixed;top:0;left:0;opacity:0" });
+    area.value = text;
+    document.body.appendChild(area);
+    area.select();
+    var ok = false;
+    try { ok = document.execCommand("copy"); } catch (e) { ok = false; }
+    area.remove();
+    if (!ok) throw new Error(COPY_FAILED);
+  }
+  function copyText(text) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      return navigator.clipboard.writeText(text).catch(function () { copyByHand(text); });
+    }
+    return Promise.resolve().then(function () { copyByHand(text); });
+  }
+  function selectContents(node) {
+    if (!node || !window.getSelection) return false;
+    var range = document.createRange();
+    range.selectNodeContents(node);
+    var sel = window.getSelection();
+    sel.removeAllRanges();
+    sel.addRange(range);
+    return true;
+  }
   function copyBtn(getText, label) {
     var b = el("button", { class: "ghost", text: label || "Copy" });
     b.onclick = function () {
-      if (navigator.clipboard) navigator.clipboard.writeText(getText());
-      b.textContent = "Copied";
-      setTimeout(function () { b.textContent = label || "Copy"; }, 1500);
+      copyText(getText()).then(function () { b.textContent = "Copied"; }, function () {
+        // The text sits right beside the button: select it, so one keystroke copies it.
+        var picked = selectContents(b.parentNode && b.parentNode.querySelector("code"));
+        b.textContent = picked ? "Couldn't copy. It's selected."
+                               : "Couldn't copy. Select the text and copy it yourself.";
+      }).then(function () {
+        setTimeout(function () { b.textContent = label || "Copy"; }, 1500);
+      });
     };
     return b;
   }
@@ -776,9 +1148,20 @@ DASHBOARD_HTML = r"""<!doctype html>
     if (tech) return (shape.fingerprint || {}).route || "(no route)";
     return shape.plain_summary || (shape.fingerprint || {}).route || "Unknown failure";
   }
-  function stageNameFor(shape, stage) {
-    return tech ? stage.label : (shape.stage_label || stage.label);
-  }
+  // The vocabulary (spec section 9, the glossary on the review page): the plain words the
+  // console shows for the system's internal names. The names themselves stay in the code, the
+  // API, the enum values and the verdict codes; only what a person reads changes. The agent
+  // packet's notes (agent_packet.py) use the same words. A CI token is the verify scope,
+  // labelled in SCOPES as "CI token (can only report results)".
+  var VOCAB = {
+    shape: "failure",
+    draft: "Test written",
+    reproduced: "Fails as reported",
+    confirmed_fixed: "Fix verified",
+    needs_setup: "Needs one setting",
+    held_out_failed: "Failed the hidden check",
+    replayability: "How reliably it reproduces"
+  };
   var CONFIDENCE = [
     [0.85, "Reliably reproducible"], [0.70, "Likely reproducible"],
     [0.55, "Might be reproducible"], [0.40, "Hard to reproduce"]
@@ -797,7 +1180,7 @@ DASHBOARD_HTML = r"""<!doctype html>
       "the page address contains an ID, so the test needs a real account to run against",
     unstable_selector:
       "some buttons are identified by their position or styling, which changes when the page " +
-      "is redesigned — the test may break for the wrong reason",
+      "is redesigned, so the test may break for the wrong reason",
     missing_selector: "we could not tell which control was used, so the test has to guess",
     no_terminal_action:
       "the report does not end on a clear action, so there is nothing obvious to assert on",
@@ -811,26 +1194,49 @@ DASHBOARD_HTML = r"""<!doctype html>
   // read HTML.
 
   // ---- routing --------------------------------------------------------------------------
+  // "Needs you" lands: what is waiting on a person comes before how things are trending.
+  // Trends is the old overview, charts and all.
   var ROUTES = [
-    { id: "overview", label: "Overview", render: renderOverview },
+    { id: "needs", label: "Needs you", render: renderNeedsYou },
     { id: "board", label: "Failures", render: renderBoard },
+    { id: "trends", label: "Trends", render: renderOverview },
+    { id: "setup", label: "Setup", render: renderSetup },
     { id: "agents", label: "Agents", render: renderAgents },
     { id: "governance", label: "Governance", render: renderGovernance }
   ];
-  var current = "overview";
+  var current = "needs";
 
   var lastShapes = [];         // cached for the sidebar counts and the command palette
+  var lastOverview = null;     // the `overview` block of the newest /shapes read
   var stageFilter = null;      // null = all stages
 
   function renderNav() {
     clear(navEl);
     navEl.appendChild(el("p", { class: "slabel", text: "Console" }));
     ROUTES.forEach(function (r) {
-      var b = el("button", { class: "snav", text: r.label,
-                             onclick: function () { go(r.id); } });
+      // Needs you and Setup carry live counts ("3", "2 of 4"); the hosted sample console has
+      // no setup to count.
+      var ct = r.id === "needs" ? { id: "needsct", text: needsCount() }
+             : (r.id === "setup" && !DEMO
+                ? { id: "setupct", text: lastSetup ? lastSetup.done + " of 4" : "" } : null);
+      var b = ct
+        ? el("button", { class: "snav", onclick: function () { go(r.id); } }, [
+            el("span", { text: r.label }),
+            el("span", { class: "ct", id: ct.id, text: ct.text })
+          ])
+        : el("button", { class: "snav", text: r.label,
+                         onclick: function () { go(r.id); } });
       if (r.id === current) b.setAttribute("aria-current", "page");
       navEl.appendChild(b);
     });
+    // The guide's way back in: it can be hidden, and this reopens it.
+    if (guideOn()) {
+      navEl.appendChild(el("button", { class: "snav gnav", onclick: reopenGuide }, [
+        el("span", { text: "Getting started" }),
+        el("span", { class: "ct", text: guide.recorded ? "example"
+                                                       : guideDoneCount(guide) + "/4" })
+      ]));
+    }
     renderStageNav();
   }
 
@@ -884,13 +1290,18 @@ DASHBOARD_HTML = r"""<!doctype html>
     current = id;
     currentShapeId = null;
     selectedRow = -1;
+    if (id !== "setup") ciToken = null;   // shown once: leaving the page forgets it
     renderNav();
     syncChrome();
     if (!token) return renderGate();
     loadStatus();   // counts move as you work — refresh them on every navigation
+    // The views that read /shapes keep the Needs-you count fresh; anywhere else, read it once.
+    if (!lastOverview && ["needs", "board", "trends"].indexOf(id) < 0) {
+      api("/shapes").then(function (d) { noteOverview(d.overview); }, function () {});
+    }
     var route = ROUTES.filter(function (r) { return r.id === id; })[0] || ROUTES[0];
     renderCrumbs([{ text: route.label }]);
-    route.render();
+    return route.render();
   }
   function mount(node) {
     clear(viewEl);
@@ -898,11 +1309,16 @@ DASHBOARD_HTML = r"""<!doctype html>
     viewEl.scrollTop = 0;
     viewEl.setAttribute("aria-busy", "false");
     syncChrome();
+    if (!node.hasAttribute("data-failure-page")) {
+      pageShape = null; pageTrace = null; pageNext = null; selectTab = null;
+    }
+    attachGuide();
   }
   function mountLoading(node) {
     clear(viewEl);
     viewEl.appendChild(node);
     viewEl.setAttribute("aria-busy", "true");
+    attachGuide();
   }
 
   // ---- token gate -----------------------------------------------------------------------
@@ -915,6 +1331,7 @@ DASHBOARD_HTML = r"""<!doctype html>
       token = v;
       sessionStorage.setItem("ss_token", v);
       loadStatus();
+      guideReady = loadGuide().then(function () { renderNav(); attachGuide(); });
       go(current);
     }
     input.onkeydown = function (e) { if (e.key === "Enter") submit(); };
@@ -925,7 +1342,7 @@ DASHBOARD_HTML = r"""<!doctype html>
                       "and is never sent anywhere but your own host." }),
       el("div", { class: "field" }, [input, el("button", { class: "primary", text: "Connect",
                                                            onclick: submit })]),
-      el("p", { class: "note", text: "No agent ever receives this credential — agents get their " +
+      el("p", { class: "note", text: "No agent ever receives this credential. Agents get their " +
                                      "own scoped, revocable tokens from the Agents tab." })
     ]));
     input.focus();
@@ -967,10 +1384,31 @@ DASHBOARD_HTML = r"""<!doctype html>
     document.getElementById("flow-plain").hidden = tech;
   }
 
-  async function loadStatus() {
+  // browser_available is null while the host is still looking for the test browser (the
+  // first look can take many seconds, so the host answers without waiting). That is
+  // "checking", never "missing": ask again every 2 s, at most 15 times, until it is known.
+  var statusRepolls = 0;
+  var statusTimer = null;
+  function repollWhileChecking(s) {
+    if (s && s.browser_available === null && statusRepolls < 15 && !statusTimer) {
+      statusRepolls += 1;
+      statusTimer = setTimeout(function () { statusTimer = null; loadStatus(true); }, 2000);
+    } else if (s && s.browser_available !== null) {
+      statusRepolls = 0;
+    }
+  }
+
+  // `repoll` is the bounded browser re-check: it refreshes the status only, not the setup
+  // count, which nothing about the browser changes.
+  async function loadStatus(repoll) {
     var bar = document.getElementById("statusbar");
+    if (!repoll) loadSetupCount();
     try {
       var s = await adminApi("/status");
+      lastStatus = s;
+      repollWhileChecking(s);
+      var line = document.getElementById("setupbrowser");
+      if (line) line.textContent = browserLine(s);
       clear(bar);
       [["traces", s.traces], ["agents", s.agents_active + "/" + s.agents_total]]
         .forEach(function (pair, i) {
@@ -1118,90 +1556,6 @@ DASHBOARD_HTML = r"""<!doctype html>
     return then.toISOString().slice(0, 10);
   }
 
-  // ---- setup ------------------------------------------------------------------------------
-  // Four steps, each DETECTED rather than ticked by hand, so the checklist can never claim
-  // something that is not true.
-  // Every unmet prerequisite for actually RUNNING a reproduction, each naming the
-  // setting to change. The old panel had one boolean here and left the operator to
-  // guess which of four settings it meant.
-  function missingPrerequisites(s) {
-    var out = (s.readiness || []).filter(function (i) { return !i.ready; })
-      .map(function (i) {
-        return { title: i.title, detail: i.detail, blocking: !!i.blocking };
-      });
-    // The browser is a prerequisite the API cannot see until a run fails.
-    if (s.browser_available === false) {
-      out.push({ title: "Browser", blocking: true,
-                 detail: "Chromium is not installed, so reproductions cannot run here. " +
-                         "Run: npx playwright install chromium" });
-    }
-    // Deny-by-default refuses every semantic selector AND every undeclared route until
-    // BOTH lists are populated. The host computes this over both policies, so a
-    // half-configured tenant (testids approved, no route templates) still shows here
-    // rather than being told it is done while every ingest 422s.
-    if (s.strict_schema && s.strict_allowlists_configured === false) {
-      out.push({ title: "Strict allowlists", blocking: true,
-                 detail: "This profile is deny-by-default. Incoming traces are refused " +
-                         "with 422 until BOTH the approved data-testid values and the " +
-                         "route templates are declared. Set them in Governance." });
-    }
-    return out;
-  }
-
-  function setupSteps(status) {
-    var s = status || {};
-    return [
-      { done: !!token, title: "Connect to your host",
-        detail: "You are connected. This token stays in this browser tab and is never shared " +
-                "with an agent." },
-      { done: (s.traces || 0) > 0, title: "Receive your first report",
-        detail: s.local_mode
-          ? "Open \"Connect your app\" for a snippet that already carries this host's " +
-            "ingest credential, or send a sample below to see the console with evidence in it."
-          : "Install @stepstitch/tracker in your app, or send a sample below to see the " +
-            "console with real evidence in it." },
-      { done: !!s.base_url_configured, title: "Point reproductions at your app",
-        detail: "A generated test needs to know where your application lives, and which " +
-                "values to use for templated routes and form fields. Without this every " +
-                "reproduction targets localhost:3000 and cannot run in CI. Set " +
-                "STEPSTITCH_APP_BASE_URL, or store per-project settings with " +
-                "PUT /admin/config/repro. Run `stepstitch doctor` to check the whole setup.",
-        // Per-item detail from /admin/status, so the panel names WHICH prerequisite is
-        // missing (base URL / route params / form values / auth fixture / browser)
-        // instead of one unhelpful "not ready".
-        missing: missingPrerequisites(s) },
-      { done: (s.verifications || 0) > 0, title: "Let CI report results",
-        detail: "Your CI runs the generated test on the buggy commit and again on the fix, " +
-                "then posts both measured outcomes back. Until it does, nothing can be proven " +
-                "fixed and there is no memory to match new bugs against. Issue a " +
-                "'verify'-scoped token in Agents — CI never needs your admin token." },
-      { done: (s.agents_total || 0) > 0, title: "Connect an AI agent (optional)",
-        detail: "Give an assistant a scoped, revocable token so it can read safe evidence — " +
-                "never raw data. Set this up in Agents." }
-    ];
-  }
-  function setupComplete(status) {
-    return setupSteps(status).every(function (st) { return st.done; });
-  }
-
-  async function sendSampleReport() {
-    // A one-click first trace. Structural and synthetic — the same shape the SDK would send,
-    // so the board fills with something real rather than telling an operator to open a shell.
-    return api("/session", jsonPost({
-      app_id: "console-sample",
-      metadata: { sdk_version: "console-sample" },
-      footsteps: [
-        { timestamp: new Date().toISOString(), type: "navigation", route: "/orders/:id",
-          label: "[masked]" },
-        { timestamp: new Date().toISOString(), type: "click", route: "/orders/:id",
-          target: "[data-testid=place-order]", label: "[masked]" },
-        { timestamp: new Date().toISOString(), type: "api_error", route: "/orders/:id",
-          label: "[masked]",
-          metadata: { status: 500, method: "POST", endpoint: "/api/orders/:id/submit" } }
-      ]
-    }));
-  }
-
   // ---- StepStitch Local: connect your app -------------------------------------------------
   // In local mode the host generates the ingest credential, so the console can hand over a
   // ready-to-paste snippet. The developer never copies a token out of a terminal — the same
@@ -1209,9 +1563,8 @@ DASHBOARD_HTML = r"""<!doctype html>
   var CONNECT_KITS = [
     { id: "next", label: "Next.js",
       code: function (t, origin) {
-        return "// app/providers.tsx — client component\n" +
+        return "// app/providers.tsx: a client component\n" +
           "\"use client\";\n" +
-          "import { StepStitchTracker } from \"@stepstitch/tracker\";\n\n" +
           "import { StepStitchTracker, mountReporter } from \"@stepstitch/tracker\";\n\n" +
           "const tracker = new StepStitchTracker({\n" +
           "  ingestEndpoint: \"/api/stepstitch\",   // your route, below\n" +
@@ -1219,7 +1572,7 @@ DASHBOARD_HTML = r"""<!doctype html>
           "});\n" +
           "tracker.grantConsent(\"v1\");            // capture is OFF until this call\n" +
           "mountReporter({ tracker });            // the \"Report a problem\" control\n\n" +
-          "// app/api/stepstitch/route.ts — the token stays on the server\n" +
+          "// app/api/stepstitch/route.ts: the token stays on the server\n" +
           "export async function POST(req: Request) {\n" +
           "  return fetch(\"" + origin + "/api/stepstitch/v1/session\", {\n" +
           "    method: \"POST\",\n" +
@@ -1235,7 +1588,7 @@ DASHBOARD_HTML = r"""<!doctype html>
       } },
     { id: "express", label: "Express",
       code: function (t, origin) {
-        return "// server.js — proxy so the browser never holds the token\n" +
+        return "// server.js: a proxy, so the browser never holds the token\n" +
           "app.post(\"/api/stepstitch\", express.json(), async (req, res) => {\n" +
           "  const r = await fetch(\"" + origin + "/api/stepstitch/v1/session\", {\n" +
           "    method: \"POST\",\n" +
@@ -1268,144 +1621,637 @@ DASHBOARD_HTML = r"""<!doctype html>
       } },
   ];
 
-  function connectView(status) {
-    var t = (status || {}).local_ingest_token || "";
-    var origin = location.origin;
-    var active = CONNECT_KITS[0];
-    var codeBox = el("pre", { class: "code" });
-    var tabs = el("div", { class: "row-actions" });
-    var checkOut = el("div", { style: "margin-top:10px" });
+  // ---- setup (screen E) -------------------------------------------------------------------
+  // Four numbered steps, in the order each one depends on the one before. Every step's state
+  // comes from GET /admin/setup, which the host derives from what it actually holds, so the
+  // page can never claim something that is not true. The fields write through the existing
+  // PUT /admin/config/repro, and the CI token is an ordinary verify-scoped agent token.
+  var SETUP_STEPS = {
+    capture: { title: "Capture bugs from your app" },
+    tests: { title: "Run tests against your app" },
+    ci: { title: "Verify fixes in your CI" },
+    agent: { title: "Connect your coding agent" }
+  };
+  var SETUP_ORDER = ["capture", "tests", "ci", "agent"];
+  var lastSetup = null;       // GET /admin/setup, for the sidebar count
+  var setupNotes = {};        // step id -> { tone, text }, from a check on this page
+  var setupKit = null;        // the framework tab picked on step 1
+  var setupExpanded = false;  // "Change a setting" once every step is done
+  var ciToken = null;         // shown once, in memory only, until you leave the page
 
-    function paint() {
-      clear(tabs);
-      CONNECT_KITS.forEach(function (k) {
-        var b = el("button", { class: k.id === active.id ? "primary" : "ghost", text: k.label,
-                               onclick: function () { active = k; paint(); } });
-        tabs.appendChild(b);
-      });
-      tabs.appendChild(copyBtn(function () { return active.code(t, origin); }, "Copy"));
-      clear(codeBox);
-      codeBox.appendChild(document.createTextNode(active.code(t, origin)));
+  // The sidebar count. The hosted sample console has no setup to count.
+  function loadSetupCount() {
+    // The Setup page reads it itself, so opening it costs one read, not two.
+    if (DEMO || !token || current === "setup") return;
+    adminApi("/setup").then(function (s) {
+      lastSetup = s;
+      var ct = document.getElementById("setupct");
+      if (ct) ct.textContent = s.done + " of 4";
+    }, function () { /* the page itself says what went wrong */ });
+  }
+
+  // Blockers in plain words. The sentences live in one table on the host (GET
+  // /admin/blockers), shared with the agent packet and the CLI; this page never keeps a copy.
+  var blockerTable = null;
+  var blockersLoading = null;
+  function loadBlockers() {
+    if (DEMO) return Promise.resolve({});   // no blockers to explain in the recorded example
+    if (blockerTable) return Promise.resolve(blockerTable);
+    if (!blockersLoading) {
+      blockersLoading = adminApi("/blockers").then(function (r) {
+        blockerTable = r.blockers || {};
+        return blockerTable;
+      }, function () { blockersLoading = null; return {}; });
     }
-    paint();
+    return blockersLoading;
+  }
+  // A readiness item -> { id, sentence, names: [...], field }. The words are the host's:
+  // /execution puts blockers.explain() on each blocker (`explained`), so the failure page,
+  // the Setup page, the agent packet and the CLI say the same thing. An item without it (a
+  // run's own refusal) falls back to the table's sentence, with no inline fix.
+  function explainBlocker(item) {
+    var b = item || {};
+    var words = b.explained;
+    if (words && words.sentence) {
+      return { id: b.id, sentence: words.sentence, names: words.names || [],
+               field: words.field || null };
+    }
+    var entry = (blockerTable || {})[b.id] || null;
+    return { id: b.id, field: null, names: [],
+             sentence: entry && entry.sentence ? entry.sentence
+                                               : "This test needs one setting before it can run." };
+  }
 
-    // The connection check: has a report arrived from something OTHER than this console's
-    // sample? That is the only signal that the developer's own app is really wired up.
-    var checkBtn = el("button", { class: "primary", text: "Check my connection" });
-    checkBtn.onclick = async function () {
-      checkBtn.disabled = true; checkBtn.textContent = "Checking…";
-      clear(checkOut);
-      try {
-        var data = await api("/sessions?limit=50");
-        var traces = data.traces || data.sessions || [];
-        var real = traces.filter(function (tr) {
-          return (tr.app_id || "") !== "console-sample";
-        });
-        if (real.length) {
-          checkOut.appendChild(el("p", { class: "ok",
-            text: "Connected — " + real.length + " report" + (real.length === 1 ? "" : "s") +
-                  " from your app. Open Failures to see the evidence." }));
-        } else {
-          checkOut.appendChild(el("p", { class: "muted",
-            text: "No report from your app yet. Paste the snippet above, trigger the bug, " +
-                  "and submit a report — then check again." }));
+  // Read, merge and write the project's reproduction settings. The host validates and
+  // refuses anything credential-shaped; its reason is shown as it is.
+  function mergeRepro(cfg, patch) {
+    var out = JSON.parse(JSON.stringify(cfg || {}));
+    if (patch.base_url) out.base_url = patch.base_url;
+    if (patch.route_params) {
+      out.route_params = Object.assign({}, out.route_params || {}, patch.route_params);
+    }
+    if (patch.by_selector) {
+      out.input_values = out.input_values || {};
+      out.input_values.by_selector = Object.assign({}, out.input_values.by_selector || {},
+                                                   patch.by_selector);
+    }
+    if (patch.fixture) out.auth = Object.assign({}, out.auth || {}, { fixture: patch.fixture });
+    return out;
+  }
+  async function saveRepro(patch) {
+    var now = await callHost(ADMIN, "/config/repro");
+    return callHost(ADMIN, "/config/repro", jsonPut({ config: mergeRepro(now.config, patch) }));
+  }
+
+  // The inline fix for one blocker: the fields that answer it, and (unless the page saves
+  // several at once) a Save button that writes through PUT /admin/config/repro.
+  // -> an Element with .patch() returning what it would write, or null when nothing can be
+  // fixed on the spot.
+  function blockerField(explained, opts) {
+    var o = opts || {};
+    var cfg = o.config || {};
+    var inputs = [];
+    function row(label, input, hint) {
+      return el("label", { class: "sp-field" }, [
+        el("span", { class: "sp-lab", text: label }), input,
+        hint ? el("span", { class: "sp-hint", text: hint }) : null
+      ]);
+    }
+    function input(attrs) {
+      var i = el("input", Object.assign({ type: "text", autocomplete: "off",
+                                          spellcheck: "false" }, attrs));
+      inputs.push(i);
+      return i;
+    }
+    var rows = [];
+    var field = explained && explained.field;
+    if (field === "base_url") {
+      var url = input({ type: "url", name: "base_url", value: o.value || cfg.base_url || "",
+                        placeholder: "http://localhost:3000" });
+      rows.push(row(o.label || "Where your app runs", url));
+    } else if (field === "route_params") {
+      var names = (explained.names || []).length ? explained.names : ["id"];
+      names.forEach(function (n) {
+        var v = input({ name: "route:" + n, value: (cfg.route_params || {})[n] || "",
+                        placeholder: "1001" });
+        rows.push(row(n === "id" ? "An id for pages with an id in their address"
+                                 : "A value for :" + n + " in the address", v,
+                      "Use a test record, never a real customer's."));
+      });
+    } else if (field === "input_values") {
+      (explained.names || []).forEach(function (sel) {
+        var v = input({ name: "input:" + sel, placeholder: "a made-up value",
+                        value: ((cfg.input_values || {}).by_selector || {})[sel] || "" });
+        rows.push(row("A test value for " + sel, v, "Made up. Never a real password."));
+      });
+    } else if (field === "auth") {
+      var fx = input({ name: "fixture", value: (cfg.auth || {}).fixture || "",
+                       placeholder: "tests/auth.setup.ts" });
+      rows.push(row("The file that signs in for tests", fx,
+                    "A Playwright setup file. Names only: keep passwords in your CI secrets."));
+    }
+    if (!rows.length) return null;
+
+    var node = el("div", { class: "sp-fields" }, rows);
+    node.patch = function () {
+      var p = {};
+      inputs.forEach(function (i) {
+        var v = i.value.trim();
+        if (!v) return;
+        var name = i.getAttribute("name");
+        if (name === "base_url") p.base_url = v;
+        else if (name === "fixture") p.fixture = v;
+        else if (name.indexOf("route:") === 0) {
+          p.route_params = p.route_params || {};
+          p.route_params[name.slice(6)] = v;
+        } else if (name.indexOf("input:") === 0) {
+          p.by_selector = p.by_selector || {};
+          p.by_selector[name.slice(6)] = v;
         }
-      } catch (e) { checkOut.appendChild(fail(e)); }
-      checkBtn.disabled = false; checkBtn.textContent = "Check my connection";
+      });
+      return p;
     };
+    if (o.bare) return node;
 
-    return el("div", { class: "detail setup" }, [
-      el("h1", { style: "font-size:21px;margin:0 0 6px;font-weight:640",
-                 text: "Connect your app" }),
-      el("p", { class: "muted", style: "margin:0 0 14px;font-size:13.5px",
-                text: t
-                  ? "This snippet already carries your local ingest credential — nothing to " +
-                    "copy from the terminal. StepStitch captures structure only: no screens, " +
-                    "no typed values, no page text."
-                  : "Set STEPSTITCH_INGEST_TOKEN in your app to the ingest token this host " +
-                    "was started with. StepStitch captures structure only: no screens, no " +
-                    "typed values, no page text." }),
-      tabs,
-      codeBox,
-      el("div", { class: "row-actions", style: "margin-top:14px" }, [checkBtn]),
-      checkOut,
-      el("div", { class: "note",
-                  text: "Capture stays off until grantConsent() is called, and honors Global " +
-                        "Privacy Control and Do Not Track." })
+    var out = el("p", { class: "out", role: "status" });
+    var save = el("button", { class: "primary", text: "Save" });
+    save.onclick = async function () {
+      var p = node.patch();
+      if (!Object.keys(p).length) {
+        out.className = "out warn"; out.textContent = "Fill it in first.";
+        return;
+      }
+      save.disabled = true; save.textContent = "Saving…";
+      try {
+        await saveRepro(p);
+        out.className = "out ok"; out.textContent = "Saved.";
+        if (o.onSaved) o.onSaved();
+      } catch (e) {
+        out.className = "out bad"; out.textContent = e && e.message ? e.message : String(e);
+      }
+      save.disabled = false; save.textContent = "Save";
+    };
+    node.appendChild(el("div", { class: "row-actions" }, [save]));
+    node.appendChild(out);
+    return node;
+  }
+
+  // The app's name for the title: the newest captured report says which app it came from.
+  function setupAppName(state) {
+    var n = (state.setup.newest || {}).app_id;
+    return n ? String(n) : "your app";
+  }
+  function agentLabel(name) {
+    var n = String(name || "").toLowerCase();
+    if (n.indexOf("claude") === 0) return "Claude Code";
+    if (n.indexOf("codex") === 0) return "Codex";
+    if (n.indexOf("gemini") === 0) return "Gemini CLI";
+    return name ? String(name) : "Your agent";
+  }
+  // The host this page talks to, as CI must call it (the workflow adds the API path).
+  function hostBase() { return location.origin + ROOT; }
+
+  async function loadSetupData() {
+    var results = await Promise.all([
+      adminApi("/setup"),
+      adminApi("/config/repro").catch(function () { return {}; }),
+      adminApi("/agents").catch(function () { return { agents: [] }; }),
+      lastStatus ? Promise.resolve(lastStatus)
+                 : adminApi("/status").catch(function () { return {}; }),
+      loadBlockers()
+    ]);
+    var setup = results[0];
+    lastSetup = setup;
+    var state = { setup: setup, repro: results[1] || {}, agents: results[2].agents || [],
+                  status: results[3] || {}, execution: {} };
+    var newest = setup.newest;
+    if (newest && newest.trace_id) {
+      state.execution = await adminApi("/session/" + newest.trace_id + "/execution")
+        .catch(function () { return {}; });
+    }
+    return state;
+  }
+
+  async function renderSetup(state) {
+    renderCrumbs([{ text: "Setup" }]);
+    if (DEMO) return mount(setupSample());
+    if (current !== "setup" || currentShapeId) return;     // the person moved on
+    if (!state) {
+      mountLoading(skeleton("detail"));
+      try { state = await loadSetupData(); } catch (e) { return mount(fail(e)); }
+      if (current !== "setup" || currentShapeId) return;   // the person moved on
+    }
+    var ct = document.getElementById("setupct");
+    if (ct) ct.textContent = state.setup.done + " of 4";
+    var keep = viewEl.scrollTop;
+    mount(setupPage(state));
+    if (keep) viewEl.scrollTop = keep;
+  }
+
+  // The hosted sample console is read-only and has nothing of yours to set up.
+  function setupSample() {
+    var command = "npx stepstitch start";
+    return el("div", { class: "detail sp" }, [
+      el("h1", { text: "Set up StepStitch with your app" }),
+      el("div", { class: "guide-slot" }),
+      el("p", { class: "sp-lede", text: "Setup is for your own install. This sample console " +
+        "is read-only, so there is nothing here to connect." }),
+      el("p", { class: "sp-lede", text: "Run StepStitch on your machine, then open Setup there:" }),
+      el("div", { class: "cmd" }, [
+        el("code", {}, [el("span", { class: "prompt", "aria-hidden": "true", text: "$ " }),
+                        document.createTextNode(command)]),
+        copyBtn(function () { return command; }, "Copy")
+      ]),
+      el("p", { class: "note", text: "Want to see the whole loop first? Run npx stepstitch " +
+        "start --demo for a small bank app with a real bug." })
     ]);
   }
 
-  function setupView(status) {
-    var steps = setupSteps(status);
-    var sampleBtn = el("button", { class: "primary", text: "Send a sample report" });
-    var connectBtn = (status || {}).local_mode
-      ? el("button", { class: "ghost", text: "Connect your app",
-                       onclick: function () { mount(connectView(status)); } })
+  // One step: number, title, status chip, one line, and (while it matters) its controls.
+  function setupStep(n, id, step, chip, line, body, isCurrent) {
+    return el("li", { class: "sp-step" + (step.done ? " d" : "") + (isCurrent ? " c" : ""),
+                      "aria-current": isCurrent ? "step" : null }, [
+      el("span", { class: "sp-num", "aria-hidden": "true", text: step.done ? "✓" : String(n) }),
+      el("div", { class: "sp-main" }, [
+        el("div", { class: "sp-top" }, [
+          el("h2", { text: SETUP_STEPS[id].title }),
+          chip ? el("span", { class: "pill " + chip[0], text: chip[1] }) : null
+        ]),
+        line ? el("p", { class: "sp-line", text: line }) : null
+      ].concat(body || []))
+    ]);
+  }
+  function stepNote(id) {
+    var said = setupNotes[id];
+    return said ? el("p", { class: "out " + said.tone, role: "status", text: said.text }) : null;
+  }
+  // A check: read the host's answer again, then say what changed, in words.
+  async function recheck(id, button, notYet) {
+    button.disabled = true;
+    button.textContent = "Checking…";
+    var state;
+    try { state = await loadSetupData(); }
+    catch (e) {
+      setupNotes[id] = { tone: "bad", text: e && e.message ? e.message : String(e) };
+      return renderSetup();
+    }
+    var step = state.setup.steps.filter(function (s) { return s.id === id; })[0] || {};
+    setupNotes[id] = step.done ? null : { tone: "warn", text: notYet };
+    renderSetup(state);
+  }
+  async function adminDownload(path, name, button) {
+    quick(button, async function () {
+      var res = await fetch(ADMIN + path, { headers: hdr() });
+      if (!res.ok) throw new Error("The host answered " + res.status + ".");
+      saveBlob(await res.blob(), filenameFrom(res.headers.get("Content-Disposition")) || name);
+    }, "Downloaded");
+  }
+
+  function setupPage(state) {
+    var setup = state.setup;
+    var steps = {};
+    (setup.steps || []).forEach(function (s) { steps[s.id] = s; });
+    SETUP_ORDER.forEach(function (id) { steps[id] = steps[id] || { id: id, done: false }; });
+    var cur = SETUP_ORDER.filter(function (id) { return !steps[id].done; })[0] || null;
+    var allDone = !cur;
+    var app = setupAppName(state);
+    var s = state.status || {};
+    var local = !!s.local_mode;
+
+    var root = el("div", { class: "detail sp" }, [
+      el("h1", { text: "Set up StepStitch with " + app }),
+      el("div", { class: "guide-slot" }),
+      el("p", { class: "sp-lede",
+                text: setup.done + " of 4 done. Each step is checked live against this host." })
+    ]);
+
+    // Everything done: one line per step, and the controls one click away.
+    if (allDone && !setupExpanded) {
+      root.appendChild(el("ol", { class: "sp-summary" }, SETUP_ORDER.map(function (id) {
+        return el("li", {}, [
+          el("span", { class: "sp-num", "aria-hidden": "true", text: "✓" }),
+          el("b", { text: SETUP_STEPS[id].title }),
+          el("span", { text: id === "agent" ? agentDoneLine(state) : steps[id].detail || "" })
+        ]);
+      })));
+      root.appendChild(el("button", { class: "link", text: "Change a setting",
+        onclick: function () { setupExpanded = true; renderSetup(state); } }));
+      if (tech) root.appendChild(setupTechnical(state));
+      return root;
+    }
+
+    var list = el("ol", { class: "sp-steps" }, [
+      captureStep(state, steps.capture, cur === "capture", local),
+      testsStep(state, steps.tests, cur === "tests", local, app),
+      ciStep(state, steps.ci, cur === "ci", local),
+      agentStep(state, steps.agent)
+    ]);
+    root.appendChild(list);
+    if (allDone) {
+      root.appendChild(el("button", { class: "link", text: "Show the summary",
+        onclick: function () { setupExpanded = false; renderSetup(state); } }));
+    }
+    if (tech) root.appendChild(setupTechnical(state));
+    return root;
+  }
+
+  function captureStep(state, step, isCurrent, local) {
+    var s = state.status || {};
+    var t = s.local_ingest_token || "";
+    var origin = location.origin;
+    var kit = setupKit || CONNECT_KITS[0];
+    var base = hostBase();
+    var hostFlag = base === "http://localhost:8000" ? "" : " --host " + base;
+    var command = "npx stepstitch init --framework " + kit.id + hostFlag;
+
+    var tabs = el("div", { class: "sp-tabs", role: "group", "aria-label": "Your framework" });
+    CONNECT_KITS.forEach(function (k) {
+      tabs.appendChild(el("button", { class: "seg" + (k.id === kit.id ? " on" : ""),
+        text: k.label, "aria-pressed": k.id === kit.id ? "true" : "false",
+        onclick: function () { setupKit = k; renderSetup(state); } }));
+    });
+    var check = el("button", { class: isCurrent ? "primary" : "ghost", text: "Check for a report" });
+    check.onclick = function () {
+      recheck("capture", check, "No report from your app yet. Run the command, trigger the " +
+                                "bug, and report it from the app. Then check again.");
+    };
+    var body = [
+      tabs,
+      el("div", { class: "cmd" }, [
+        el("code", {}, [el("span", { class: "prompt", "aria-hidden": "true", text: "$ " }),
+                        document.createTextNode(command)]),
+        copyBtn(function () { return command; }, "Copy")
+      ]),
+      el("p", { class: "sp-hint", text: kit.id === "browser"
+        ? "Run it in your app's folder. It adds the tracker to the page. For trying it out " +
+          "locally: anything shared should use a server route."
+        : "Run it in your app's folder. It adds the tracker and a small server route that " +
+          "keeps the credential out of the browser." }),
+      t ? el("div", { class: "sp-env" }, [
+        el("p", { class: "sp-lab", text: "Then put this in your app server's environment, " +
+                                         "for example its .env file:" }),
+        el("div", { class: "cmd" }, [
+          el("code", { text: "STEPSTITCH_INGEST_TOKEN=" + t }),
+          copyBtn(function () { return "STEPSTITCH_INGEST_TOKEN=" + t; }, "Copy")
+        ])
+      ]) : null,
+      el("details", { class: "why" }, [
+        el("summary", { text: "Or add it by hand" }),
+        el("pre", { class: "code", text: kit.code(t, origin) }),
+        el("div", { class: "row-actions" }, [
+          copyBtn(function () { return kit.code(t, origin); }, "Copy the code")
+        ]),
+        el("p", { class: "note", text: t
+          ? "The code already carries this host's ingest credential."
+          : "Set STEPSTITCH_INGEST_TOKEN in your app's server to the ingest token this host " +
+            "was started with." })
+      ]),
+      el("div", { class: "row-actions" }, [check]),
+      stepNote("capture"),
+      el("p", { class: "note", text: "StepStitch records structure only: no screens, no typed " +
+        "values, no page text. Capture stays off until your app turns it on." })
+    ];
+    if (s.strict_schema && s.strict_allowlists_configured === false) {
+      body.unshift(el("p", { class: "out warn", text: "This privacy profile refuses every " +
+        "report until you list the allowed test ids and page addresses in Governance." }));
+    }
+    var chip = step.done ? ["ok", "Done"] : ["", "Not set up"];
+    return setupStep(1, "capture", step, chip, step.done ? step.detail : null,
+                     step.done ? [] : body, isCurrent);
+  }
+
+  function testsStep(state, step, isCurrent, local, app) {
+    var repro = state.repro || {};
+    var cfg = repro.config || {};
+    var ex = state.execution || {};
+    var captured = !!state.setup.newest;
+    var blockers = ex.blockers || [];
+    var explained = blockers.map(explainBlocker);
+    var routeB = explained.filter(function (x) { return x.field === "route_params"; })[0];
+    var inputB = explained.filter(function (x) { return x.field === "input_values"; })[0];
+
+    var url = blockerField({ field: "base_url" }, {
+      bare: true, config: cfg, value: cfg.base_url || repro.env_base_url || "",
+      label: "Tests need to know where " + app + " runs." });
+    // The id field only when the newest capture's address really has a changing part.
+    var templated = (ex.readiness || []).some(function (i) { return i.id === "route_params"; });
+    var names = (routeB ? routeB.names : []).slice();
+    if (templated) {
+      Object.keys(cfg.route_params || {}).forEach(function (k) {
+        if (names.indexOf(k) < 0) names.push(k);
+      });
+    }
+    var ids = templated
+      ? blockerField({ field: "route_params", names: names }, { bare: true, config: cfg })
       : null;
-    var out = el("div", {});
-    sampleBtn.onclick = async function () {
-      sampleBtn.disabled = true;
-      sampleBtn.textContent = "Sending…";
-      try { await sendSampleReport(); renderBoard(); }
-      catch (e) {
-        clear(out); out.appendChild(fail(e));
-        sampleBtn.disabled = false; sampleBtn.textContent = "Send a sample report";
+    var forms = inputB ? blockerField(inputB, { bare: true, config: cfg }) : null;
+    var signIn = blockerField({ field: "auth" }, { bare: true, config: cfg });
+    var hasFixture = !!(cfg.auth && cfg.auth.fixture);
+    signIn.hidden = !hasFixture;
+    var signInLink = el("button", { class: "link", text: "Sign-in for tests (optional)",
+                                    "aria-expanded": hasFixture ? "true" : "false" });
+    signInLink.onclick = function () {
+      signIn.hidden = !signIn.hidden;
+      signInLink.setAttribute("aria-expanded", signIn.hidden ? "false" : "true");
+    };
+
+    var actId = local ? "setup-test" : "setup-save";
+    var save = el("button", { class: isCurrent ? "primary" : "ghost", "data-act": actId,
+                              text: busy === actId ? BUSY_TEXT[actId] : "Save and test it",
+                              disabled: !!busy });
+    save.onclick = function () {
+      var patch = {};
+      [url, ids, forms, signIn].forEach(function (f) {
+        if (!f) return;
+        var p = f.patch();
+        Object.keys(p).forEach(function (k) {
+          patch[k] = typeof p[k] === "object" ? Object.assign(patch[k] || {}, p[k]) : p[k];
+        });
+      });
+      perform(actId, function () { return saveAndTest(patch, state, local); });
+    };
+
+    var body = [url, ids, forms, signInLink, signIn];
+    if (local) {
+      body.push(el("p", { class: "sp-hint", id: "setupbrowser", text: browserLine(s0()) }));
+    }
+    body.push(el("div", { class: "row-actions" }, [save]));
+    if (!local) {
+      body.push(el("p", { class: "note", text: "This host does not run tests itself. Saving " +
+        "here sets up the test your CI runs in step 3." }));
+    }
+    // Done: the settings fold away, one click from changing them.
+    if (step.done) {
+      body = [el("details", { class: "why sp-change" },
+                 [el("summary", { text: "Change these settings" })].concat(body))];
+    }
+    var said = (lastAct === "setup-test" || lastAct === "setup-save") && outcome[lastAct];
+    if (said) body.push(el("p", { class: "out " + said.tone, role: "status", text: said.text }));
+
+    var chip, line;
+    if (step.done) { chip = ["ok", "Done"]; line = step.detail; }
+    else if (!captured) { chip = ["", "Not set up"]; line = "Capture a failure first. You can " +
+                                                           "fill these in now."; }
+    else {
+      var n = Math.max(1, blockers.length);
+      chip = ["warn", n === 1 ? "Needs 1 thing" : "Needs " + n + " things"];
+      line = step.detail;
+    }
+    return setupStep(2, "tests", step, chip, line, body, isCurrent);
+  }
+  function s0() { return lastStatus || {}; }
+  // The test browser, in words. null means the host is still looking: checking, not missing.
+  // Once the re-poll budget is spent it is "could not tell", which is still not "missing".
+  function browserLine(s) {
+    if (s.browser_available === null || s.browser_available === undefined) {
+      return statusRepolls >= 15
+        ? "Could not tell whether the test browser is installed. Testing will say if it is missing."
+        : "Checking for the test browser on this machine…";
+    }
+    if (s.browser_available === false) {
+      var b = (blockerTable || {}).browser;
+      return (b && b.sentence ? b.sentence + " " : "") +
+             "Run npx playwright install chromium in a terminal, once.";
+    }
+    return "The test browser is installed on this machine.";
+  }
+
+  // Save, then test the newest captured failure: 5 runs plus the hidden check, on this
+  // machine. A failure that already has its red result keeps it; the page never overwrites
+  // red evidence, which is what judges a fix later.
+  async function saveAndTest(patch, state, local) {
+    if (Object.keys(patch).length) await saveRepro(patch);
+    var newest = state.setup.newest;
+    if (!local) {
+      return { tone: "ok", text: "Saved. This host does not run tests, so the test runs in " +
+                                 "your CI. Set that up in step 3." };
+    }
+    if (!newest) {
+      return { tone: "ok", text: "Saved. Capture a failure from your app, then test it here." };
+    }
+    var ex = await adminApi("/session/" + newest.trace_id + "/execution")
+      .catch(function () { return {}; });
+    var r = ex.referee;
+    if (r && unanimousRed(r)) {
+      return { tone: "ok", text: "Saved. The newest failure already has its test result: " +
+                                 "failed " + r.red_failures + " of " + r.red_runs + " runs." };
+    }
+    if ((ex.blockers || []).length) {
+      return { tone: "warn", text: "Saved. " + explainBlocker(ex.blockers[0]).sentence };
+    }
+    var res = await callHost(ADMIN, "/session/" + newest.trace_id + "/freeze",
+                             jsonPost({ runs: MIN_RED_RUNS, timeout_seconds: 120 }));
+    var said = freezeWords(res);
+    return { tone: said.tone, text: "Saved. " + said.text };
+  }
+
+  function ciStep(state, step, isCurrent, local) {
+    var download = el("button", { class: isCurrent && !ciToken ? "primary" : "ghost",
+                                  text: "Download stepstitch-repro.yml" });
+    download.onclick = function () {
+      adminDownload("/setup/ci-workflow", "stepstitch-repro.yml", download);
+    };
+    var create = el("button", { class: "ghost", text: "Create a CI token",
+                                disabled: !!ciToken });
+    var check = el("button", { class: isCurrent && ciToken ? "primary" : "ghost",
+                               text: "Check for a CI report" });
+    check.onclick = function () {
+      recheck("ci", check, "No CI report yet. Run the workflow once, then check again.");
+    };
+    create.onclick = async function () {
+      create.disabled = true;
+      try {
+        var r = await callHost(ADMIN, "/agents", jsonPost({ name: "CI verification",
+                                                            scope: "verify" }));
+        ciToken = r.token;
+        setupNotes.ci = null;
+        renderSetup(state);
+      } catch (e) {
+        setupNotes.ci = { tone: "bad", text: e && e.message ? e.message : String(e) };
+        renderSetup(state);
       }
     };
-
-    return el("div", { class: "detail setup" }, [
-      el("h1", { style: "font-size:21px;margin:0 0 6px;font-weight:640",
-                 text: "Let's get this working" }),
-      el("p", { class: "muted", style: "margin:0;font-size:13.5px",
-                text: "StepStitch turns a bug report into evidence a developer can act on — " +
-                      "without ever capturing anyone's screen, typing, or personal details. " +
-                      "Four steps, and you only need the first two to see it work." }),
-      el("ol", {}, steps.map(function (st) {
-        var missing = st.missing || [];
-        return el("li", { class: st.done ? "done" : "" }, [
-          el("span", { class: "tick", text: st.done ? "✓" : "", "aria-hidden": "true" }),
-          el("div", {}, [
-            el("div", { class: "st", text: st.title }),
-            el("div", { class: "sd", text: st.detail }),
-            // Name each unmet prerequisite and the setting that fixes it.
-            missing.length
-              ? el("ul", { class: "sd", style: "margin:6px 0 0;padding-left:18px" },
-                  missing.map(function (m) {
-                    return el("li", {}, [
-                      el("strong", { text: m.title + (m.blocking ? "" : " (optional)") }),
-                      el("span", { text: " — " + m.detail })
-                    ]);
-                  }))
-              : null
-          ])
-        ]);
-      })),
-      el("div", { class: "row-actions", style: "margin-top:18px" }, [
-        sampleBtn,
-        connectBtn,
-        el("button", { class: "ghost", text: "Check again", onclick: renderBoard })
-      ].filter(Boolean)),
-      out,
-      el("div", { class: "note", text: "Everything here is read-only. Nothing in this console " +
-                                       "can delete evidence or send anything to another system." })
-    ]);
+    var body = [
+      el("p", { class: "sp-text", text: "Your pipeline runs the test before and after each fix " +
+        "and reports back. It gets its own token that can only report results." }),
+      el("div", { class: "row-actions" }, [download, create, check])
+    ];
+    if (ciToken) {
+      var base = hostBase();
+      body.push(el("div", { class: "sp-secrets", role: "group",
+                            "aria-label": "Repository secrets" }, [
+        el("div", { class: "sp-secret" }, [
+          el("b", { text: "STEPSTITCH_BASE_URL" }),
+          el("code", { text: base }),
+          copyBtn(function () { return base; }, "Copy")
+        ]),
+        el("div", { class: "sp-secret" }, [
+          el("b", { text: "STEPSTITCH_VERIFY_TOKEN" }),
+          el("code", { text: ciToken }),
+          copyBtn(function () { return ciToken; }, "Copy")
+        ]),
+        el("p", { class: "sp-hint", text: "The token is shown once. Copy it now: this host " +
+          "keeps only a hash of it." })
+      ]));
+      if (local) {
+        body.push(el("p", { class: "out warn", text: "This host runs on this machine, so a " +
+          "hosted CI runner cannot reach it. Use an address your CI can reach." }));
+      }
+    }
+    body.push(el("p", { class: "note",
+      text: "Then add two repository secrets: STEPSTITCH_BASE_URL and STEPSTITCH_VERIFY_TOKEN." }));
+    body.push(stepNote("ci"));
+    var chip = step.done ? ["ok", "Done"] : ["", "Not set up"];
+    return setupStep(3, "ci", step, chip, step.done ? step.detail : null,
+                     step.done ? [] : body, isCurrent);
   }
 
-  // Once past the empty board, setup shrinks to a single line rather than nagging.
-  function setupMini(status) {
-    var steps = setupSteps(status);
-    var left = steps.filter(function (st) { return !st.done; });
-    var next = left[0];
-    return el("div", { class: "setupbar" }, [
-      el("span", {}, [
-        el("b", { text: (steps.length - left.length) + "/" + steps.length + " set up" }),
-        document.createTextNode(" · next: " + next.title)
+  // The agent the host saw last, by the name `start --connect` gave it.
+  function agentDoneLine(state) {
+    var a = (state.agents || []).filter(function (x) {
+      return x.scope === "repros" && !x.revoked;
+    })[0];
+    return agentLabel(a && a.name) +
+      " is connected with read-only access. It can't record a verdict on its own fix.";
+  }
+  function agentStep(state, step) {
+    var command = "npx stepstitch start --connect claude";
+    var body = step.done ? [] : [
+      el("p", { class: "sp-text", text: "Give your agent read-only access to the evidence. " +
+        "Start StepStitch with it connected:" }),
+      el("div", { class: "cmd" }, [
+        el("code", {}, [el("span", { class: "prompt", "aria-hidden": "true", text: "$ " }),
+                        document.createTextNode(command)]),
+        copyBtn(function () { return command; }, "Copy")
       ]),
-      el("button", { class: "link", text: "Show me", onclick: function () {
-        mount(setupView(status));
-      } })
+      el("p", { class: "sp-hint" }, [
+        document.createTextNode("Codex and Gemini work too. Or issue a token yourself in "),
+        el("button", { class: "link", text: "Agents", onclick: function () { go("agents"); } }),
+        document.createTextNode(".")
+      ])
+    ];
+    var chip = step.done ? ["ok", "Done"] : ["", "Not set up"];
+    return setupStep(4, "agent", step, chip, step.done ? agentDoneLine(state) : null, body,
+                     false);
+  }
+
+  // Behind the Technical switch: the readiness items as the host reports them, raw codes
+  // and all.
+  function setupTechnical(state) {
+    var items = ((state.status || {}).readiness || []).concat(
+      (state.execution || {}).blockers || []);
+    return box("Readiness, as the host reports it", [
+      items.length
+        ? el("ul", { class: "tight mono" }, items.map(function (i) {
+            return el("li", { text: i.id + (i.ready === false ? " (not ready)" : "") + ": " +
+                                    (i.title || "") + ". " + (i.detail || "") });
+          }))
+        : el("p", { class: "muted", text: "No readiness items." }),
+      el("p", { class: "note", text: "GET /admin/setup, /admin/config/repro and the newest " +
+        "capture's /execution." })
     ]);
   }
+  // ---- end of the setup section -------------------------------------------------------------
 
   // ---- overview ----------------------------------------------------------------------------
   // The landing screen. Every number comes from the `overview` block on /shapes, computed
@@ -1481,7 +2327,7 @@ DASHBOARD_HTML = r"""<!doctype html>
     defs.appendChild(g); defs.appendChild(l); root.appendChild(defs);
     for (var i = 0; i <= 4; i++) {
       root.appendChild(svg("line", { x1: 0, y1: (h * i / 4).toFixed(0), x2: w,
-        y2: (h * i / 4).toFixed(0), stroke: "rgba(255,255,255,.045)" }));
+        y2: (h * i / 4).toFixed(0), stroke: "var(--tint-2)" }));
     }
     root.appendChild(svg("path", { d: smoothPath(series, w, h, true), fill: "url(#ovg)" }));
     root.appendChild(svg("path", { d: smoothPath(series, w, h), fill: "none",
@@ -1495,7 +2341,7 @@ DASHBOARD_HTML = r"""<!doctype html>
     var root = svg("svg", { width: String(size), height: String(size),
                             viewBox: "0 0 " + size + " " + size });
     root.appendChild(svg("circle", { cx: c, cy: c, r: r.toFixed(2), fill: "none",
-      stroke: "rgba(255,255,255,.05)", "stroke-width": thick }));
+      stroke: "var(--tint-2)", "stroke-width": thick }));
     var off = 0;
     rows.forEach(function (row) {
       var seg = circ * row.n / total;
@@ -1516,13 +2362,17 @@ DASHBOARD_HTML = r"""<!doctype html>
       var data = await api("/shapes");
       shapes = data.shapes || [];
       overview = data.overview || {};   // computed by metrics.py, not re-derived here
+      noteOverview(overview);
       status = await adminApi("/status").catch(function () { return lastStatus || {}; });
       lastStatus = status;
+      if (guideReady) await guideReady;
     } catch (e) { return mount(fail(e)); }
 
     lastShapes = shapes;
     renderStageNav();
-    if (!shapes.length) return mount(setupView(status));
+    if (!shapes.length) return mount(firstScreen(status));
+    // With the guide open, its button is this page's one primary action.
+    var guided = guideOn() && guideMode() === "open";
 
     var m = overviewMetrics(overview);
     var days = m.days;
@@ -1543,7 +2393,7 @@ DASHBOARD_HTML = r"""<!doctype html>
         onclick: function () { openShape(s.shape_id); } },
         [glyph(s.fingerprint, p[2])]);
       if (!i) node.appendChild(el("span", { class: "cl",
-        text: (s.plain_summary || "").split("—")[0].trim() }));
+        text: (s.plain_summary || "").split(":")[0].trim() }));
       return node;
     }));
 
@@ -1555,13 +2405,14 @@ DASHBOARD_HTML = r"""<!doctype html>
           el("br"), document.createTextNode(m.open === 1 ? "is open right now."
                                                          : "are open right now.")
         ]),
+        el("div", { class: "guide-slot" }),
         el("p", { class: "lede", text: "They affected " + m.people.toLocaleString() +
           (m.people === 1 ? " person. " : " people. ") + m.fixed +
           (m.fixed === 1 ? " was" : " were") +
-          " proven fixed — each verified by a test that failed before the fix and passed " +
+          " proven fixed, each verified by a test that failed before the fix and passed " +
           "after it. Nothing here was learned from anyone's screen." }),
         el("div", { class: "cta" }, [
-          el("button", { class: "primary", text: "Work the queue",
+          el("button", { class: guided ? "ghost" : "primary", text: "Work the queue",
                          onclick: function () { go("board"); } }),
           el("button", { class: "ghost", text: "See what agents can read",
                          onclick: function () { go("agents"); } })
@@ -1575,7 +2426,7 @@ DASHBOARD_HTML = r"""<!doctype html>
       ["Open failures", String(m.open), m.total + " tracked in total"],
       ["People affected", m.people.toLocaleString(), "across open failures"],
       ["Proven fixed", String(m.fixed), "red then green, verified"],
-      ["Repeat rate", m.repeat + "%", "shapes you had fixed before"]
+      ["Repeat rate", m.repeat + "%", "failures you had fixed before"]
     ];
     root.appendChild(el("div", { class: "stripe" }, tiles.map(function (t) {
       return el("div", { class: "st" }, [
@@ -1692,32 +2543,32 @@ DASHBOARD_HTML = r"""<!doctype html>
       // so "nobody has run the test" became false the moment local reproduction shipped.
       // What is actually missing at this stage is a recorded verdict on a FIX.
       teach: "No fix has been verified for these yet. StepStitch may already have " +
-             "reproduced them locally — a verdict is recorded once a fix is checked.",
-      blank: "Nothing waiting — everything here has been tested." },
-    { id: "known_shape", label: "Known shape", plain: "Seen before",
+             "reproduced them locally. A verdict is recorded once a fix is checked.",
+      blank: "Nothing waiting. Everything here has been tested." },
+    { id: "known_shape", label: "Known failure", plain: "Seen before",
       why: "you have fixed this before",
       teach: "These broke the same way as something you already fixed. Start from that fix " +
              "rather than from scratch.",
       blank: "No repeats. Everything here is new to you." },
     { id: "repro_invalid", label: "Repro invalid", plain: "Test needs fixing",
       why: "the test passed before the fix",
-      teach: "The test we generated passed even before the fix — so it is not catching this " +
+      teach: "The test we generated passed even before the fix, so it is not catching this " +
              "bug and needs adjusting.",
       blank: "Every test caught the bug it was written for." },
-    { id: "reproduced", label: "Reproduced", plain: "Confirmed broken",
+    { id: "reproduced", label: "Reproduced", plain: VOCAB.reproduced,
       why: "reproduced, awaiting a fix",
       teach: "The test fails exactly as reported, so the bug is real and reproducible. It is " +
              "waiting on a fix.",
-      blank: "Nothing confirmed-broken is waiting on a fix." },
+      blank: "Nothing that fails as reported is waiting on a fix." },
     { id: "fix_failed", label: "Fix failed", plain: "Still broken",
       why: "still failing after a fix",
       teach: "Someone shipped a fix, but the test still fails. The bug is not gone.",
       blank: "No fix has regressed." },
-    { id: "fixed", label: "Fixed", plain: "Fixed and proven",
+    { id: "fixed", label: "Fixed", plain: VOCAB.confirmed_fixed,
       why: "failed before the fix, passed after",
       teach: "The test failed before the fix and passed after it. That is the only thing we " +
-             "accept as proof — and it is what fills the memory this console matches against.",
-      blank: "Nothing proven fixed yet — connect CI so results get reported." }
+             "accept as proof, and it is what fills the memory this console matches against.",
+      blank: "Nothing proven fixed yet. Connect CI so results get reported." }
   ];
   var ALWAYS_SHOWN = { untriaged: 1, known_shape: 1, reproduced: 1, fixed: 1 };
 
@@ -1770,18 +2621,20 @@ DASHBOARD_HTML = r"""<!doctype html>
       status = await adminApi("/status").catch(function () { return lastStatus || {}; });
       lastStatus = status;
     } catch (e) { return mount(fail(e)); }
+    noteOverview(data.overview);
 
     var shapes = data.shapes || [];
     lastShapes = shapes;
     renderStageNav();
 
     // Nothing to show yet is not an error — it means setup is unfinished. Say what to do next.
-    if (!shapes.length) return mount(setupView(status));
+    if (!shapes.length) return mount(firstScreen(status));
 
     var visible = shapes.filter(matchesQuery).filter(function (s) {
       return !stageFilter || s.stage === stageFilter;
     });
-    var wrap = el("div", {});
+    // No title on the board: the guide docks first, so its button leads the page.
+    var wrap = el("div", {}, [el("div", { class: "guide-slot" })]);
     rowShapes = [];
 
     if (query || stageFilter) {
@@ -1792,8 +2645,6 @@ DASHBOARD_HTML = r"""<!doctype html>
           query = ""; stageFilter = null; searchEl.value = ""; renderNav(); renderBoard();
         } })
       ]));
-    } else if (status && !setupComplete(status)) {
-      wrap.appendChild(setupMini(status));
     }
 
     if (!visible.length) {
@@ -1843,30 +2694,1148 @@ DASHBOARD_HTML = r"""<!doctype html>
     mount(wrap);
   }
 
+  // ---- guide, next action and lifecycle (0.15.0) ------------------------------------------
+  // One primary action per page. nextAction() picks it from what the host recorded, and the
+  // failure page and the guide both render that same object, so they cannot disagree. The
+  // guide's steps come from GET /admin/guide (derived server-side, never from clicks); only
+  // step 4 is remembered here, in this browser, once the proof has been downloaded.
+  var MIN_RED_RUNS = 5;
+  var DEMO_APP_ID = "demo-bank";
+  var RECORDED_LABEL = "Recorded example. Run it yourself with npx stepstitch start --demo";
+  var STEP_IDS = ["bug", "run", "fix", "proof"];
+  var GUIDE_STEPS = {
+    bug: { title: "A customer hit this bug", todo: "Open what they reported.",
+           done: "You opened what they reported.",
+           card: "A customer's transfer failed. Open the failure to see what StepStitch " +
+                 "recorded, and what it never records." },
+    run: { title: "Run the test StepStitch wrote", todo: "In a real browser, 5 times.",
+           done: "Failed 5 of 5, as it should.",
+           card: "It runs in a real browser, 5 times, plus a hidden check your agent never " +
+                 "sees." },
+    fix: { title: "Apply the fix and verify it", todo: "A real commit in the demo app.",
+           done: "Passed 5 of 5. Hidden check passed.",
+           card: "Apply a one-line fix as a real commit in the demo app, then run the same " +
+                 "test against that commit." },
+    proof: { title: "Check the signed proof", todo: "Offline, with one command.",
+             done: "Downloaded and ready to check offline.",
+             card: "Download the proof, then check it yourself. No StepStitch server needed." }
+  };
+  // Rough minutes each step takes, for the "About n minutes left" line.
+  var STEP_MINUTES = { bug: 0.5, run: 3, fix: 3, proof: 0.5 };
+  var BUSY_TEXT = {
+    freeze: "Running it 5 times, plus the hidden check…",
+    install: "Installing the test browser…",
+    fix: "Applying the fix…",
+    verify: "Running it 5 times, plus the hidden check…",
+    proof: "Preparing the proof…",
+    reset: "Starting over…",
+    "setup-test": "Saving, then running it 5 times…",
+    "setup-save": "Saving…"
+  };
+
+  var guide = null;        // GET /admin/guide, or the recorded example on the hosted console
+  var guideReady = null;   // the first load, so a deep-linked page waits for it
+  var runner = null;       // GET /admin/demo/runner, read only while step 2 is current
+  var runnerChecking = false;   // that read takes seconds, so it never blocks a page
+  var runnerRepolls = 0;        // the host may still be looking for the browser (checking)
+  var busy = null;         // the action in flight; one at a time
+  var outcome = {};        // action id -> { tone, text }, from its last run in this tab
+  var lastAct = null;      // the action that ran most recently
+  var pageShape = null;    // the failure page on screen, so the guide can use its action
+  var pageTrace = null;
+  var pageNext = null;
+  var selectTab = null;    // switches the failure page's tab; set by shapeDetail
+  var demoFix = loadDemoFix();
+
+  function loadDemoFix() {
+    try { return JSON.parse(sessionStorage.getItem("ss_demo_fix") || "null"); }
+    catch (e) { return null; }
+  }
+  function saveDemoFix() {
+    try {
+      if (demoFix) sessionStorage.setItem("ss_demo_fix", JSON.stringify(demoFix));
+      else sessionStorage.removeItem("ss_demo_fix");
+    } catch (e) { /* private mode */ }
+  }
+
+  // Like req(), but a refusal carries the host's own reason, never just "HTTP 409".
+  async function callHost(base, path, opts) {
+    var o = opts || {};
+    var res = await fetch(base + path, { method: o.method || "GET",
+      headers: Object.assign({}, hdr(), o.headers || {}), body: o.body });
+    var data = null;
+    try { data = await res.json(); } catch (e) { data = null; }
+    if (!res.ok) {
+      var d = data && data.detail;
+      throw new Error(typeof d === "string" && d ? d : "The host answered " + res.status + ".");
+    }
+    return data || {};
+  }
+  function saveBlob(blob, name) {
+    var url = URL.createObjectURL(blob);
+    var a = el("a", { href: url });
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(function () { URL.revokeObjectURL(url); }, 0);
+  }
+  async function fetchDownload(path, fallbackName, forceName) {
+    var res = await fetch(API + path, { headers: hdr() });
+    if (!res.ok) {
+      var d = null;
+      try { d = (await res.json()).detail; } catch (e) { d = null; }
+      throw new Error(typeof d === "string" && d ? d : "The host answered " + res.status + ".");
+    }
+    saveBlob(await res.blob(), forceName ||
+                               filenameFrom(res.headers.get("Content-Disposition")) || fallbackName);
+  }
+  function capital(s) { s = String(s || ""); return s.charAt(0).toUpperCase() + s.slice(1); }
+  function shortSha(s) { return String(s || "").slice(0, 7); }
+
+  // ---- what the referee recorded --------------------------------------------------------
+  // NULL referee columns arrive as a null `referee`: "not run yet", never done.
+  function refereeOf(trace) {
+    var r = ((trace || {}).execution || {}).referee;
+    return r && typeof r.red_runs === "number" && typeof r.red_failures === "number" ? r : null;
+  }
+  function unanimousRed(r) {
+    // red_verdict: a row frozen before a dead app stopped counting as red can say 5 of 5
+    // for a page that never opened. Only a frozen "reproduced" is a red baseline.
+    return !!r && r.red_verdict === "reproduced" &&
+           r.red_runs === r.red_failures && r.red_runs >= MIN_RED_RUNS;
+  }
+  function verifiedFix(trace) {
+    var f = ((trace || {}).execution || {}).latest_fix;
+    return f && f.verdict === "confirmed_fixed" ? f : null;
+  }
+  function lifecycleStage(trace, frozen, verification) {
+    var state = ((trace || {}).execution || {}).execution_state;
+    if (verification || state === "confirmed_fixed") return "fixed";
+    if (unanimousRed(frozen)) return "failing";
+    return "written";
+  }
+  function runnerReady(r) { return !!(r && r.node && r.packages && r.browser); }
+
+  function freezeWords(res) {
+    if (res.status === "refused") {
+      return { tone: "bad", text: "It could not run. " + capital(res.detail || "") };
+    }
+    var c = res.confidence;
+    if (!c) return { tone: "warn", text: capital(res.detail || "Nothing was run.") };
+    if (c.unanimous && c.failed >= MIN_RED_RUNS) {
+      return { tone: "ok", text: "Failed " + c.failed + " of " + c.runs + " runs, as it should." +
+        (res.held_out === "armed" ? " Hidden check armed."
+                                  : " The hidden check did not catch it, so it is off.") };
+    }
+    return { tone: "warn", text: "Failed " + c.failed + " of " + c.runs + " runs. " +
+                                 capital(res.detail || "") };
+  }
+  var FIX_WORDS = {
+    still_failing: "Still failing the same way. Not a fix.",
+    different_failure: "It still fails, in a different way. Not a fix.",
+    held_out_failed: VOCAB.held_out_failed + ". Not a fix.",
+    unable_to_verify: "No reliable answer. Not a fix."
+  };
+  function verifyWords(res) {
+    if (res.status === "refused") {
+      return { tone: "bad", text: "It could not run. " + capital(res.detail || "") };
+    }
+    var c = res.confidence || {};
+    var counts = typeof c.passed === "number" ? "Passed " + c.passed + " of " + c.runs + "." : "";
+    if (res.verdict === "fixed") {
+      return { tone: "ok", text: counts + (res.held_out === "passed" ? " Hidden check passed."
+        : (res.held_out === "failed" ? " Failed the hidden check." : " No hidden check ran.")) };
+    }
+    return { tone: "bad", text: (FIX_WORDS[res.verdict] || "No verdict. Not a fix.") +
+                                (res.detail ? " " + capital(res.detail) : "") };
+  }
+
+  // ---- the actions (shared by the page and the guide) ------------------------------------
+  async function perform(id, work) {
+    if (busy) return;
+    busy = id;
+    lastAct = id;
+    delete outcome[id];
+    paintBusy();
+    try { outcome[id] = await work(); }
+    catch (e) { outcome[id] = { tone: "bad", text: e && e.message ? e.message : String(e) }; }
+    busy = null;
+    await refreshAfterAction();
+  }
+  function paintBusy() {
+    Array.prototype.forEach.call(document.querySelectorAll("[data-act]"), function (b) {
+      b.disabled = !!busy;
+      if (busy && b.getAttribute("data-act") === busy) b.textContent = BUSY_TEXT[busy] || "Working…";
+    });
+  }
+  async function refreshAfterAction() {
+    await loadGuide();
+    renderNav();
+    if (currentShapeId) await openShape(currentShapeId, { fromHash: true, refresh: true });
+    else await go(current, { fromHash: true });
+    var next = document.querySelector("#guide [data-act]") || document.querySelector("[data-act]");
+    if (next && (document.activeElement === document.body || !document.activeElement)) {
+      next.focus();
+    }
+  }
+  function actFreeze(traceId) {
+    return perform("freeze", async function () {
+      return freezeWords(await callHost(ADMIN, "/session/" + traceId + "/freeze",
+        jsonPost({ runs: MIN_RED_RUNS, timeout_seconds: 120 })));
+    });
+  }
+  function actInstall() {
+    return perform("install", async function () {
+      var res = await callHost(ADMIN, "/demo/runner/install", { method: "POST" });
+      runner = null;    // re-checked by loadGuide
+      if (res.error) return { tone: "bad", text: res.error };
+      return { tone: "ok", text: "The test browser is installed." };
+    });
+  }
+  function actApplyFix(traceId) {
+    return perform("fix", async function () {
+      var res = await callHost(ADMIN, "/demo/apply-fix", { method: "POST" });
+      demoFix = { trace: traceId, sha: res.fixed_commit, base: res.base_commit || null,
+                  diff: res.diff || "", repo: res.repo || "" };
+      saveDemoFix();
+      return { tone: "ok", text: "Committed " + shortSha(res.fixed_commit) +
+                                 " in the demo app. Now verify it." };
+    });
+  }
+  function actVerify(traceId, fix) {
+    return perform("verify", async function () {
+      return verifyWords(await callHost(ADMIN, "/session/" + traceId + "/verify-fix",
+        jsonPost({ runs: MIN_RED_RUNS, timeout_seconds: 120, fixed_commit: fix.sha,
+                   base_commit: fix.base || undefined })));
+    });
+  }
+  function actProof(traceId) {
+    return perform("proof", async function () {
+      // Saved as fixproof.json, the exact name the offline check command uses.
+      await fetchDownload("/session/" + traceId + "/fixproof/download", "fixproof.json",
+                          "fixproof.json");
+      setPref("guide_proof_" + traceId, true);
+      return { tone: "ok", text: "Saved fixproof.json." };
+    });
+  }
+  function actReset() {
+    if (!window.confirm("Start the demo over? The bug goes back into the demo app, and its " +
+                        "test runs and fix are cleared.")) return;
+    return perform("reset", async function () {
+      await callHost(ADMIN, "/demo/reset", { method: "POST" });
+      if (guide && guide.trace_id) setPref("guide_proof_" + guide.trace_id, false);
+      demoFix = null;
+      saveDemoFix();
+      outcome = {};
+      runner = null;
+      return { tone: "ok", text: "The demo is back at the start." };
+    });
+  }
+  // Quick actions: no re-render, just say it worked on the button itself.
+  function quick(button, work, doneText) {
+    var original = button.textContent;
+    button.disabled = true;
+    work().then(function () { button.textContent = doneText; })
+          .catch(function (e) { button.textContent = e && e.message ? e.message : "Unavailable"; })
+          .then(function () {
+            setTimeout(function () { button.textContent = original; button.disabled = false; },
+                       1800);
+          });
+  }
+  function copyPacket(traceId) {
+    // Rejects with a plain sentence when nothing was copied, so the button never says
+    // "Copied" for a packet that is not on the clipboard.
+    return api("/session/" + traceId + "/agent-packet").then(function (packet) {
+      return copyText(JSON.stringify(packet, null, 2));
+    });
+  }
+  function specDownload(traceId) {
+    return fetchDownload("/session/" + traceId + "/playwright/download", "repro.spec.ts");
+  }
+
+  // ---- the one next action --------------------------------------------------------------
+  // -> { id, label, title, why, run }. A null label means nothing can be pressed (no Node).
+  // `opts.fromList`: asked from the Needs-you list, which shows the general action. The demo's
+  // own steps (apply the fix, verify it) belong to the guide and the failure page.
+  // Mirrors metrics.PROOF_FAILED_VERDICTS: a fix was tried and its proof did not hold.
+  var PROOF_FAILED = { held_out_failed: 1, tests_modified: 1, not_fixed: 1 };
+  var PROOF_WHY = {
+    held_out_failed: "A fix passed the visible test but not the hidden check.",
+    tests_modified: "A fix was reported, but it changed the tests that judge it.",
+    not_fixed: "A fix was tried, and the test still fails."
+  };
+  function proofFailedVerdict(ex) {
+    var hit = ((ex || {}).verifications || []).filter(function (v) {
+      return PROOF_FAILED[v.verdict];
+    })[0];
+    return hit ? hit.verdict : null;
+  }
+  function reviewFixAction(tried) {
+    return { id: "review-fix", label: "Review the fix", title: "Next: review the fix",
+      why: PROOF_WHY[tried] + " It does not count as fixed. The test runs show what happened.",
+      run: function () { if (selectTab) selectTab("verify"); } };
+  }
+  function nextAction(trace, frozen, verification, opts) {
+    if (trace && trace.execution === null) {
+      // The failure's state could not be read. Guessing from nothing would offer "Run the
+      // test 5 times" on a test that already has its red result, and a second run would
+      // replace it. So nothing is offered but reading it again.
+      return { id: "retry", label: "Retry", title: "Couldn't read this failure's state",
+        why: "Nothing is offered until it is read, so no step runs twice by mistake.",
+        run: function () {
+          if (currentShapeId) openShape(currentShapeId, { fromHash: true, refresh: true });
+        } };
+    }
+    var ex = (trace || {}).execution || {};
+    var id = (trace || {}).id;
+    var local = !!(lastStatus && lastStatus.local_mode);
+    var fixed = !!verification || ex.execution_state === "confirmed_fixed";
+    var demoTrace = !(opts && opts.fromList) && guideOn() && !guide.recorded &&
+                    guide.trace_id === id;
+    if (DEMO) {
+      // The hosted console is read-only: its actions open what was recorded.
+      if (fixed) {
+        return { id: "see-proof", label: "See the proof it's fixed",
+          title: "This failure is fixed, and the fix is proven",
+          why: "Recorded example. The test failed before the fix and passed after it.",
+          run: function () { if (selectTab) selectTab("verify"); } };
+      }
+      if (proofFailedVerdict(ex)) return reviewFixAction(proofFailedVerdict(ex));
+      return { id: "spec", label: "Download .spec.ts", title: "Next: run this test",
+        why: "Recorded example. The test is plain Playwright, so it runs anywhere.",
+        run: function (b) { quick(b, function () { return specDownload(id); }, "Downloaded"); } };
+    }
+    if (fixed) {
+      if (demoTrace && pref("guide_proof_" + id, false)) {
+        return { id: "setup", label: "Set up my app", title: "Next: connect your own app",
+          why: "You've seen the whole loop on the demo app. Connect your own app to catch " +
+               "real bugs the same way.",
+          run: function () { go("setup"); } };
+      }
+      return { id: "proof", label: "Download the proof", title: "Next: download the proof",
+        why: "The test failed before the fix and passed after it. The proof is a signed " +
+             "file anyone can check offline.",
+        run: function () { return actProof(id); } };
+    }
+    var tried = proofFailedVerdict(ex);
+    if (tried) return reviewFixAction(tried);
+    var blockers = ex.blockers || [];
+    if (ex.execution_state === "draft" && blockers.length) {
+      // The plain sentence from the host's table, and (where the console can make it) the
+      // fix on the spot. The raw item stays under Technical, in the execution stripe.
+      var b0 = explainBlocker(blockers[0]);
+      return { id: "needs-setting", label: b0.field ? null : "Open Setup",
+        title: "Next: this test needs one setting", why: b0.sentence, blocker: b0,
+        run: function () { go("setup"); } };
+    }
+    if (!unanimousRed(frozen)) {
+      if (!local) {
+        return { id: "spec", label: "Download .spec.ts", title: "Next: run this test in your CI",
+          why: "This host does not run tests itself. Run the test before and after the fix " +
+               "in your CI, and report both results.",
+          run: function (b) { quick(b, function () { return specDownload(id); }, "Downloaded"); } };
+      }
+      if (demoTrace && (runnerChecking || (runner && runner.checking))) {
+        return { id: "checking", label: null, tone: "",
+          title: "Next: run the test 5 times on this machine",
+          why: "Checking for the test browser on this machine. This takes a few seconds.",
+          run: null };
+      }
+      if (demoTrace && runner && !runner.node) {
+        return { id: "no-node", label: null, title: "Next: install Node to run the test",
+          why: runner.detail, run: null };
+      }
+      if (demoTrace && runner && !runnerReady(runner)) {
+        return { id: "install", label: "Install the test browser (about 150 MB, once)",
+          title: "Next: install the test browser",
+          why: "The test runs in a real browser on this machine. This is a one-time download, " +
+               "and nothing about the app is sent anywhere.",
+          run: function () { return actInstall(); } };
+      }
+      return { id: "freeze", label: "Run the test 5 times",
+        title: "Next: run the test 5 times on this machine",
+        why: "It should fail every time, because the bug is still in the app. Five failures " +
+             "out of five means anyone, including your agent, can trust this test.",
+        run: function () { return actFreeze(id); } };
+    }
+    if (demoTrace) {
+      // The base commit is required by the demo's proof policy; a fix remembered without it
+      // (an older tab) is applied again, which is a no-op that returns both commits.
+      var fix = demoFix && demoFix.trace === id && demoFix.sha && demoFix.base ? demoFix : null;
+      if (fix) {
+        return { id: "verify", label: "Verify the fix", title: "Next: verify the fix",
+          why: "Runs the same test 5 times against commit " + shortSha(fix.sha) +
+               ", plus the hidden check.",
+          run: function () { return actVerify(id, fix); } };
+      }
+      return { id: "fix", label: "Apply the fix", title: "Next: apply the fix",
+        why: "Commits a one-line fix in the demo app's own git repo. Then the same test " +
+             "checks it.",
+        run: function () { return actApplyFix(id); } };
+    }
+    return { id: "agent", label: "Copy for agent", title: "Next: hand it to a developer or an agent",
+      why: "The test fails " + frozen.red_failures + " of " + frozen.red_runs +
+           (frozen.held_out_check === "armed" ? " and the hidden check is armed" : "") +
+           ". A fix counts only when this same test passes.",
+      run: function (b) { quick(b, function () { return copyPacket(id); }, "Copied"); } };
+  }
+  function actionButton(act, cls) {
+    var b = el("button", { class: cls, "data-act": act.id,
+                           text: busy === act.id ? (BUSY_TEXT[act.id] || "Working…") : act.label,
+                           disabled: !!busy });
+    b.onclick = function () { if (act.run) act.run(b); };
+    return b;
+  }
+
+  // ---- the lifecycle strip --------------------------------------------------------------
+  var LIFECYCLE = [["reported", "Reported"], ["written", VOCAB.draft],
+                   ["failing", VOCAB.reproduced], ["fixed", VOCAB.confirmed_fixed]];
+  function lifecycleStrip(stage, notes) {
+    var reached = { written: 1, failing: 2, fixed: 3 }[stage] || 0;
+    var n = notes || {};
+    return el("ol", { class: "lifecycle", "aria-label": "Where this failure is" },
+      LIFECYCLE.map(function (pair, i) {
+        var cls = i <= reached ? "done" : (i === reached + 1 ? "cur" : "");
+        if (pair[0] === "failing" && reached >= 2) cls += " red";
+        return el("li", { class: cls, "aria-current": i === reached + 1 ? "step" : null }, [
+          el("b", { text: pair[1] }),
+          el("span", { text: n[pair[0]] || "" })
+        ]);
+      }));
+  }
+
+  // The top of the failure page: status, strip, the one next action, and its evidence.
+  function failureTop(shape, trace) {
+    var frozen = refereeOf(trace);
+    var verification = verifiedFix(trace);
+    var stage = lifecycleStage(trace, frozen, verification);
+    var ex = trace.execution || {};
+    var local = !!(lastStatus && lastStatus.local_mode);
+    var act = nextAction(trace, frozen, verification);
+    pageShape = shape; pageTrace = trace; pageNext = act;
+
+    var needsSetting = stage === "written" && ex.execution_state === "draft" &&
+                       (ex.blockers || []).length;
+    var notes = {
+      reported: relativeDay(shape.first_seen || shape.last_seen) || "",
+      written: needsSetting ? "needs one setting" : "a Playwright test",
+      failing: frozen ? ("Failed " + frozen.red_failures + " of " + frozen.red_runs +
+                         (unanimousRed(frozen) ? "" : ", not every run"))
+                      // A verified fix implies a measured red (confirmed_fixed needs
+                      // pre_passed=false), even when this host has no referee numbers.
+                      : (stage === "fixed" ? "failed before the fix"
+                         : (local ? "run it 5 times" : "not run yet")),
+      fixed: verification && typeof verification.runs === "number"
+        ? "Passed " + verification.runs_passed + " of " + verification.runs
+        : (stage === "fixed" ? "verified" : "after the fix")
+    };
+    var wrap = el("div", {});
+    wrap.appendChild(lifecycleStrip(stage, notes));
+
+    // Before and after, when this host measured both.
+    if (stage === "fixed" && verification && typeof verification.runs === "number") {
+      var held = verification.held_out_result;
+      wrap.appendChild(el("div", { class: "ba" }, [
+        el("div", { class: "r" }, [
+          el("small", { text: "Before the fix" }),
+          el("b", { text: frozen ? "Failed " + frozen.red_failures + " of " + frozen.red_runs
+                                 : "Not run yet" }),
+          el("span", { text: "The bug, as reported" })]),
+        el("div", { class: "g" }, [
+          el("small", { text: verification.fixed_commit
+            ? "After commit " + shortSha(verification.fixed_commit) : "After the fix" }),
+          el("b", { text: "Passed " + verification.runs_passed + " of " + verification.runs }),
+          el("span", { text: "Same test, byte for byte" })]),
+        el("div", { class: held === "passed" ? "g" : (held === "failed" ? "r" : "") }, [
+          el("small", { text: "Hidden check" }),
+          el("b", { text: held === "passed" ? "Passed"
+                        : (held === "failed" ? "Failed the hidden check" : "Not run") }),
+          el("span", { text: "Never shown to any agent" })])
+      ]));
+    }
+
+    // The one next action, with the test itself one click away.
+    var buttons = [];
+    if (act.label) buttons.push(actionButton(act, "primary"));
+    if (act.id !== "spec") {
+      buttons.push(downloadBtn("/session/" + trace.id + "/playwright/download",
+                               "Download .spec.ts"));
+    }
+    if (act.id !== "agent") {
+      var copyLabel = tech ? "Copy safe agent packet" : "Copy for agent";
+      var cp = el("button", { class: "ghost", text: copyLabel });
+      cp.onclick = function () { quick(cp, function () { return copyPacket(trace.id); }, "Copied"); };
+      buttons.push(cp);
+    }
+    if (tech) {
+      buttons.push(downloadBtn("/session/" + trace.id + "/attestation/download",
+                               "Download attestation"));
+    }
+    // A blocker the console can fix on the spot gets its field here, and the field's Save
+    // is this page's one primary action.
+    var fix = act.blocker && act.blocker.field
+      ? blockerField(act.blocker, { onSaved: function () {
+          openShape(currentShapeId, { fromHash: true, refresh: true });
+        } })
+      : null;
+    var card = el("section", { class: "next-card primary-actions", "aria-label": "Next step" }, [
+      el("h2", { text: act.title }),
+      el("p", { class: "why", text: act.why || "" }),
+      fix,
+      el("div", { class: "row-actions" }, buttons)
+    ]);
+    // The Setup page's own save-and-test result stays on the Setup page.
+    var said = lastAct && lastAct.indexOf("setup-") !== 0 && outcome[lastAct];
+    if (said) card.appendChild(el("p", { class: "out " + said.tone, role: "status", text: said.text }));
+    wrap.appendChild(card);
+
+    // The demo's fix, as the commit it really is.
+    if (demoFix && demoFix.trace === trace.id && demoFix.diff) {
+      wrap.appendChild(diffBlock(demoFix));
+    }
+
+    // Behind the Technical switch: the execution projection, and re-baselining. The guard
+    // above hides "Run the test 5 times" once a unanimous red exists, so a click after the
+    // fix cannot quietly overwrite the red evidence; this is the deliberate way to do it.
+    if (tech) {
+      wrap.appendChild(workflowStripe(trace.execution));
+      if (unanimousRed(frozen) && local && !DEMO) {
+        var again = el("button", { class: "ghost", "data-act": "freeze",
+                                   text: "Run the baseline again", disabled: !!busy });
+        again.onclick = function () {
+          if (window.confirm("Run the baseline again? It replaces the stored red result. Do " +
+                             "this only while the bug is still in the app.")) {
+            actFreeze(trace.id);
+          }
+        };
+        wrap.appendChild(el("div", { class: "rebaseline" }, [
+          again,
+          el("span", { class: "note", text: "Replaces the stored " + frozen.red_failures +
+            " of " + frozen.red_runs + " red result. Scripts and CI can still freeze again." })
+        ]));
+      }
+    }
+    return wrap;
+  }
+  // A long explanation, one click away in the plain view.
+  function whyDisclosure(summary, text) {
+    if (!text) return null;
+    return el("details", { class: "why" }, [
+      el("summary", { text: summary }),
+      el("p", { text: text })
+    ]);
+  }
+  function diffBlock(fix) {
+    var lines = String(fix.diff || "").split("\n");
+    var pre = el("pre", { class: "diffview" }, lines.map(function (line) {
+      var cls = /^\+(?!\+\+)/.test(line) ? "add" : (/^-(?!--)/.test(line) ? "del" : "");
+      return el("span", { class: cls, text: line + "\n" });
+    }));
+    return el("div", { class: "box", style: "margin-top:14px" }, [
+      el("h3", { text: "The fix, as a real commit" }),
+      pre,
+      el("p", { class: "note", text: "Commit " + shortSha(fix.sha) + ". See it yourself: " +
+        "run git show " + shortSha(fix.sha) + (fix.repo ? " in " + fix.repo : " in the demo app folder") + "." })
+    ]);
+  }
+
+  // ---- the guide ------------------------------------------------------------------------
+  async function loadGuide() {
+    if (DEMO) { guide = await recordedGuide(); return guide; }
+    if (!token) { guide = null; return null; }
+    try { guide = await adminApi("/guide"); } catch (e) { guide = null; }
+    if (guide && guide.available && guide.current === "run" && !runnerReady(runner)) {
+      checkRunner();
+    }
+    return guide;
+  }
+  // The runner check spawns node and the browser probe (several seconds). The page renders
+  // without it, says it is checking, and re-renders when the answer arrives.
+  function checkRunner() {
+    if (runnerChecking) return;
+    runnerChecking = true;
+    adminApi("/demo/runner")
+      .then(function (r) { runner = r; }, function () { runner = null; })
+      .then(function () {
+        runnerChecking = false;
+        if (runner && runner.checking && runnerRepolls < 15) {
+          // The host has not finished looking for the browser yet. Ask again shortly.
+          runnerRepolls += 1;
+          setTimeout(checkRunner, 2000);
+        } else if (runner && runner.checking) {
+          // The re-poll budget is spent. Stop saying "checking" and fall through to the
+          // normal not-ready step, which offers the install, rather than waiting forever.
+          runner = Object.assign({}, runner, { checking: false });
+        } else {
+          runnerRepolls = 0;
+        }
+        if (busy) return;
+        if (guideOnPage()) openShape(currentShapeId, { fromHash: true, refresh: true });
+        else { renderNav(); attachGuide(); }
+      });
+  }
+  // The hosted sample console has no runner and no repo: the guide walks the recorded
+  // example instead, and each button opens what is already in the dataset.
+  async function recordedGuide() {
+    var list = lastShapes;
+    if (!list.length) {
+      try { list = (await api("/shapes")).shapes || []; } catch (e) { list = []; }
+    }
+    var pick = list.filter(function (s) { return s.stage === "fixed"; })[0] || list[0];
+    if (!pick) return null;
+    return { available: true, recorded: true, shape_id: pick.shape_id,
+             trace_id: pick.representative_trace_id, current: null,
+             steps: STEP_IDS.map(function (sid) { return { id: sid, done: false, detail: "" }; }) };
+  }
+  function guideOn() { return !!(guide && guide.available); }
+  function guideKey() {
+    return DEMO ? "sample" : "demo_" + hash32(String((guide || {}).folder || "")).toString(36);
+  }
+  function guideMode() {
+    if (pref("guide_closed_" + guideKey(), false)) return "closed";
+    return pref("guide_min_" + guideKey(), false) ? "min" : "open";
+  }
+  function setGuideMode(mode) {
+    setPref("guide_closed_" + guideKey(), mode === "closed");
+    setPref("guide_min_" + guideKey(), mode === "min");
+  }
+  function guideSteps(state) {
+    var steps = (state.steps || []).map(function (s) {
+      return { id: s.id, done: !!s.done, detail: s.detail || "" };
+    });
+    // Step 4 is the only one this browser decides: the proof was downloaded here.
+    var proof = steps[3], fix = steps[2];
+    if (!state.recorded && proof && fix && state.trace_id) {
+      proof.done = fix.done && pref("guide_proof_" + state.trace_id, false);
+    }
+    return steps;
+  }
+  function guideDoneCount(state) {
+    return guideSteps(state).filter(function (s) { return s.done; }).length;
+  }
+  function guideOnPage() {
+    return !!(currentShapeId && pageTrace && guide && guide.trace_id &&
+              (pageTrace.id === guide.trace_id ||
+               ((pageShape || {}).trace_ids || []).indexOf(guide.trace_id) >= 0));
+  }
+  async function openGuideTrace(tab) {
+    if (guide && guide.shape_id) return openShape(guide.shape_id, { tab: tab });
+    var list = lastShapes;
+    if (!list.length) {
+      try { list = (await api("/shapes")).shapes || []; } catch (e) { list = []; }
+    }
+    var hit = list.filter(function (s) {
+      return s.representative_trace_id === guide.trace_id ||
+             (s.trace_ids || []).indexOf(guide.trace_id) >= 0;
+    })[0];
+    if (hit) openShape(hit.shape_id, { tab: tab });
+  }
+  function reopenGuide() {
+    setGuideMode("open");
+    attachGuide();
+    var first = document.querySelector("#guide button");
+    if (first) first.focus();
+  }
+
+  // The current step's card: one sentence, and the page's own next action when the guide's
+  // failure is on screen. Anywhere else the button takes you there first.
+  function stepCard(step) {
+    var copy = GUIDE_STEPS[step.id];
+    var kids = [el("p", { text: copy.card })];
+    var act = null;
+    if (step.id === "bug" && !guide.trace_id) {
+      kids.push(el("p", { class: "gd-small", text: "The demo report has not arrived yet. " +
+        "Turn on Technical and press Start the demo over to load it again." }));
+    } else if (guideOnPage() && pageNext) {
+      act = pageNext;
+    } else {
+      act = { id: "open", label: "Open the failure", run: function () { openGuideTrace(); } };
+    }
+    if (act && act.label) kids.push(actionButton(act, "primary"));
+    else if (act && !act.label) {
+      kids.push(el("p", { class: "out " + (act.tone === undefined ? "warn" : act.tone),
+                          role: "status", text: act.why || "" }));
+    }
+    if (step.id === "run" && runnerChecking) {
+      kids.push(el("p", { class: "gd-small", text: "The first run installs the test browser, " +
+        "about 150 MB, once. You'll be asked first." }));
+    }
+    var mine = { run: ["freeze", "install"], fix: ["fix", "verify"], proof: ["proof"] }[step.id] || [];
+    if (lastAct && mine.indexOf(lastAct) >= 0 && outcome[lastAct]) {
+      kids.push(el("p", { class: "out " + outcome[lastAct].tone, role: "status",
+                          text: outcome[lastAct].text }));
+    }
+    if (step.id === "fix" && demoFix && demoFix.trace === guide.trace_id && demoFix.sha &&
+        lastAct !== "fix") {
+      kids.push(el("p", { class: "gd-small", text: "Commit " + shortSha(demoFix.sha) +
+        " is in the demo app. See it with git show " + shortSha(demoFix.sha) + "." }));
+    }
+    return el("div", { class: "gd-card" }, kids);
+  }
+  function recordedButton(step) {
+    var spec = {
+      bug: ["Open the failure", null], run: ["See the test runs", "verify"],
+      fix: ["See the verified fix", "verify"], proof: ["See the signed record", "attest"]
+    }[step.id];
+    return el("button", { class: "ghost", text: spec[0],
+                          onclick: function () { openGuideTrace(spec[1]); } });
+  }
+  // The offline check, runnable from wherever the browser saved fixproof.json: the policy is
+  // named by its full path in the demo folder. `npx` because a person who started the demo
+  // with npx has no `stepstitch` on their PATH.
+  function proofCommand(folder) {
+    var dir = String(folder || "").replace(/[\\\/]+$/, "");
+    var sep = dir.indexOf("\\") >= 0 ? "\\" : "/";
+    var policy = dir ? dir + sep + "proof-policy.json" : "<demo folder>/proof-policy.json";
+    return 'npx stepstitch proof verify fixproof.json --policy "' + policy + '"';
+  }
+  function finishBlock(state) {
+    var command = proofCommand(state.folder);
+    // DOM order puts "Set up my app" first, so the guide's primary is still the first focus
+    // stop after the page title; the fo-N classes draw the command above it.
+    return el("div", { class: "gd-finish" }, [
+      el("div", { class: "gd-choice fo-5" }, [
+        el("button", { class: "primary", "data-act": "setup", text: "Set up my app",
+                       onclick: function () { go("setup"); } }),
+        el("b", { text: "Connect your app" }),
+        el("span", { text: "Catch real bugs from your users." })
+      ]),
+      el("div", { class: "gd-choice fo-6" }, [
+        el("button", { class: "ghost", text: "Connect an agent",
+                       onclick: function () { go("agents"); } }),
+        el("b", { text: "Connect your coding agent" }),
+        el("span", { text: "It reads the evidence, and can't grade its own fix." })
+      ]),
+      el("button", { class: "link fo-7", text: "Close the guide. You can reopen it from the " +
+                     "sidebar.",
+                     onclick: function () { setGuideMode("closed"); attachGuide(); renderNav(); } }),
+      el("p", { class: "fo-1", text: "Check the proof offline. In the folder where " +
+        "fixproof.json was saved (usually Downloads), run:" }),
+      el("div", { class: "cmd fo-2" }, [
+        el("code", { text: command }),
+        copyBtn(function () { return command; }, "Copy")
+      ]),
+      el("p", { class: "gd-small fo-3", text: "It checks the signature, the commit, and both " +
+        "test results. The same check can run in your merge gate, with your own key." }),
+      el("h2", { class: "gd-next fo-4", text: "You've seen the whole loop. What next?" })
+    ]);
+  }
+
+  // The guide panel. DOM order puts the current step's button first (it is the first focus
+  // stop after the page title, where the panel is mounted); CSS order draws the header and
+  // the progress bar above it.
+  function renderGuide(state) {
+    var steps = guideSteps(state);
+    var doneN = steps.filter(function (s) { return s.done; }).length;
+    var cur = state.recorded ? null : steps.filter(function (s) { return !s.done; })[0] || null;
+    var count = state.recorded ? "Recorded example" : doneN + " of 4";
+    if (guideMode() === "min") {
+      return el("aside", { class: "guide-dock min", "aria-label": "Getting started" }, [
+        el("button", { class: "gd-min", onclick: reopenGuide }, [
+          el("b", { text: "Getting started" }),
+          el("span", { text: count }),
+          el("span", { class: "gd-show", text: "Show" })
+        ])
+      ]);
+    }
+    var list = el("ol", { class: "gd-steps" }, steps.map(function (s, i) {
+      var copy = GUIDE_STEPS[s.id];
+      var isCur = !!cur && s.id === cur.id;
+      var body = [el("span", { class: "gt", text: copy.title })];
+      if (state.recorded) {
+        // The command never breaks at its hyphens.
+        body.push(el("small", {}, [RECORDED_LABEL.split("npx ")[0],
+                                   el("code", { class: "nowrap", text: "npx stepstitch start --demo" })]));
+        body.push(recordedButton(s));
+      } else if (isCur) {
+        body.push(stepCard(s));
+      } else {
+        var doneText = s.id === "run" && s.detail ? s.detail + ", as it should."
+                     : (s.id === "fix" && s.detail ? s.detail : copy.done);
+        body.push(el("small", { text: s.done ? doneText : copy.todo }));
+      }
+      return el("li", { class: "gd-step" + (s.done ? " d" : "") + (isCur ? " c" : ""),
+                        "aria-current": isCur ? "step" : null }, [
+        el("span", { class: "ic", "aria-hidden": "true", text: s.done ? "✓" : String(i + 1) }),
+        el("div", { class: "gb" }, body)
+      ]);
+    }));
+    var kids = [list];
+    if (!state.recorded && !cur) kids.push(finishBlock(state));
+    kids.push(el("div", { class: "gd-prog", "aria-hidden": "true" }, steps.map(function (s) {
+      return el("i", { class: s.done ? "d" : (cur && s.id === cur.id ? "c" : "") });
+    })));
+    kids.push(el("div", { class: "gd-head" }, [
+      el("h2", { text: "Getting started" }),
+      el("span", { class: "gd-count", text: count }),
+      el("button", { class: "gd-hide", text: "Hide", "aria-label": "Hide the guide",
+                     onclick: function () { setGuideMode("min"); attachGuide(); } })
+    ]));
+    var left = 0;
+    steps.forEach(function (s) { if (!s.done) left += STEP_MINUTES[s.id] || 0; });
+    var foot = [el("span", { text: state.recorded || !cur ? ""
+      : "About " + Math.max(1, Math.round(left)) + (Math.round(left) > 1 ? " minutes" : " minute") +
+        " left" })];
+    if (tech && !state.recorded) {
+      foot.push(el("button", { class: "link", "data-act": "reset", text: "Start the demo over",
+                               onclick: actReset }));
+    }
+    kids.push(el("div", { class: "gd-foot" }, foot));
+    return el("aside", { class: "guide-dock", "aria-label": "Getting started" }, kids);
+  }
+
+  // Docks the guide into whatever is on screen: into the page's .guide-slot (right after its
+  // title) when it has one, else at its end. Placement is CSS (fixed right, or a bottom
+  // sheet under 900px), so DOM position only decides the focus order.
+  function attachGuide() {
+    var old = document.getElementById("guide");
+    if (old && old.parentNode) old.parentNode.removeChild(old);
+    viewEl.classList.remove("guided");
+    viewEl.classList.remove("guided-min");
+    if (!guideOn() || !token || guideMode() === "closed") return;
+    var page = viewEl.firstChild;
+    if (!page) return;
+    var node = renderGuide(guide);
+    node.id = "guide";
+    (viewEl.querySelector(".guide-slot") || page).appendChild(node);
+    viewEl.classList.add(guideMode() === "open" ? "guided" : "guided-min");
+    syncGuideTop();
+  }
+  function syncGuideTop() {
+    var bar = document.querySelector(".topbar");
+    if (!bar) return;
+    document.documentElement.style.setProperty("--guide-top",
+      Math.max(0, Math.round(bar.getBoundingClientRect().bottom)) + "px");
+  }
+  window.addEventListener("resize", syncGuideTop);
+
+  // ---- the first screen (screen A) ------------------------------------------------------
+  // An empty host opens on two choices. "Set up my app" opens the Setup page (screen E).
+  function firstScreen(status) {
+    var s = status || {};
+    var command = "npx stepstitch start --demo";
+    return el("div", { class: "detail first" }, [
+      el("h1", { text: s.local_mode ? "StepStitch is running on this machine"
+                                    : "StepStitch is running on this host" }),
+      el("div", { class: "guide-slot" }),
+      el("p", { class: "lede", text: "It turns a bug a customer hit into a test that fails the " +
+        "same way, then proves the fix. Start with the demo, or connect your own app." }),
+      el("div", { class: "choose" }, [
+        el("section", { class: "choice pick" }, [
+          el("h2", { text: "See it work in five minutes" }),
+          el("p", { text: "A small bank app with a real bug. Run its test, apply the fix, and " +
+                          "check the signed proof." }),
+          el("div", { class: "cmd" }, [
+            el("code", {}, [el("span", { class: "prompt", "aria-hidden": "true", text: "$ " }),
+                            document.createTextNode("npx stepstitch start --demo")]),
+            copyBtn(function () { return command; }, "Copy")
+          ]),
+          el("p", { class: "note", text: "Run it in a terminal. The demo keeps its own store, " +
+                                          "so this one stays as it is." })
+        ]),
+        el("section", { class: "choice" }, [
+          el("h2", { text: "Connect your own app" }),
+          el("p", { text: "Add the tracker to a Next.js, Express or plain web app, and send " +
+                          "your first report." }),
+          el("div", { class: "row-actions" }, [
+            el("button", { class: "primary", text: "Set up my app",
+                           onclick: function () { go("setup"); } })
+          ])
+        ])
+      ]),
+      el("p", { class: "note", style: "margin-top:22px", text: "Nothing in this console can " +
+        "send data to another system or delete evidence." })
+    ]);
+  }
+  // ---- end of the guide section -------------------------------------------------------------
+
+  // ---- needs you (screen F) ----------------------------------------------------------------
+  // The landing view: open failures grouped by the next thing a person has to do, in the
+  // order metrics.GROUP_ORDER fixes. The groups and the three header numbers come from the
+  // `overview` block on /shapes (metrics.needs_you and metrics.headline, tested there), never
+  // re-derived here. Each row has one button, and it runs the failure page's own next action
+  // (nextAction), so the two cannot disagree. StepStitch dispatches nothing: a quick action
+  // (copy for an agent, download the test) happens in place; anything longer opens the
+  // failure page and carries on there, where its result shows.
+  var NEEDS_GROUPS = [
+    // Its rows say which proof failed: the hidden check, a test change, or a still-red test.
+    { id: "proof_failed", title: "Fix failed its proof", tone: "bad",
+      line: "A fix was tried, and it did not pass its proof." },
+    { id: "ready_for_fix", title: "Ready for a fix", tone: "acc",
+      line: "Test fails " + MIN_RED_RUNS + " of " + MIN_RED_RUNS +
+            ". Hand to a developer or an agent." },
+    { id: "needs_setting", title: "Needs one setting", tone: "warn",
+      line: "The test can't run yet." },
+    { id: "waiting_first_run", title: "Waiting for the first run", tone: "",
+      line: "The test is written. Nothing has run it yet." }
+  ];
+  // The server's action key -> the button. Each label is the one the failure page shows as
+  // its primary for that state.
+  var NEEDS_ACTIONS = {
+    review_fix: { label: "Review the fix" },
+    copy_for_agent: { label: "Copy for agent" },
+    add_setting: { label: "Add the value" },
+    run_test: { label: "Run the test 5 times",
+                // A host that runs no tests itself hands the test over instead.
+                elsewhere: { label: "Download .spec.ts" } }
+  };
+  // Next actions that finish in a moment and need no page of their own.
+  var QUICK_ACTS = { agent: 1, spec: 1 };
+
+  function needsAction(key) {
+    var a = NEEDS_ACTIONS[key] || NEEDS_ACTIONS.run_test;
+    var local = !DEMO && !!(lastStatus && lastStatus.local_mode);
+    return a.elsewhere && !local ? a.elsewhere : a;
+  }
+  function noteOverview(ov) {
+    if (!ov || !ov.headline) return;
+    lastOverview = ov;
+    var ct = document.getElementById("needsct");
+    if (ct) ct.textContent = needsCount();
+  }
+  function needsCount() {
+    var h = lastOverview && lastOverview.headline;
+    return h && typeof h.need_you === "number" ? String(h.need_you) : "";
+  }
+
+  async function renderNeedsYou() {
+    mountLoading(skeleton("board"));
+    var data, status;
+    try {
+      data = await api("/shapes");
+      status = await adminApi("/status").catch(function () { return lastStatus || {}; });
+      lastStatus = status;
+      if (guideReady) await guideReady;
+    } catch (e) { return mount(fail(e)); }
+    if (current !== "needs" || currentShapeId) return;   // the person moved on
+    var shapes = data.shapes || [];
+    lastShapes = shapes;
+    noteOverview(data.overview);
+    renderStageNav();
+    if (!shapes.length) return mount(firstScreen(status));
+    mount(needsPage(data.overview || {}, shapes));
+  }
+
+  function needsPage(overview, shapes) {
+    var headline = overview.headline || {};
+    var groups = overview.needs_you || [];
+    var byId = {};
+    shapes.forEach(function (s) { byId[s.shape_id] = s; });
+    var n = headline.need_you || 0;
+    var proven = headline.proven_7d || 0;
+    var people = headline.people_open || 0;
+
+    var root = el("div", { class: "detail ny" }, [
+      el("header", { class: "ny-top" }, [
+        el("h1", {}, n
+          ? [el("b", { text: String(n) }), document.createTextNode(n === 1 ? " needs you"
+                                                                            : " need you")]
+          : ["Nothing needs you"]),
+        el("div", { class: "guide-slot" }),
+        el("ul", { class: "ny-stats" }, [
+          el("li", {}, [el("b", { text: String(proven) }),
+                        document.createTextNode(" proven fixed this week")]),
+          el("li", {}, [el("b", { text: people.toLocaleString() }),
+                        document.createTextNode((people === 1 ? " person" : " people") +
+                                                " affected by open failures")])
+        ])
+      ])
+    ]);
+    // The hosted sample console: its proven fix needs nobody, so it is not in a group. Lead
+    // with it, so a visitor sees the whole loop before the queue.
+    var provenShape = DEMO ? shapes.filter(function (s) { return s.stage === "fixed"; })[0]
+                           : null;
+    if (provenShape) root.appendChild(provenLead(provenShape));
+    if (!n) {
+      root.appendChild(el("div", { class: "ny-empty" }, [
+        el("p", { text: "No open failure is waiting on a person right now." }),
+        el("div", { class: "row-actions" }, [
+          el("button", { class: "ghost", text: "See all failures",
+                         onclick: function () { go("board"); } }),
+          el("button", { class: "ghost", text: "See trends",
+                         onclick: function () { go("trends"); } })
+        ])
+      ]));
+      return root;
+    }
+    NEEDS_GROUPS.forEach(function (g) {
+      var hit = groups.filter(function (x) { return x.group === g.id; })[0];
+      if (hit && (hit.items || []).length) root.appendChild(needsGroup(g, hit.items, byId));
+    });
+    return root;
+  }
+
+  function provenLead(shape) {
+    var open = function () { openShape(shape.shape_id, { tab: "verify", then: "focus" }); };
+    return el("section", { class: "ny-lead", "aria-labelledby": "ny-lead-h" }, [
+      el("div", { class: "ny-lead-text" }, [
+        el("p", { class: "ny-lead-k", text: "Recorded example" }),
+        el("h2", { id: "ny-lead-h", text: "See a fix proven end to end" }),
+        el("p", { text: headlineFor(shape) + ". The test failed before the fix and passed " +
+                        "after it, and the hidden check agreed." })
+      ]),
+      el("button", { class: "primary", text: "See the proof", onclick: open })
+    ]);
+  }
+
+  function needsGroup(g, items, byId) {
+    var headId = "ny-" + g.id;
+    return el("section", { class: "ny-group" + (g.tone ? " t-" + g.tone : ""),
+                           "aria-labelledby": headId }, [
+      el("div", { class: "ny-gh" }, [
+        el("h2", { id: headId }, [el("span", { class: "ny-dot", "aria-hidden": "true" }),
+                                  g.title]),
+        el("span", { class: "ny-ct", text: String(items.length),
+                     "aria-label": items.length === 1 ? "1 failure" : items.length + " failures" }),
+        el("p", { text: g.line })
+      ]),
+      el("ul", { class: "ny-rows" }, items.map(function (item) {
+        return needsRow(g, item, byId[item.shape_id]);
+      }))
+    ]);
+  }
+
+  // One row: the failure, one short line on why it is here, people, age, one button.
+  function needsRow(g, item, shape) {
+    var a = needsAction(item.action);
+    var title = shape ? headlineFor(shape) : (item.title || "Untitled failure");
+    var why = el("span", { class: "ny-why", text: needsWhy(g.id, item) });
+    var btn = el("button", { class: g.id === "ready_for_fix" ? "primary" : "ghost",
+                             text: a.label });
+    btn.onclick = function () { runNeedsAction(item, btn); };
+    var people = item.people || 0;
+    return el("li", { class: "ny-row" }, [
+      el("div", { class: "ny-main" }, [
+        el("button", { class: "ny-title" + (tech ? " mono" : ""), text: title, title: title,
+                       onclick: function () { openShape(item.shape_id); } }),
+        why
+      ]),
+      el("span", { class: "ny-people",
+                   text: people === 1 ? "1 person" : people.toLocaleString() + " people" }),
+      el("span", { class: "ny-age", text: relativeDay(item.last_seen) || "" }),
+      btn
+    ]);
+  }
+
+  // The row's one-line reason, from the facts the server puts on each item (metrics.needs_you:
+  // red counts, the hidden check, the proof that failed, the first blocker in plain words).
+  // No row's execution is read to say it.
+  var STAGE_WHY = {
+    reproduced: "Fails as reported in CI, not run here yet",
+    known_shape: "Seen before, not run here yet",
+    repro_invalid: "The test passed before the fix, so it needs fixing",
+    fix_failed: "A fix was tried and the test still fails"
+  };
+  function needsWhy(group, item) {
+    var i = item || {};
+    var counts = typeof i.red_runs === "number" && typeof i.red_failures === "number";
+    if (group === "proof_failed") {
+      return { held_out_failed: "Visible test passed, hidden check failed",
+               tests_modified: "The fix changed the tests that judge it",
+               not_fixed: "A fix was tried and the test still fails" }[i.proof] ||
+             "A fix was tried and did not pass its proof";
+    }
+    if (group === "ready_for_fix") {
+      return (counts ? "Failed " + i.red_failures + " of " + i.red_runs : "Fails every run") +
+             (i.held_out_check === "armed" ? ", hidden check armed" : "");
+    }
+    if (group === "needs_setting") {
+      var b = i.blocker || {};
+      var name = (b.names || [])[0];
+      if (b.field === "route_params" && name) {
+        return "No value for :" + name + (i.route ? " in " + i.route : "");
+      }
+      if (b.field === "base_url") return "No address for your app yet";
+      if (b.field === "input_values" && name) return "No test value for " + name;
+      if (b.field === "auth") return "No sign-in file for tests";
+      return b.sentence || "The test can't run yet";
+    }
+    if (counts && i.red_failures !== i.red_runs) {
+      return "Failed " + i.red_failures + " of " + i.red_runs + ", not every run";
+    }
+    if (counts) return "Ran, but did not fail as reported yet";
+    return STAGE_WHY[i.stage] || "Test written, not run yet";
+  }
+
+  // A row's button: the failure page's next action for this failure, read fresh.
+  async function runNeedsAction(item, button) {
+    var shape = lastShapes.filter(function (s) { return s.shape_id === item.shape_id; })[0];
+    var traceId = shape && shape.representative_trace_id;
+    if (button.disabled) return;          // already on its way
+    if (!traceId) return openShape(item.shape_id);
+    button.disabled = true;
+    // null, never {}: an empty state would read as "not run yet" and offer a second run.
+    var ex = await adminApi("/session/" + traceId + "/execution")
+      .catch(function () { return null; });
+    button.disabled = false;
+    // Unread: open the failure page, which reads it again (and says so if it still can't).
+    if (!ex) return openShape(item.shape_id, { then: "focus" });
+    var trace = { id: traceId, execution: ex };
+    var act = nextAction(trace, refereeOf(trace), verifiedFix(trace), { fromList: true });
+    if (QUICK_ACTS[act.id] && act.label && act.run) return act.run(button);
+    // The failure page reuses the execution just read rather than reading it again.
+    return openShape(item.shape_id, { tab: act.id === "review-fix" ? "verify" : null,
+                                      then: act.id === "freeze" ? "run" : "focus",
+                                      execution: ex });
+  }
+  // ---- end of the needs-you section ---------------------------------------------------------
+
   // ---- shape detail ---------------------------------------------------------------------
   // Sections render IN PLACE. Nothing is ever injected above what the operator is reading.
   var GRADE_TONE = { A: "ok", B: "ok", C: "warn", D: "warn", E: "bad", F: "bad" };
 
   async function openShape(shapeId, opts) {
-    if (!(opts && opts.fromHash)) setHash("#/shape/" + encodeURIComponent(shapeId));
+    var o = opts || {};
+    if (!o.fromHash) setHash("#/shape/" + encodeURIComponent(shapeId));
     currentShapeId = shapeId;
-    mountLoading(skeleton("detail"));
+    if (current !== "board") { current = "board"; renderNav(); syncChrome(); }
+    // A refresh after an action keeps the page up until the new state arrives.
+    if (!o.refresh) mountLoading(skeleton("detail"));
     var shape, trace;
     try {
       shape = (await api("/shapes/" + encodeURIComponent(shapeId))).shape;
-      trace = await loadTrace(shape.representative_trace_id);
+      trace = await loadTrace(shape.representative_trace_id, o.execution);
+      if (!lastStatus) {
+        lastStatus = await adminApi("/status").catch(function () { return null; });
+      }
+      if (guideReady) await guideReady;
+      await loadBlockers();   // the plain sentences for anything this test still needs
     } catch (e) { return mount(fail(e)); }
-    mount(shapeDetail(shape, trace));
+    if (currentShapeId !== shapeId) return;   // the person moved on while this loaded
+    var keep = o.refresh ? viewEl.scrollTop : 0;
+    mount(shapeDetail(shape, trace, o.tab));
+    if (keep) viewEl.scrollTop = keep;
+    if (o.then) followThrough(o.then, o.tab);
+  }
+  // Arriving from a Needs-you button: carry on with what it asked for, on this page, where
+  // the result shows. "run" starts the test runs only when they are this page's primary;
+  // otherwise focus lands on the tab, the field or the button that does it.
+  function followThrough(then, tab) {
+    var card = viewEl.querySelector(".next-card");
+    var primary = card ? card.querySelector("button.primary") : null;
+    if (then === "run" && pageNext && pageNext.id === "freeze" && primary && !busy) {
+      primary.focus();
+      return pageNext.run(primary);
+    }
+    if (tab && selectTab) return selectTab(tab);
+    var target = (card && card.querySelector("input")) || primary ||
+                 (card && card.querySelector("button"));
+    if (target) target.focus();
   }
 
-  // One parallel burst, not six serial round-trips.
-  async function loadTrace(id) {
+  // One parallel burst, not six serial round-trips. `execution`: one already read (a
+  // Needs-you button reads it to pick the action), so it is not read twice. Given null (a
+  // read that failed), it is read again here. A read that fails leaves `execution` null, and
+  // nextAction then offers only Retry.
+  async function loadTrace(id, execution) {
     var paths = ["/summary", "/replayability", "/privacy-posture", "/diagnostic-summary",
                  "/verifications"];
     var results = await Promise.all(paths.concat([null]).map(function (p) {
       // The execution read is admin-scoped and lives outside the service prefix.
+      if (p === null && execution) return Promise.resolve(execution);
       return p === null
-        ? adminApi("/session/" + id + "/execution").catch(function () { return {}; })
+        ? adminApi("/session/" + id + "/execution").catch(function () { return null; })
         : api("/session/" + id + p).catch(function () { return {}; });
     }));
     return {
@@ -1876,17 +3845,17 @@ DASHBOARD_HTML = r"""<!doctype html>
       privacy: results[2] || {},
       diagnostic: (results[3].diagnostic || {}),
       verifications: results[4].verifications || [],
-      execution: results[5] || {}
+      execution: results[5] || null
     };
   }
 
   // Plain-language labels for the execution axis. The vocabulary is pinned in
   // service/stepstitch_service/execution.py and by test_execution_state.py.
   var EXECUTION_LABELS = {
-    draft: { label: "Draft", plain: "Generated, not runnable yet" },
-    ready: { label: "Ready", plain: "Ready to run — nothing has been run yet" },
-    reproduced: { label: "Reproduced", plain: "The failure was measured" },
-    confirmed_fixed: { label: "Confirmed fixed", plain: "Measured red, then measured green" }
+    draft: { label: VOCAB.draft, plain: "Generated, not runnable yet" },
+    ready: { label: "Ready to run", plain: "Ready to run. Nothing has run it yet." },
+    reproduced: { label: VOCAB.reproduced, plain: "The failure was measured" },
+    confirmed_fixed: { label: VOCAB.confirmed_fixed, plain: "Measured red, then measured green" }
   };
 
   // Phase 4: the single dominant status. One state, one next action, one
@@ -1941,7 +3910,7 @@ DASHBOARD_HTML = r"""<!doctype html>
         "Green run happened": exec.green_ran ? "yes" : "no",
         "Evidence grade": exec.evidence_grade || "none recorded",
         "Frozen reproduction": exec.frozen
-          ? ("yes — red verdict " + (exec.frozen_red_verdict || "?")) : "no",
+          ? ("yes, red verdict " + (exec.frozen_red_verdict || "?")) : "no",
         "Privacy profile": exec.profile || "—",
         "Schema status": exec.schema_status || "not a strict-schema profile",
         "Customer data in reproduction": exec.customer_data_status || "not_verified"
@@ -1949,22 +3918,24 @@ DASHBOARD_HTML = r"""<!doctype html>
     ];
     if ((exec.blockers || []).length) {
       rows.push(el("div", { class: "note", text: "Before this can run" }));
+      // Plain sentences; the raw item (its code and the setting it names) under Technical.
       rows.push(el("ul", { class: "muted", style: "margin:4px 0 0;padding-left:18px" },
         exec.blockers.map(function (b) {
+          if (!tech) return el("li", { text: explainBlocker(b).sentence });
           return el("li", {}, [
             el("strong", { text: b.title || b.id }),
-            el("span", { text: " — " + (b.detail || "") })
+            el("span", { text: ": " + (b.detail || "") + " (" + b.id + ")" })
           ]);
         })));
     }
     return box("Execution", rows);
   }
 
-  function shapeDetail(shape, trace) {
+  function shapeDetail(shape, trace, initialTab) {
     var fp = shape.fingerprint || {};
     var rep = trace.replayability || {};
     var grade = rep.grade || "—";
-    var root = el("div", { class: "detail" });
+    var root = el("div", { class: "detail", "data-failure-page": "1" });
 
     // Location and the way back live in the topbar breadcrumb, not inline above the content.
     renderCrumbs([
@@ -1985,13 +3956,28 @@ DASHBOARD_HTML = r"""<!doctype html>
     if (seen) facts.push("last seen " + seen);
 
     var stageMeta = STAGES.filter(function (s) { return s.id === shape.stage; })[0] || STAGES[0];
+    // The status line in plain words, from the same referee data as the strip below.
+    var frozenNow = refereeOf(trace), fixNow = verifiedFix(trace);
+    var stageNow = lifecycleStage(trace, frozenNow, fixNow);
+    var blocked = stageNow === "written" &&
+      (trace.execution || {}).execution_state === "draft" &&
+      ((trace.execution || {}).blockers || []).length;
+    var status = stageNow === "fixed" ? ["ok", VOCAB.confirmed_fixed]
+               : stageNow === "failing" ? ["bad", VOCAB.reproduced]
+               : blocked ? ["warn", VOCAB.needs_setup]
+               : ["", VOCAB.draft + ", not run yet"];
+    if (fixNow && fixNow.fixed_commit) facts.push("fixed in commit " + shortSha(fixNow.fixed_commit));
     root.appendChild(el("div", { class: "verdict" }, [
       glyph(fp, 58),
       el("div", {}, [
         el("h1", { class: tech ? "mono" : "", text: headlineFor(shape) }),
+        // The guide docks here, so its button is the first focus stop after the title.
+        el("div", { class: "guide-slot" }),
         el("div", { class: "facts" }, [
-          el("span", { class: "pill " + (shape.stage === "fixed" ? "ok" : "acc"),
-                       text: tech ? stageMeta.label : stageMeta.plain })
+          tech
+            ? el("span", { class: "pill " + (shape.stage === "fixed" ? "ok" : "acc"),
+                           text: stageMeta.label })
+            : el("span", { class: "pill " + status[0], text: status[1] })
         ].concat(facts.map(function (f) { return el("span", { text: f }); })))
       ]),
       el("div", { class: "grade" }, [
@@ -2002,21 +3988,16 @@ DASHBOARD_HTML = r"""<!doctype html>
       ])
     ]));
 
-    // The unified execution status: how far this actually got, and the one next
-    // action — before any tab, in front of every other vocabulary.
-    root.appendChild(workflowStripe(trace.execution));
-
-    // What this stage means, taught once.
-    var stageNote = teach("stage_" + shape.stage, stageMeta.teach);
-    if (stageNote) root.appendChild(el("div", { style: "margin-top:14px" }, [stageNote]));
+    // Status, the lifecycle strip and the one next action: the page and the guide agree.
+    root.appendChild(failureTop(shape, trace));
 
     if (shape.prior_fixes && shape.prior_fixes.length) {
       var pf = shape.prior_fixes[0];
-      root.appendChild(el("div", { class: "next" }, [
+      root.appendChild(el("div", { class: "hint" }, [
         el("div", { class: "lab", text: "You have fixed this before" }),
         el("div", {}, [
           el("span", { text: tech
-            ? (pf.fix_ref || pf.trace_id) + " — " +
+            ? (pf.fix_ref || pf.trace_id) + ": " +
               Math.round((pf.similarity || 0) * 100) + "% structural match (" +
               (pf.reasons || []).join(", ") + "). "
             : "Something that broke this same way was fixed in " +
@@ -2024,64 +4005,38 @@ DASHBOARD_HTML = r"""<!doctype html>
           extLink(pf.run_url, "See the CI run")
         ])
       ]));
-    } else if (trace.diagnostic.recommended_next_step) {
-      root.appendChild(el("div", { class: "next" }, [
+    } else if (tech && trace.diagnostic.recommended_next_step) {
+      root.appendChild(el("div", { class: "hint" }, [
         el("div", { class: "lab", text: "Recommended next step" }),
         el("div", { text: trace.diagnostic.recommended_next_step })
       ]));
     }
+    var recommended = !(shape.prior_fixes && shape.prior_fixes.length)
+      ? trace.diagnostic.recommended_next_step : null;
 
-    // The one thing an operator came here to do. It used to be buried inside the Repro tab
-    // behind a Copy button; a reproduction that stays in the browser proves nothing, so
-    // running or exporting it is now the most prominent action on the failure.
-    var actions = el("div", { class: "primary-actions" }, [
-      el("div", { class: "lab",
-                  text: tech ? "Run or export the reproduction"
-                             : "Take the test to your code" }),
-      el("div", { class: "row-actions" }, [
-        downloadBtn("/session/" + trace.id + "/playwright/download",
-                    "Download .spec.ts", "primary"),
-        el("button", {
-          class: "ghost",
-          text: "Copy test",
-          onclick: function (e) {
-            var b = e.currentTarget;
-            api("/session/" + trace.id + "/playwright").then(function (r) {
-              if (navigator.clipboard) navigator.clipboard.writeText(r.playwright_code || "");
-              b.textContent = "Copied";
-            }).catch(function () { b.textContent = "Unavailable"; });
-            setTimeout(function () { b.textContent = "Copy test"; }, 1800);
-          }
-        }),
-        el("button", {
-          class: "ghost",
-          text: tech ? "Copy safe agent packet" : "Copy what an AI can see",
-          onclick: function (e) {
-            var b = e.currentTarget;
-            api("/session/" + trace.id + "/agent-packet").then(function (packet) {
-              if (navigator.clipboard) {
-                navigator.clipboard.writeText(JSON.stringify(packet, null, 2));
-              }
-              b.textContent = "Copied";
-            }).catch(function () { b.textContent = "Unavailable"; });
-            setTimeout(function () {
-              b.textContent = tech ? "Copy safe agent packet" : "Copy what an AI can see";
-            }, 1800);
-          }
-        }),
-        downloadBtn("/session/" + trace.id + "/attestation/download", "Download attestation")
-      ])
-    ]);
-    root.appendChild(actions);
-    var packetNote = teach("agent_packet",
+    // What this stage means, and what an AI sees. Technical shows them expanded, as
+    // before; the plain view keeps the long paragraphs one click away behind "Why?"
+    // disclosures, so they are reachable without crowding the next action.
+    var PACKET_NOTE =
       "The agent packet is exactly what an AI assistant receives: structure, scores, the " +
-      "generated test, and — once a reproduction has run — the deep diagnostics from that " +
+      "generated test, and, once a reproduction has run, the deep diagnostics from that " +
       "local run (failure stack, console errors, failed requests). Those come from " +
       "StepStitch's own run on this machine, never from the person who reported the bug, " +
-      "and every string is scrubbed — but the run targets the application YOU configured, " +
+      "and every string is scrubbed. The run targets the application YOU configured, " +
       "so what that app prints is only as customer-free as its data. From the report " +
-      "itself: no page text, no values, no raw URLs.");
-    if (packetNote) root.appendChild(packetNote);
+      "itself: no page text, no values, no raw URLs.";
+    if (tech) {
+      var stageNote = teach("stage_" + shape.stage, stageMeta.teach);
+      if (stageNote) root.appendChild(el("div", { style: "margin-top:14px" }, [stageNote]));
+      var packetNote = teach("agent_packet", PACKET_NOTE);
+      if (packetNote) root.appendChild(packetNote);
+    } else {
+      root.appendChild(el("div", { class: "whys" }, [
+        whyDisclosure("Why this status?", stageMeta.teach),
+        recommended ? whyDisclosure("What should a developer check first?", recommended) : null,
+        whyDisclosure("How do we know what an AI sees?", PACKET_NOTE)
+      ]));
+    }
 
     // Sections
     // Tab wording follows the toggle too — "Repro" means nothing outside engineering.
@@ -2102,7 +4057,7 @@ DASHBOARD_HTML = r"""<!doctype html>
     var tabs = el("div", { class: "tabs", role: "tablist", "aria-label": "Evidence sections" });
     var panel = el("div", { class: "panel", id: "tabpanel", role: "tabpanel",
                             "aria-live": "polite" });
-    var active = "evidence";
+    var active = initialTab || "evidence";
     function select(id) {
       active = id;
       Array.prototype.forEach.call(tabs.children, function (btn) {
@@ -2129,6 +4084,11 @@ DASHBOARD_HTML = r"""<!doctype html>
     root.appendChild(tabs);
     root.appendChild(panel);
     select(active);
+    selectTab = function (id) {
+      select(id);
+      var btn = tabs.querySelector('[data-tab="' + id + '"]');
+      if (btn) { btn.focus(); btn.scrollIntoView({ block: "nearest" }); }
+    };
     return root;
   }
 
@@ -2161,7 +4121,7 @@ DASHBOARD_HTML = r"""<!doctype html>
 
     var signals = rep.signals || {};
     wrap.appendChild(el("div", { class: "grid2" }, [
-      box(tech ? "Replayability" : "Can a developer reproduce this?", [
+      box(tech ? "Replayability" : VOCAB.replayability, [
         tech
           ? el("div", {}, [
               el("span", { class: "pill " + (GRADE_TONE[rep.grade] || ""),
@@ -2194,23 +4154,23 @@ DASHBOARD_HTML = r"""<!doctype html>
     var execBox = executionBox(trace.execution);
     if (execBox) wrap.appendChild(execBox);
 
-    wrap.appendChild(box(tech ? "Fingerprint — how this shape is identified"
+    wrap.appendChild(box(tech ? "Fingerprint: how this failure is identified"
                               : "How we know these reports are the same bug", [
       el("div", { style: "display:flex;gap:14px;align-items:center" }, [
         glyph(shape.fingerprint, 44),
         el("div", { class: "note", text: tech
           ? "Templated routes and structural selectors only. Nothing here can identify a " +
-            "person, which is why the shape — and its fix — stay matchable after retention " +
+            "person, which is why the failure and its fix stay matchable after retention " +
             "purges the trace body."
-          : "We match on the structure of the failure — which page, which control, what went " +
-            "wrong — never on anything about the person who hit it. That is also why this " +
+          : "We match on the structure of the failure (which page, which control, what went " +
+            "wrong), never on anything about the person who hit it. That is also why this " +
             "keeps working after the report itself is deleted." })
       ]),
       tech ? kvTable(shape.fingerprint) : null
     ]));
 
     if (shape.trace_ids && shape.trace_ids.length > 1) {
-      wrap.appendChild(box(tech ? shape.occurrences + " traces share this shape"
+      wrap.appendChild(box(tech ? shape.occurrences + " traces share this failure"
                                 : shape.occurrences + " people reported this", [
         el("ul", { class: "tight mono" }, shape.trace_ids.map(function (t) {
           return el("li", { text: t });
@@ -2228,9 +4188,9 @@ DASHBOARD_HTML = r"""<!doctype html>
     var never = (trace.privacy || {}).never_captured || [];
     var narrative = fields.length
       ? "Before this report was stored, StepStitch stripped " + fields.length + " field" +
-        (fields.length === 1 ? "" : "s") + " that could have carried sensitive information — " +
-        "the original values were never written to disk."
-      : "Nothing in this report needed scrubbing — no SSNs, account numbers, emails, or other " +
+        (fields.length === 1 ? "" : "s") + " that could have carried sensitive information. " +
+        "The original values were never written to disk."
+      : "Nothing in this report needed scrubbing. No SSNs, account numbers, emails or other " +
         "sensitive patterns were found in the text StepStitch kept.";
     return box("Privacy proof", [
       el("div", { text: narrative }),
@@ -2242,25 +4202,25 @@ DASHBOARD_HTML = r"""<!doctype html>
       never.length ? el("div", { class: "chips" }, never.map(function (n) {
         return el("span", { class: "chip strike", text: n });
       })) : null,
-      el("div", { class: "note", text: "Verified by the server-side scrubber — independent of " +
-        "the SDK — on every ingest." })
+      el("div", { class: "note", text: "Checked by the server-side scrubber on every ingest, " +
+        "independent of the SDK." })
     ]);
   }
 
   // The four honest answers, in the words an operator uses. StepStitch derives these from
   // what it observed; the console only renders them.
   var REPRO_VERDICTS = {
-    reproduced: { label: "Reproduced", tone: "bad",
+    reproduced: { label: VOCAB.reproduced, tone: "bad",
       plain: "The failure happened again here." },
     not_reproduced: { label: "Could not reproduce", tone: "ok",
-      plain: "The app behaved correctly — this evidence does not fail here." },
-    needs_setup: { label: "Needs setup", tone: "warn",
+      plain: "The app behaved correctly. This evidence does not fail here." },
+    needs_setup: { label: VOCAB.needs_setup, tone: "warn",
       plain: "Something required is missing, so the test was not run." },
     inconclusive: { label: "Inconclusive", tone: "warn",
-      plain: "No reliable answer — see the detail below." }
+      plain: "No reliable answer. See the detail below." }
   };
 
-  function reproVerdict(res) {
+  function reproVerdict(res, known) {
     if (res && res.status === "refused") {
       return el("div", {}, [
         el("span", { class: "pill warn", text: "Refused" }),
@@ -2277,12 +4237,15 @@ DASHBOARD_HTML = r"""<!doctype html>
       el("p", { class: "muted", text: res.detail || "" })
     ];
     (res.blockers || []).forEach(function (b) {
-      kids.push(el("p", { class: "muted", text: "· " + b.title + ": " + b.detail }));
+      kids.push(el("p", { class: "muted", text: tech ? "· " + b.title + ": " + b.detail
+                                                    : explainBlocker((known || []).filter(
+                                                        function (k) { return k.id === b.id; }
+                                                      )[0] || b).sentence }));
     });
     if (res.script_sha256) {
       kids.push(el("p", { class: "note",
-        text: "frozen test sha256 " + String(res.script_sha256).slice(0, 16) +
-              "… — verification reruns exactly these bytes." }));
+        text: "Frozen test sha256 " + String(res.script_sha256).slice(0, 16) +
+              "… Verification reruns exactly these bytes." }));
     }
     return el("div", {}, kids);
   }
@@ -2306,7 +4269,7 @@ DASHBOARD_HTML = r"""<!doctype html>
         clear(runOut);
         runOut.appendChild(el("p", { class: "muted",
           text: "Running the frozen test against your app. This opens a headless browser " +
-                "on this machine — nothing is uploaded." }));
+                "on this machine. Nothing is uploaded." }));
         var controller = new AbortController();
         inflight = controller;
         try {
@@ -2317,11 +4280,11 @@ DASHBOARD_HTML = r"""<!doctype html>
             signal: controller.signal
           });
           clear(runOut);
-          runOut.appendChild(reproVerdict(res));
+          runOut.appendChild(reproVerdict(res, (trace.execution || {}).blockers));
         } catch (e) {
           clear(runOut);
           runOut.appendChild(controller.signal.aborted
-            ? el("p", { class: "muted", text: "Cancelled — no verdict was reached." })
+            ? el("p", { class: "muted", text: "Cancelled. No verdict was reached." })
             : fail(e));
         }
         inflight = null;
@@ -2339,7 +4302,7 @@ DASHBOARD_HTML = r"""<!doctype html>
       el("div", { class: "note", text: isLocal
         ? "Running it here uses a headless browser on this machine, against the app you " +
           "configured. Your CI runs the identical test to prove a fix."
-        : "Text only. StepStitch never runs this — your CI does." })
+        : "Text only. StepStitch never runs this; your CI does." })
     ]));
     var min = await api("/session/" + trace.id + "/minimal-repro").catch(function () { return null; });
     if (min && min.playwright_code) {
@@ -2363,12 +4326,21 @@ DASHBOARD_HTML = r"""<!doctype html>
           el("td", { class: "muted", text: f.recommendation })
         ]);
       });
-      wrap.appendChild(box("Fragility — what is most likely to break", [
+      wrap.appendChild(box("Fragility: what is most likely to break", [
         el("table", {}, [el("tbody", {}, rows)])
       ]));
     }
     return wrap;
   }
+
+  // A CI verdict in the reader's words. The Technical view shows the code itself.
+  var VERDICT_WORDS = {
+    confirmed_fixed: VOCAB.confirmed_fixed, not_fixed: "Still fails after the fix",
+    reproduced_unfixed: VOCAB.reproduced + ", no fix yet",
+    not_reproduced: "Passed before the fix", held_out_failed: VOCAB.held_out_failed,
+    tests_modified: "The fix changed the tests", repro_mismatch: "CI ran a different test",
+    unverified_template: "Old workflow, not refereed"
+  };
 
   // Closing the loop: the console used to dead-end here. Fix Memory stays empty until CI
   // reports a pre/post result, so the snippet that does it is generated inline.
@@ -2393,8 +4365,8 @@ DASHBOARD_HTML = r"""<!doctype html>
     var snippet =
       "# StepStitch: report the repro outcome so the fix is provable.\n" +
       "# Run the generated test BEFORE the fix (expect fail) and AFTER (expect pass).\n" +
-      "# STEPSTITCH_VERIFY_TOKEN is a verify-scoped token issued from the Agents tab —\n" +
-      "# CI never needs the admin token.\n" +
+      "# STEPSTITCH_VERIFY_TOKEN is a CI token (it can only report results), issued\n" +
+      "# from the Agents tab or Setup. CI never needs the admin token.\n" +
       "curl -sS -X POST \\\n" +
       "  " + origin + API + "/session/" + trace.id + "/verify \\\n" +
       "  -H \"Authorization: Bearer $STEPSTITCH_VERIFY_TOKEN\" \\\n" +
@@ -2414,28 +4386,32 @@ DASHBOARD_HTML = r"""<!doctype html>
                  : (["not_reproduced", "repro_mismatch", "tests_modified",
                      "unverified_template"].indexOf(v.verdict) >= 0 ? "warn" : "bad");
         return el("tr", {}, [
-          el("td", {}, [el("span", { class: "pill " + tone, text: v.verdict })]),
+          el("td", {}, [el("span", { class: "pill " + tone,
+                                     text: tech ? v.verdict : (VERDICT_WORDS[v.verdict] || v.verdict) })]),
           el("td", { class: "k mono", text: v.trace_id || "—" }),
           el("td", { class: "k", text: v.fix_ref || "—" }),
           el("td", {}, [extLink(v.run_url, "CI run") || el("span", { class: "muted", text: "—" })]),
           el("td", { class: "muted", text: String(v.created_at || "").slice(0, 19) })
         ]);
       });
-      wrap.appendChild(box("Verification history for this shape", [
+      wrap.appendChild(box("Verification history for this failure", [
         el("table", {}, [
-          el("thead", {}, [el("tr", {}, ["Verdict", "Trace", "Fix", "Run", "When"]
+          el("thead", {}, [el("tr", {}, [tech ? "Verdict" : "Result", "Trace", "Fix", "Run", "When"]
             .map(function (h) { return el("th", { text: h }); }))]),
           el("tbody", {}, rows)
         ]),
-        el("div", { class: "note", text: "confirmed_fixed derives only from pre_passed=false " +
-                                         "plus post_passed=true, reported by a CI run that ran " +
-                                         "the hash-pinned reproduction and changed no tests. " +
-                                         "StepStitch never runs code and never merges." })
+        el("div", { class: "note", text: tech
+          ? "confirmed_fixed derives only from pre_passed=false plus post_passed=true, " +
+            "reported by a CI run that ran the hash-pinned reproduction and changed no tests. " +
+            "StepStitch never runs code and never merges."
+          : "A fix counts only when the test failed before it and passed after it, in a CI " +
+            "run that ran the pinned test and changed no tests. StepStitch never runs your " +
+            "code and never merges." })
       ]));
     } else {
       wrap.appendChild(box("No CI result reported yet", [
-        el("div", { class: "muted", text: "This shape stays untriaged — and the verified-fix " +
-          "corpus stays empty — until your CI reports whether the repro failed before the fix " +
+        el("div", { class: "muted", text: "This failure stays untriaged, and the verified-fix " +
+          "corpus stays empty, until your CI reports whether the test failed before the fix " +
           "and passed after it. Wire this once:" })
       ]));
     }
@@ -2457,8 +4433,8 @@ DASHBOARD_HTML = r"""<!doctype html>
     var drafts = r.drafts || {};
     var names = Object.keys(drafts);
     wrap.appendChild(el("div", { class: "note", style: "margin-bottom:12px",
-      text: "Draft-only — every field below is flat and sanitized; drafts are previews, " +
-            "nothing is sent to the connector." }));
+      text: "Previews only. Every field below is flat and sanitized, and nothing is sent " +
+            "to the connector." }));
     if (!names.length) {
       wrap.appendChild(emptyState("No draft adapters are configured on this host."));
     } else {
@@ -2481,7 +4457,7 @@ DASHBOARD_HTML = r"""<!doctype html>
       } catch (e) {
         clear(prOut);
         prOut.appendChild(el("div", { class: "muted", text: e.message +
-          " — the GitHub bridge is not configured on this host, which is expected." }));
+          ". The GitHub bridge is not configured on this host, which is expected." }));
       }
     };
     var delBtn = el("button", { class: "ghost", text: "Preview delivery (dry run)" });
@@ -2496,7 +4472,7 @@ DASHBOARD_HTML = r"""<!doctype html>
       } catch (e) {
         clear(delOut);
         delOut.appendChild(el("div", { class: "muted", text: e.message +
-          " — direct-write may be disabled on this host, which is expected." }));
+          ". Direct write may be disabled on this host, which is expected." }));
       }
     };
     wrap.appendChild(box("Dry runs", [
@@ -2512,13 +4488,13 @@ DASHBOARD_HTML = r"""<!doctype html>
   // operator reading the console and an agent reading the packet see the same verdicts.
   var FIX_VERDICTS = {
     fixed: { label: "Fixed", tone: "ok",
-      plain: "Failed in every run before the change, passed in every run after — same frozen test, and the held-out check agreed." },
+      plain: "Failed in every run before the change and passed in every run after, with the same frozen test. The hidden check agreed." },
     still_failing: { label: "Still failing", tone: "bad",
       plain: "The same failure, in the same way." },
     different_failure: { label: "Different failure", tone: "warn",
-      plain: "It still fails, but not how it failed before — the change moved the problem." },
-    held_out_failed: { label: "Held-out check failed", tone: "bad",
-      plain: "The visible test passes, but a stricter hidden check of the same steps does not — the change satisfied the test without fixing the flow. Not a fix." },
+      plain: "It still fails, but not how it failed before. The change moved the problem." },
+    held_out_failed: { label: VOCAB.held_out_failed, tone: "bad",
+      plain: "The visible test passes, but a stricter hidden check of the same steps does not. The change satisfied the test without fixing the flow. Not a fix." },
     unable_to_verify: { label: "Unable to verify", tone: "warn",
       plain: "No reliable answer. Not a fix." }
   };
@@ -2579,7 +4555,7 @@ DASHBOARD_HTML = r"""<!doctype html>
         verifyBtn.textContent = "Verifying…";
         clear(verifyOut);
         verifyOut.appendChild(el("p", { class: "muted",
-          text: "Rerunning the frozen reproduction. StepStitch decides — the agent does " +
+          text: "Rerunning the frozen reproduction. StepStitch decides. The agent does " +
                 "not get a vote." }));
         try {
           var res = await adminApi("/session/" + trace.id + "/verify-fix", {
@@ -2626,7 +4602,7 @@ DASHBOARD_HTML = r"""<!doctype html>
     return el("div", {}, [
       box("Signed evidence attestation", [
         el("div", { text: "A canonical, tamper-evident evidence bundle" +
-          (r.signed ? " signed with the tenant key." : " (unsigned — hash only).") +
+          (r.signed ? " signed with the tenant key." : " (unsigned, hash only).") +
           " Anyone can verify it independently; StepStitch holds no key." }),
         el("div", { style: "margin-top:10px" },
            [el("span", { class: "pill ok mono", text: r.bundle_sha256 || "" })]),
@@ -2643,7 +4619,8 @@ DASHBOARD_HTML = r"""<!doctype html>
     ["none", "registered, no access"],
     ["summaries", "summaries · score · privacy posture"],
     ["repros", "+ the Playwright reproduction"],
-    ["drafts", "+ sanitized ticket drafts"]
+    ["drafts", "+ sanitized ticket drafts"],
+    ["verify", "CI token (can only report results)"]
   ];
 
   async function renderAgents(justIssued) {
@@ -2662,11 +4639,11 @@ DASHBOARD_HTML = r"""<!doctype html>
       });
     } catch (e) { return mount(fail(e)); }
 
-    var root = el("div", { class: "detail" });
+    var root = el("div", { class: "detail" }, [el("div", { class: "guide-slot" })]);
     var name = el("input", { placeholder: "agent name (e.g. Claude Desktop)",
                              "aria-label": "agent name" });
     var scope = el("select", { "aria-label": "scope" }, SCOPES.map(function (s) {
-      return el("option", { value: s[0], text: s[0] + " — " + s[1] });
+      return el("option", { value: s[0], text: s[0] + ": " + s[1] });
     }));
     scope.value = "summaries";
     var issued = el("div", {});
@@ -2683,7 +4660,7 @@ DASHBOARD_HTML = r"""<!doctype html>
 
     root.appendChild(box("Connect an agent", [
       el("div", { class: "muted", text: "Each agent gets its own scoped, revocable token. " +
-        "The scope is the ceiling on what it can read over MCP — the host refuses an " +
+        "The scope is the ceiling on what it can read over MCP. The host refuses an " +
         "out-of-scope call rather than silently allowing it. Your admin credential is never shared." }),
       el("div", { class: "row-actions", style: "margin-top:12px" }, [name, scope, register]),
       issued
@@ -2699,10 +4676,10 @@ DASHBOARD_HTML = r"""<!doctype html>
           }
         }
       }, null, 2);
-      root.appendChild(box("New token — shown once, stored only as a hash", [
+      root.appendChild(box("New token. Shown once, stored only as a hash", [
         el("pre", { text: justIssued.token }),
         el("div", { class: "row-actions" }, [copyBtn(function () { return justIssued.token; }, "Copy token")]),
-        el("div", { class: "note", text: "MCP client config — paste into Claude, Copilot, or any MCP client:" }),
+        el("div", { class: "note", text: "MCP client config. Paste it into Claude, Copilot or any MCP client:" }),
         el("pre", { text: cfg }),
         el("div", { class: "row-actions" }, [copyBtn(function () { return cfg; }, "Copy config")])
       ]));
@@ -2761,7 +4738,7 @@ DASHBOARD_HTML = r"""<!doctype html>
       audit = await api("/audit?limit=200");
     } catch (e) { return mount(fail(e)); }
 
-    var root = el("div", { class: "detail" });
+    var root = el("div", { class: "detail" }, [el("div", { class: "guide-slot" })]);
     // Wire shape = the host's ScrubConfig document, verbatim: extra_redactions is a
     // list of [label, regex] PAIRS, keys/testids/templates are string lists, the save
     // is a PUT. server/tests/test_dashboard_contract.py pins these tokens against the
@@ -2826,7 +4803,7 @@ DASHBOARD_HTML = r"""<!doctype html>
 
     root.appendChild(box("Scrub policy", [
       el("div", { class: "muted", text: "Base profile " + (cfg.profile || cfg.base_profile || "—") +
-        ". Additions can only TIGHTEN the boundary — they add redaction and can never remove a " +
+        ". Additions can only tighten the boundary: they add redaction and can never remove a " +
         "built-in PII rule." }),
       el("div", { class: "row-actions", style: "margin-top:12px" }, [label, regex, addPat]),
       el("div", { class: "row-actions" }, [keyIn, addKey]),
@@ -2853,14 +4830,14 @@ DASHBOARD_HTML = r"""<!doctype html>
               return el("span", { class: "chip mono", text: t });
             }))
           : el("div", { class: "muted",
-              text: "None yet — every semantic selector is rejected until you approve specific testids." }));
+              text: "None yet. Every semantic selector is rejected until you approve specific testids." }));
         strictList.appendChild(el("div", { class: "note", text: "Approved route templates" }));
         strictList.appendChild(pending.route_templates.length
           ? el("div", { class: "chips" }, pending.route_templates.map(function (t) {
               return el("span", { class: "chip mono", text: t });
             }))
           : el("div", { class: "muted",
-              text: "None yet — every route is rejected until you declare templates." }));
+              text: "None yet. Every route is rejected until you declare templates." }));
       }
       drawStrict();
       var addTestid = el("button", { class: "ghost", text: "Approve testid", onclick: function () {
@@ -2874,7 +4851,7 @@ DASHBOARD_HTML = r"""<!doctype html>
       root.appendChild(box("Strict allowlists", [
         el("div", { class: "muted", text: "This profile is deny-by-default: only the static " +
           "data-testid values and route templates named here are accepted; everything else is " +
-          "refused with a 422. The lists scope the checks — they can never disable them. " +
+          "refused with a 422. The lists scope the checks; they can never disable them. " +
           "Saved together with the scrub policy above." }),
         el("div", { class: "row-actions", style: "margin-top:12px" }, [testidIn, addTestid]),
         el("div", { class: "row-actions" }, [routeIn, addRoute]),
@@ -2886,10 +4863,10 @@ DASHBOARD_HTML = r"""<!doctype html>
     var entries = audit.entries || [];
     if (!entries.length) {
       root.appendChild(box("Audit trail", [
-        el("div", { class: "muted", text: "No entries yet — the trail fills as soon as anyone " +
-          "reads evidence. Open a shape and come back." }),
+        el("div", { class: "muted", text: "No entries yet. The trail fills as soon as anyone " +
+          "reads evidence. Open a failure and come back." }),
         el("div", { class: "row-actions", style: "margin-top:10px" },
-           [el("button", { class: "primary", text: "Open the board", onclick: function () { go("board"); } })])
+           [el("button", { class: "primary", text: "See the failures", onclick: function () { go("board"); } })])
       ]));
     } else {
       var arows = entries.map(function (e) {
@@ -2902,7 +4879,7 @@ DASHBOARD_HTML = r"""<!doctype html>
           el("td", { class: "muted mono", text: ref })
         ]);
       });
-      root.appendChild(box("Audit trail — every operator read is recorded", [
+      root.appendChild(box("Audit trail: every operator read is recorded", [
         el("div", { class: "muted", text: "Newest first · " + entries.length +
           " entries · detail carries structural ids only, never PII." }),
         el("table", { style: "margin-top:10px" }, [
@@ -2945,8 +4922,10 @@ DASHBOARD_HTML = r"""<!doctype html>
       syncChrome();
       return openShape(decodeURIComponent(parts[1]), { fromHash: true });
     }
-    var known = ROUTES.filter(function (r) { return r.id === parts[0]; })[0];
-    go(known ? known.id : "overview", { fromHash: true });
+    // An old #/overview link still lands on the charts, which now live under Trends.
+    var id = parts[0] === "overview" ? "trends" : parts[0];
+    var known = ROUTES.filter(function (r) { return r.id === id; })[0];
+    go(known ? known.id : "needs", { fromHash: true });
   }
 
   // Unmissable and permanent. Someone who lands here from a link must not be able to
@@ -2954,7 +4933,7 @@ DASHBOARD_HTML = r"""<!doctype html>
   // here, so it is on screen before any of this script runs.
   function showDemoBanner() {
     document.getElementById("demobartext").textContent = tech
-      ? "Read-only. Six failure shapes generated by the real StepStitch pipeline "
+      ? "Read-only. Six failures generated by the real StepStitch pipeline "
         + "(scrubber, scorer, compiler, verdict rules). No real user data exists here, "
         + "and nothing on this page can be changed."
       : "Everything here is made up. It is a working copy of the real console, filled "
@@ -2972,6 +4951,8 @@ DASHBOARD_HTML = r"""<!doctype html>
   }
   if (token) {
     loadStatus();
+    // The guide loads beside the first view; views that depend on it wait for it.
+    guideReady = loadGuide().then(function () { renderNav(); attachGuide(); });
     // Deep links: a failure has a URL, so it can be shared, bookmarked and reloaded.
     window.addEventListener("hashchange", onHashChange);
     routeFromHash();
