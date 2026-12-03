@@ -7,6 +7,7 @@ import { Button } from "@/components/button";
 import { CodeBlock } from "@/components/code-block";
 import { NPM_URL } from "@/lib/links";
 import {
+  DEMO_PREREQS,
   DEMO_PROOF_VERIFY,
   DEMO_START,
   DOCKER_DOCTOR,
@@ -34,8 +35,7 @@ type Journey = { name: string; prereqs: string; intro: string; steps: Step[] };
 const journeys: Journey[] = [
   {
     name: "Watch it fix a bug, start to finish",
-    prereqs:
-      "Needs Node 20+, git and uv. Without uv, the launcher prints the command that installs it, or add --install-uv and it installs uv for you. Nothing leaves your machine.",
+    prereqs: `${DEMO_PREREQS} Without uv, the launcher prints the command that installs it, or add --install-uv and it installs uv for you. Nothing leaves your machine.`,
     intro:
       "One command opens the console on a separate demo store and serves a small demo bank app with one planted bug on its own loopback port (8322 by default). A guide in the console walks the loop. There are no fallbacks: without git it stops with a plain message.",
     steps: [
