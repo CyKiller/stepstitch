@@ -47,6 +47,11 @@ skills-lock.json
 
 # Superpowers brainstorm scratch (visual companion mockups)
 .superpowers/
+# Local planning docs (design specs, implementation plans) and internal strategy, sales
+# and planning documents stay on the owner's machine; the public repo carries only what
+# the open-source project needs.
+docs/superpowers/
+docs/internal/
 
 # TinyTransfer example: scratch dir for the red-to-green verify run
 examples/tiny-transfer/.verify-run/

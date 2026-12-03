@@ -162,10 +162,6 @@ the draft-only default and the scrub boundary are unchanged.
 
 ## Remaining — gated (not engineering)
 
-The customer-validation work is now specified in [`GTM-OPERATING-PLAN.md`](GTM-OPERATING-PLAN.md):
-three design partners, one measured activation funnel, and explicit exit criteria. This remains
-market work rather than a claim that engineering can mark complete.
-
 | Item | Why it's not "done" | Exact unblocker | Owner |
 |---|---|---|---|
 | **Stand up the Copilot agent** | The blueprint + connector field map are shipped; building the agent is a Power Platform configuration task in the customer tenant. | Follow `copilot/SETUP.md`: import the connector, attach native adapters, apply DLP + approval. | **You** (tenant config) |

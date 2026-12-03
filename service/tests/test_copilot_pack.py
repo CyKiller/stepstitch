@@ -1,4 +1,4 @@
-"""Connector enablement-pack guards (docs/PRODUCT-PLAN.md P2).
+"""Connector enablement-pack guards.
 
 The connector docs in copilot/ must not drift from the operation SSOT. (The
 declarative/paste-a-trace agent is a separate competition artifact, not the StepStitch
