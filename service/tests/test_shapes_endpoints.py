@@ -5,7 +5,7 @@ a fingerprint, that traces sharing one collapse into a single shape, that verifi
 between columns, and that the reads are audited. Its DB fake tracks the real column order (the
 one in test_verification_endpoints.py predates the fingerprint columns).
 """
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -36,6 +36,9 @@ class _DB:
         self.order = []           # insertion order, newest last
         self.verifications = []
         self.audits = []
+        # (trace_id, red_verdict, red_runs, red_failures[, held_out_red_verdict])
+        self.frozen = []
+        self.held_out_failed = []  # trace ids whose hidden check failed
 
     async def execute(self, query, params=()):
         q = " ".join(query.split())
@@ -49,7 +52,7 @@ class _DB:
             self.verifications.append({
                 "trace_id": params[1], "pre_passed": params[2], "post_passed": params[3],
                 "verdict": params[4], "fix_ref": params[5], "run_url": params[6],
-                "fingerprint": params[7], "created_at": params[8],
+                "fingerprint": params[7], "created_at": params[-1],
             })
 
     async def fetchone(self, query, params=()):
@@ -71,10 +74,20 @@ class _DB:
         if q.startswith("SELECT trace_id, fix_ref, run_url, fingerprint"):
             return [(v["trace_id"], v["fix_ref"], v["run_url"], v["fingerprint"])
                     for v in reversed(self.verifications) if v["verdict"] == params[0]]
+        if q.startswith("SELECT trace_id, red_verdict, red_runs, red_failures, "
+                        "held_out_red_verdict FROM stepstitch_frozen_repros"):
+            return [tuple(r) + (None,) * (5 - len(r)) for r in self.frozen]
+        if q.startswith("SELECT trace_id FROM stepstitch_verifications WHERE held_out_result"):
+            return [(t,) for t in self.held_out_failed]
+        if q.startswith("SELECT trace_id, created_at FROM stepstitch_verifications"):
+            return [(v["trace_id"], v["created_at"]) for v in reversed(self.verifications)
+                    if v["verdict"] == params[0]]
+        if q.startswith("SELECT id, footsteps FROM stepstitch_traces WHERE id IN"):
+            return [(i, self.traces[i]["footsteps"]) for i in params if i in self.traces]
         return []
 
 
-def _build():
+def _build(clock=None):
     db = _DB()
 
     async def audit(action, actor, detail):
@@ -83,7 +96,7 @@ def _build():
     router = create_stepstitch_router(
         get_user_id=lambda: "u", require_admin=lambda: {"user_id": "admin"},
         execute=db.execute, fetchone=db.fetchone, fetchall=db.fetchall,
-        audit=audit, generate_playwright_test=generate_playwright_test,
+        audit=audit, generate_playwright_test=generate_playwright_test, clock=clock,
     )
     app = FastAPI()
     app.include_router(router, prefix="/api")
@@ -249,3 +262,174 @@ def test_overview_charts_people_not_shape_count():
     ov = client.get(f"{_PFX}/shapes").json()["overview"]
     assert sum(ov["series"]) == 4            # people
     assert sum(ov["new_shapes_series"]) == 1  # distinct failures
+
+
+# ---- needs_you / headline: additive keys on the overview ---------------------------------
+
+def _groups(client):
+    ov = client.get(f"{_PFX}/shapes").json()["overview"]
+    return {g["group"]: g["items"] for g in ov["needs_you"]}, ov["headline"]
+
+
+def test_overview_gains_needs_you_and_headline_without_changing_existing_keys():
+    client, _ = _build()
+    for _ in range(3):
+        _ingest(client)
+    body = client.get(f"{_PFX}/shapes").json()
+    ov = body["overview"]
+    for key in ("open", "people_affected", "fixed", "repeat_rate", "days", "series",
+                "new_shapes_series", "stages", "pages", "total"):
+        assert key in ov
+    assert ov["open"] == 1 and ov["people_affected"] == 3
+    assert ov["headline"] == {"need_you": 1, "proven_7d": 0, "people_open": 3}
+    [group] = ov["needs_you"]
+    assert group["group"] == "waiting_first_run"
+    assert group["items"][0]["people"] == 3 and group["items"][0]["action"] == "run_test"
+    # The shape itself only gained keys.
+    assert body["shapes"][0]["frozen"] is False and body["shapes"][0]["red_runs"] is None
+
+
+def test_needs_you_follows_the_freeze_rows_and_verdicts():
+    client, db = _build()
+    ready = _ingest(client)
+    bad = _ingest(client, route="/checkout", status=422, selector="[data-testid=apply-promo]")
+    nullish = _ingest(client, route="/login", status=401, selector="[data-testid=sign-in]")
+    db.frozen = [(ready, "reproduced", 5, 5), (bad, "reproduced", 5, 5),
+                 (nullish, "reproduced", None, None)]
+    client.post(f"{_PFX}/session/{bad}/verify", json={
+        "pre_passed": False, "post_passed": True,
+        **{**_refereed(client, bad), "changed_test_paths": ["tests/a.spec.ts"]}})
+    groups, head = _groups(client)
+    assert [i["action"] for i in groups["ready_for_fix"]] == ["copy_for_agent"]
+    assert [i["action"] for i in groups["proof_failed"]] == ["review_fix"]
+    # NULL referee columns (a host that never writes them) is never "ready for a fix".
+    assert len(groups["waiting_first_run"]) == 1 and "ready_for_fix" in groups
+    assert head["need_you"] == 3
+
+
+def test_headline_proven_uses_the_routers_clock():
+    now = [datetime.now(timezone.utc) + timedelta(hours=1)]   # just after the proof is recorded
+    client, _ = _build(clock=lambda: now[0])
+    tid = _ingest(client)
+    client.post(f"{_PFX}/session/{tid}/verify",
+                json={"pre_passed": False, "post_passed": True, **_refereed(client, tid)})
+    _, head = _groups(client)
+    assert head["proven_7d"] == 1 and head["need_you"] == 0
+    now[0] = now[0] + timedelta(days=30)                # a month later it is not recent
+    _, head = _groups(client)
+    assert head["proven_7d"] == 0
+
+
+def test_needs_you_items_carry_the_why_facts():
+    # Each row's one-line reason comes with the item, so the console never reads every row's
+    # execution (an audited admin read each) just to say why a failure is there.
+    client, db = _build()
+    ready = _ingest(client)
+    tried = _ingest(client, route="/checkout", status=422, selector="[data-testid=apply-promo]")
+    blocked = client.post(f"{_PFX}/session", json={
+        "app_id": "a",
+        "footsteps": [
+            {"timestamp": "t0", "type": "navigation", "route": "/orders/:id", "label": "[masked]"},
+            {"timestamp": "t1", "type": "api_error", "route": "/orders/:id", "label": "[masked]",
+             "metadata": {"status": 500, "method": "GET", "endpoint": "/api/orders/:id"}},
+        ],
+        "metadata": {"sdk_version": "0.6.0"},
+    }).json()["trace_id"]
+    db.frozen = [(ready, "reproduced", 5, 5, "reproduced")]
+    client.post(f"{_PFX}/session/{tried}/verify", json={
+        "pre_passed": False, "post_passed": False, **_refereed(client, tried)})
+    groups, head = _groups(client)
+
+    [item] = groups["ready_for_fix"]
+    assert (item["red_runs"], item["red_failures"], item["held_out_check"]) == (5, 5, "armed")
+    assert item["proof"] is None and item["blocker"] is None
+
+    # A fix that was tried while the test still failed is the plainest failed fix: it is in
+    # "Fix failed its proof" (review_fix), not waiting for a first run.
+    [item] = groups["proof_failed"]
+    assert item["action"] == "review_fix" and item["proof"] == "not_fixed"
+
+    [item] = groups["needs_setting"]
+    assert item["action"] == "add_setting" and item["route"] == "/orders/:id"
+    assert item["blocker"]["field"] == "route_params" and item["blocker"]["names"] == ["id"]
+    assert item["blocker"]["sentence"].startswith("This page has an id in its address")
+    assert head["need_you"] == 3
+    assert blocked
+
+
+def _build_reading(wrap):
+    """_build, with the router's fetchall replaced by ``wrap(db.fetchall)``."""
+    db = _DB()
+
+    async def audit(action, actor, detail):
+        db.audits.append((action, detail))
+
+    router = create_stepstitch_router(
+        get_user_id=lambda: "u", require_admin=lambda: {"user_id": "admin"},
+        execute=db.execute, fetchone=db.fetchone, fetchall=wrap(db.fetchall),
+        audit=audit, generate_playwright_test=generate_playwright_test,
+    )
+    app = FastAPI()
+    app.include_router(router, prefix="/api")
+    return TestClient(app), db
+
+
+def test_needs_you_reads_surface_a_real_database_error():
+    """Only a store that predates a column or table falls back to defaults. Any other
+    error is real: it must not read as "nothing frozen" or "no failed hidden check"."""
+    import pytest
+
+    for marker in ("FROM stepstitch_frozen_repros", "WHERE held_out_result",
+                   "WHERE verdict = ? ORDER BY created_at"):
+        def wrap(real, marker=marker):
+            async def broken(query, params=()):
+                if marker in " ".join(query.split()):
+                    raise RuntimeError("database disk image is malformed")
+                return await real(query, params)
+            return broken
+
+        client, _ = _build_reading(wrap)
+        _ingest(client)
+        with pytest.raises(RuntimeError, match="malformed"):
+            client.get(f"{_PFX}/shapes")
+
+
+def test_needs_you_reads_tolerate_an_older_store():
+    tid = []
+
+    def wrap(real):
+        async def older(query, params=()):
+            q = " ".join(query.split())
+            if "held_out_red_verdict" in q:
+                raise RuntimeError("no such column: held_out_red_verdict")
+            if "WHERE held_out_result" in q:
+                raise RuntimeError("no such column: held_out_result")
+            if q.startswith("SELECT trace_id, red_verdict, red_runs, red_failures FROM"):
+                return [(tid[0], "reproduced", 5, 5)]
+            return await real(query, params)
+        return older
+
+    client, _ = _build_reading(wrap)
+    tid.append(_ingest(client))
+    groups, _ = _groups(client)
+    [item] = groups["ready_for_fix"]
+    assert (item["red_runs"], item["red_failures"]) == (5, 5)
+    assert item["held_out_check"] is None
+
+
+def test_needs_you_reads_are_newest_first():
+    seen = []
+
+    def wrap(real):
+        async def spy(query, params=()):
+            seen.append(" ".join(query.split()))
+            return await real(query, params)
+        return spy
+
+    client, _ = _build_reading(wrap)
+    _ingest(client)
+    client.get(f"{_PFX}/shapes")
+    frozen = [q for q in seen if "FROM stepstitch_frozen_repros" in q]
+    assert frozen and all("ORDER BY frozen_at DESC LIMIT" in q for q in frozen)
+    failed = [q for q in seen if "WHERE held_out_result" in q]
+    assert failed and all("LIMIT" not in q for q in failed)

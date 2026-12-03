@@ -97,8 +97,8 @@ def create_app_from_env():
     ed25519_seed = load_signing_seed(signing_key)
     if ed25519_seed is not None:
         sign_blob = make_ed25519_signer(
-            ed25519_seed, os.environ.get("STEPSTITCH_SIGNING_KEY_ID",
-                                         "stepstitch-host"))
+            # An empty key id is the same as an unset one.
+            ed25519_seed, os.environ.get("STEPSTITCH_SIGNING_KEY_ID") or "stepstitch-host")
     elif signing_key:
         sign_blob = make_cosign_signer(signing_key)
     else:
