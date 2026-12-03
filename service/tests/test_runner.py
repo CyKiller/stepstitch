@@ -377,6 +377,191 @@ def test_classify_run_separates_the_three_outcomes():
     assert "Cannot find module" in detail
 
 
+_UNREACHABLE = [
+    "net::ERR_CONNECTION_REFUSED",
+    "net::ERR_NAME_NOT_RESOLVED",
+    "net::ERR_CONNECTION_RESET",
+    "net::ERR_ADDRESS_UNREACHABLE",
+    "net::ERR_CONNECTION_TIMED_OUT",
+]
+
+
+@pytest.mark.parametrize("marker", _UNREACHABLE)
+def test_a_dead_app_is_errored_not_a_failing_test(marker):
+    from stepstitch_service.runner import classify_run
+
+    transcript = (f"Error: page.goto: {marker} at {BASE}/transfer\n"
+                  "  1 failed\n")
+    passed, errored, detail = classify_run(1, transcript, BASE)
+    assert (passed, errored) == (False, True)
+    assert detail == f"Couldn't reach the app at {BASE}. Start it, then run the test again."
+
+
+def test_a_refused_raw_socket_is_a_dead_app():
+    from stepstitch_service.runner import classify_run
+
+    transcript = "Error: connect ECONNREFUSED 127.0.0.1:3000\n  1 failed\n"
+    assert classify_run(1, transcript, BASE) == (
+        False, True, f"Couldn't reach the app at {BASE}. Start it, then run the test again.")
+
+
+def test_the_markers_are_scoped_not_substrings_of_the_whole_transcript():
+    from stepstitch_service.runner import classify_run
+
+    # The app's own console output mentions these; neither is a failed navigation.
+    for stray in ("console.error: net::ERR_CONNECTION_RESET fetching /beacon",
+                  "app log: ECONNREFUSED talking to redis (retrying)"):
+        assert classify_run(1, f"{stray}\n  1 failed\n", BASE) == (False, False, "")
+
+
+_FIRST_GOTO_SCRIPT = "\n".join([
+    "import { test } from '@playwright/test';",          # 1
+    "test('repro', async ({ page }) => {",              # 2
+    "  await page.goto('http://x/a');",                 # 3  <- first navigation
+    "  await page.click('#go');",                       # 4
+    "  await page.goto('http://x/b');",                 # 5
+    "});",
+])
+
+
+def _goto_failure(marker, line):
+    return "\n".join([
+        "  1) repro.spec.ts:2:1 > repro",
+        "",
+        f"    Error: page.goto: {marker} at http://x/",
+        "    Call log:",
+        "      - navigating",
+        "",
+        f"      at C:\\w\\tests\\repro.spec.ts:{line}:14",
+        "  1 failed",
+    ]) + "\n"
+
+
+def test_only_the_first_navigation_failing_to_connect_means_unreachable():
+    from stepstitch_service.runner import classify_run, first_goto_line
+
+    first = first_goto_line(_FIRST_GOTO_SCRIPT)
+    assert first == 3
+    dead = classify_run(1, _goto_failure("net::ERR_CONNECTION_REFUSED", 3), BASE, first)
+    assert dead[:2] == (False, True)
+
+
+def test_a_reset_after_the_first_page_loaded_is_a_crash_not_an_unreachable_app():
+    from stepstitch_service.runner import classify_run, first_goto_line
+
+    first = first_goto_line(_FIRST_GOTO_SCRIPT)
+    # The first goto succeeded; the app died before the second. A real failure.
+    assert classify_run(1, _goto_failure("net::ERR_CONNECTION_RESET", 5), BASE, first) == (
+        False, False, "")
+
+
+def test_a_mid_flow_crash_is_reproduced_end_to_end():
+    def crashes_on_second_page(argv, **kwargs):
+        return subprocess.CompletedProcess(
+            argv, 1, stdout=_goto_failure("net::ERR_CONNECTION_RESET", 5), stderr="")
+
+    result = _run(script=_FIRST_GOTO_SCRIPT, runner=crashes_on_second_page, runs=5)
+    assert result.verdict == REPRODUCED
+    assert not any(r.errored for r in result.runs)
+
+
+def test_without_a_stack_line_a_goto_connection_failure_reads_as_unreachable():
+    from stepstitch_service.runner import classify_run
+
+    # Documented limit: no `repro.spec.ts:LINE` in the transcript, so first-vs-later cannot
+    # be told apart and the page.goto line alone decides.
+    text = "Error: page.goto: net::ERR_CONNECTION_RESET at http://x/\n  1 failed\n"
+    assert classify_run(1, text, BASE, 3)[:2] == (False, True)
+
+
+def test_a_timeout_on_the_first_navigation_means_unreachable():
+    from stepstitch_service.runner import classify_run, first_goto_line
+
+    # A firewalled or blackholed address prints no net::ERR_*: the first page.goto just
+    # times out. That app was never reached, so it is never a red baseline.
+    first = first_goto_line(_FIRST_GOTO_SCRIPT)
+    dead = classify_run(1, _goto_failure("Timeout 30000ms exceeded.", 3), BASE, first)
+    assert dead == (False, True, f"Couldn't reach the app at {BASE}. Start it, then run "
+                                 "the test again.")
+    # The playwright TimeoutError form, with no stack line, reads the same way.
+    text = "TimeoutError: page.goto: Timeout 15000ms exceeded.\n  1 failed\n"
+    assert classify_run(1, text, BASE, first)[:2] == (False, True)
+
+
+def test_a_timeout_on_a_later_navigation_is_a_real_failure():
+    from stepstitch_service.runner import classify_run, first_goto_line
+
+    first = first_goto_line(_FIRST_GOTO_SCRIPT)
+    # The first page loaded; a later page hanging is the app misbehaving, not absent.
+    assert classify_run(1, _goto_failure("Timeout 30000ms exceeded.", 5), BASE, first) == (
+        False, False, "")
+    # And a timeout that is not a navigation (a click, an expect) is never "unreachable".
+    text = ("  1) repro.spec.ts:2:1 > repro\n    Error: locator.click: Timeout 30000ms "
+            "exceeded.\n      at C:\\w\\tests\\repro.spec.ts:4:14\n  1 failed\n")
+    assert classify_run(1, text, BASE, first) == (False, False, "")
+
+
+@pytest.mark.parametrize("refused", [
+    "connect ECONNREFUSED 127.0.0.1:3000",
+    "connect ECONNREFUSED ::1:3000",
+])
+def test_a_refusal_at_the_apps_own_address_is_a_dead_app(refused):
+    from stepstitch_service.runner import classify_run
+
+    for base in (BASE, "http://localhost:3000"):
+        passed, errored, _ = classify_run(1, f"Error: {refused}\n  1 failed\n", base)
+        assert (passed, errored) == (False, True), (refused, base)
+
+
+@pytest.mark.parametrize("refused", [
+    "connect ECONNREFUSED 127.0.0.1:5432",     # the app's database is down: the app ran
+    "connect ECONNREFUSED 10.0.0.7:3000",      # another host on the same port
+])
+def test_a_refusal_somewhere_else_is_a_real_failure(refused):
+    from stepstitch_service.runner import classify_run
+
+    assert classify_run(1, f"Error: {refused}\n  1 failed\n", BASE) == (False, False, "")
+
+
+def test_a_refusal_without_a_known_app_address_is_not_read_as_unreachable():
+    from stepstitch_service.runner import classify_run
+
+    text = "Error: connect ECONNREFUSED 127.0.0.1:3000\n  1 failed\n"
+    assert classify_run(1, text, "") == (False, False, "")
+
+
+def test_one_sentence_for_the_runner_and_the_blocker_table():
+    from stepstitch_service.blockers import BLOCKERS, unreachable_sentence
+    from stepstitch_service.runner import classify_run
+
+    assert unreachable_sentence(BASE) == (
+        f"Couldn't reach the app at {BASE}. Start it, then run the test again.")
+    assert BLOCKERS["app_unreachable"]["sentence"] == unreachable_sentence()
+    assert unreachable_sentence(BASE).replace(f" at {BASE}", "") == unreachable_sentence()
+    detail = classify_run(1, "page.goto: net::ERR_CONNECTION_REFUSED\n1 failed", BASE)[2]
+    assert detail == unreachable_sentence(BASE)
+
+
+def test_an_app_that_answers_500_is_still_a_real_failure():
+    from stepstitch_service.runner import classify_run
+
+    transcript = ("  1) repro.spec.ts:12:3\n    Error: expect(received).toBeLessThan(500)\n"
+                  "    Received: 500\n  1 failed\n")
+    assert classify_run(1, transcript, BASE) == (False, False, "")
+
+
+def test_a_dead_app_is_inconclusive_with_a_plain_sentence():
+    def dead(argv, **kwargs):
+        return subprocess.CompletedProcess(
+            argv, 1, stdout="Error: page.goto: net::ERR_CONNECTION_REFUSED\n  1 failed\n",
+            stderr="")
+
+    result = _run(runner=dead, runs=5)
+    assert result.verdict == INCONCLUSIVE
+    assert all(r.errored for r in result.runs)
+    assert "Couldn't reach the app at http://127.0.0.1:3000" in result.detail
+
+
 def test_the_work_directory_sits_inside_the_project_so_node_can_resolve(tmp_path):
     # The failure that started this: a temp dir has no node_modules above it.
     seen = {}
