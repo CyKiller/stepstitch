@@ -104,3 +104,96 @@ def test_start_is_a_registered_command():
         main(["start", "--help"])
     except SystemExit as exc:
         assert exc.code == 0
+
+
+def test_start_accepts_demo_flag():
+    from stepstitch_service.cli import build_parser
+
+    assert build_parser().parse_args(["start", "--demo"]).demo is True
+    assert build_parser().parse_args(["start"]).demo is False
+
+
+def _run_local_captured(monkeypatch, **kwargs):
+    """Run run_local with uvicorn patched out; return the DATABASE_URL it resolved."""
+    import uvicorn
+    from stepstitch_service.host import local
+
+    before = dict(os.environ)
+    # Work on a private copy so nothing run_local writes (DATABASE_URL, STEPSTITCH_MODE,
+    # token vars) survives the test.
+    env = os.environ.copy()
+    env.pop("DATABASE_URL", None)
+    monkeypatch.setattr(os, "environ", env)
+    monkeypatch.setattr(uvicorn, "run", lambda *a, **k: None)
+    # Demo mode starts the bank app on a real port; stop it so nothing stays bound.
+    real_start = local.start_bank_server
+    banks = []
+
+    def _start(root, port):
+        thread, url = real_start(root, port)
+        banks.append(thread)
+        return thread, url
+
+    monkeypatch.setattr(local, "start_bank_server", _start)
+    try:
+        rc = local.run_local(open_browser=False, **kwargs)
+    finally:
+        for bank in banks:
+            bank.stop()
+    assert rc == 0
+    url = env["DATABASE_URL"]
+    monkeypatch.undo()
+    assert dict(os.environ) == before
+    return url
+
+
+def test_demo_uses_its_own_store(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    url = _run_local_captured(monkeypatch, demo=True)
+    assert url.replace("\\", "/").endswith(".stepstitch/demo/demo.db")
+
+
+def test_demo_refuses_db(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    from stepstitch_service.host import local
+
+    rc = local.run_local(open_browser=False, demo=True, db=str(tmp_path / "mine.db"))
+    assert rc == 2
+    assert "Leave out --db" in capsys.readouterr().out
+    assert not (tmp_path / ".stepstitch").exists()
+
+
+def test_cli_start_demo_with_db_exits_2(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    from stepstitch_service.cli import main
+
+    assert main(["start", "--demo", "--db", str(tmp_path / "mine.db")]) == 2
+    assert "The demo always keeps its files in .stepstitch/demo" in capsys.readouterr().out
+
+
+def test_demo_store_dir_is_parent_of_demo_db(tmp_path):
+    from stepstitch_service.host.local import DEMO_DB_NAME, demo_store_dir
+
+    assert DEMO_DB_NAME == "demo.db"
+    assert demo_store_dir(tmp_path / "x" / DEMO_DB_NAME) == tmp_path / "x"
+
+
+def test_demo_start_warms_the_browser_probe_for_the_runner_folder(tmp_path, monkeypatch):
+    from unittest.mock import patch
+
+    from stepstitch_service.host.demo_runner import runner_dir
+
+    monkeypatch.chdir(tmp_path)
+    with patch("stepstitch_service.host.host.warm_browser_probe") as warm:
+        _run_local_captured(monkeypatch, demo=True)
+    assert warm.call_count == 1
+    assert warm.call_args.args[0] == runner_dir()
+
+
+def test_plain_start_does_not_warm_the_browser_probe(tmp_path, monkeypatch):
+    from unittest.mock import patch
+
+    monkeypatch.chdir(tmp_path)
+    with patch("stepstitch_service.host.host.warm_browser_probe") as warm:
+        _run_local_captured(monkeypatch, db=(tmp_path / "p.db").as_posix())
+    assert warm.call_count == 0
