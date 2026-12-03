@@ -3,15 +3,26 @@
 StepStitch handles a privacy-critical boundary (it must never persist or expose NPI), so
 security reports are taken seriously.
 
+## Supported versions
+
+| Version | Supported |
+| ------- | --------- |
+| 0.15.x  | Yes: security fixes are released for this line |
+| Older than 0.15 | No: please upgrade to the latest 0.15.x release before reporting or relying on a fix |
+
+Only the latest release on the supported line receives fixes. If you are on an older
+version, upgrade first.
+
 ## Reporting a vulnerability
 
 **Please do not open a public GitHub issue for security vulnerabilities.**
 
-Instead, report privately via one of:
+The primary channel is GitHub's **private vulnerability reporting**: open the repository's
+**Security** tab, choose **Report a vulnerability**, and fill in the form. This creates a
+private advisory that only you and the maintainer can see.
 
-- GitHub **Security Advisories**: use the *"Report a vulnerability"* button under the
-  repository's **Security** tab (preferred — creates a private advisory).
-- Email the maintainer: **cykiller@msn.com** with subject `SECURITY: StepStitch`.
+If you cannot use GitHub, email the maintainer instead: **cykiller@msn.com** with subject
+`SECURITY: StepStitch`.
 
 Please include: affected version/commit, a description, reproduction steps, and the impact
 (especially any path that could cause NPI to be captured, stored, logged, or returned).
