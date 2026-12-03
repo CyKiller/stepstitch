@@ -61,6 +61,25 @@ def test_counts_say_how_many_runs_failed_and_whether_all_did():
     assert green == {"runs": 5, "failed": 0, "passed": 5, "unanimous": True}
 
 
+def test_runs_that_never_ran_are_not_failures_and_never_unanimous():
+    res = _result(INCONCLUSIVE, [False] * 5)
+    for attempt in res.runs:
+        attempt.errored = True
+    counts = referee_counts(res)
+    assert counts == {"runs": 5, "failed": 0, "passed": 0, "unanimous": False}
+
+
+def test_timed_out_runs_are_not_failures_and_never_unanimous():
+    # Five timeouts used to read "failed 5 of 5, unanimous" on an INCONCLUSIVE verdict.
+    res = _result(INCONCLUSIVE, [False] * 5)
+    for attempt in res.runs:
+        attempt.timed_out = True
+    from stepstitch_service.runner import derive_verdict
+
+    assert derive_verdict(res.runs) == (INCONCLUSIVE, False)   # the verdict is unchanged
+    assert referee_counts(res) == {"runs": 5, "failed": 0, "passed": 0, "unanimous": False}
+
+
 def test_too_few_runs_are_never_unanimous_evidence():
     # One run that failed is a single observation, not a reproduction an agent should get.
     assert referee_counts(_result(REPRODUCED, [False]))["unanimous"] is False
