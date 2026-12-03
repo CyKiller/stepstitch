@@ -1070,6 +1070,13 @@ def create_stepstitch_router(
         return {"status": "ok", "trace_id": trace_id,
                 "verifications": [_verification_row(r) for r in rows]}
 
+    def _links_table_missing(exc: BaseException) -> None:
+        """A store that predates the links table is a deployment gap, not a server fault."""
+        if is_older_schema(exc):
+            raise HTTPException(
+                status_code=503,
+                detail="This host needs its database migrated before links can be saved.")
+
     async def _require_link_writer(actor: Any, trace_id: str) -> None:
         """An agent may write a link only if it is the 'verify' credential that posted a
         verification for THIS trace. The scope table already limits agents to 'verify';
@@ -1122,11 +1129,13 @@ def create_stepstitch_router(
         body: Dict[str, Any] = Body(...),
         admin: Any = Depends(require_admin),
     ) -> Dict[str, Any]:
+        # The agent check runs first so a CI token cannot tell an unknown trace from one it
+        # did not verify: both are 403. Operators still get a 404 for a missing trace.
+        await _require_link_writer(admin, trace_id)
         exists = await fetchone(
             "SELECT footsteps FROM stepstitch_traces WHERE id = ?", (trace_id,))
         if not exists:
             raise HTTPException(status_code=404, detail="Trace not found")
-        await _require_link_writer(admin, trace_id)
         try:
             fields = validate_link(body)
         except LinkError as exc:
@@ -1134,12 +1143,17 @@ def create_stepstitch_router(
         link_id = str(uuid.uuid4())
         now = datetime.now(timezone.utc)
         actor = _actor_id(admin)
-        await execute(
-            "INSERT INTO stepstitch_trace_links (id, trace_id, kind, label, url, status, "
-            "created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (link_id, trace_id, fields["kind"], fields["label"], fields["url"],
-             fields["status"], actor, now, now),
-        )
+        try:
+            await execute(
+                "INSERT INTO stepstitch_trace_links (id, trace_id, kind, label, url, "
+                "status, created_by, created_at, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (link_id, trace_id, fields["kind"], fields["label"], fields["url"],
+                 fields["status"], actor, now, now),
+            )
+        except Exception as exc:
+            _links_table_missing(exc)
+            raise
         await _audit("stepstitch.link_created", actor,
                      {"link_id": link_id, "trace_id": trace_id, "kind": fields["kind"]})
         return {"link": _link_row(
@@ -1152,9 +1166,19 @@ def create_stepstitch_router(
         body: Dict[str, Any] = Body(...),
         admin: Any = Depends(require_admin),
     ) -> Dict[str, Any]:
-        row = await fetchone(
-            f"SELECT {_LINK_COLUMNS} FROM stepstitch_trace_links WHERE id = ?", (link_id,))
+        try:
+            row = await fetchone(
+                f"SELECT {_LINK_COLUMNS} FROM stepstitch_trace_links WHERE id = ?",
+                (link_id,))
+        except Exception as exc:
+            _links_table_missing(exc)
+            raise
         if not row:
+            # An agent gets the same 403 as for a link on a trace it did not verify.
+            if _is_agent(admin):
+                raise HTTPException(
+                    status_code=403,
+                    detail="this agent has not verified this trace, so it cannot link it")
             raise HTTPException(status_code=404, detail="Link not found")
         await _require_link_writer(admin, row[1])
         try:
@@ -1164,10 +1188,15 @@ def create_stepstitch_router(
         now = datetime.now(timezone.utc)
         # Column names come from validate_link's fixed key set, never from the caller.
         assignments = ", ".join(f"{name} = ?" for name in changes)
-        await execute(
-            f"UPDATE stepstitch_trace_links SET {assignments}, updated_at = ? WHERE id = ?",
-            (*changes.values(), now, link_id),
-        )
+        try:
+            await execute(
+                f"UPDATE stepstitch_trace_links SET {assignments}, updated_at = ? "
+                "WHERE id = ?",
+                (*changes.values(), now, link_id),
+            )
+        except Exception as exc:
+            _links_table_missing(exc)
+            raise
         actor = _actor_id(admin)
         await _audit("stepstitch.link_updated", actor,
                      {"link_id": link_id, "trace_id": row[1], "fields": sorted(changes)})
