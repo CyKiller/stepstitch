@@ -1,6 +1,6 @@
 # Deploying StepStitch for a financial-services pilot
 
-This is the enablement runbook for a regulated financial-services customer (via Microsoft)
+This is the enablement runbook for a regulated financial-services
 design-partner pilot. StepStitch is open-source (Apache-2.0) and self-hosted; nothing here is
 customer-specific in the product — it is a configuration guide for a regulated financial-services tenant.
 

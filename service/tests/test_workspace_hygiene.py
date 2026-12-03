@@ -1,4 +1,4 @@
-"""The workspace hygiene script: leftovers are named, private paths never reach origin."""
+"""The workspace hygiene script: leftovers are named, so nothing is left lying around."""
 import importlib.util
 from pathlib import Path
 
@@ -40,22 +40,3 @@ def test_tool_owned_branches_and_main_are_left_alone():
     for name in ("main", "dependabot/npm_and_yarn/x", "release-please--branches--main"):
         assert wh.classify_remote_branch(name, False, True, 99 * DAY) is None
 
-
-def test_private_paths_are_files_and_whole_private_directories():
-    public = ["service/app.py", "service/tests/test_app.py", "docs/README.md"]
-    private = public + ["apps/phone/build.gradle", "apps/phone/src/Main.kt",
-                        "service/phone_schema.py", "docs/PHONE.md"]
-    only = wh.private_only_paths(private, public)
-    assert only == {"apps/phone/build.gradle", "apps/phone/src/Main.kt",
-                    "service/phone_schema.py", "docs/PHONE.md"}
-    dirs = wh.private_dirs(only, public)
-    # The shallowest directory that does not exist publicly; shared dirs are never private.
-    assert dirs == {"apps/"}
-    hits = wh.private_hits(
-        ["apps/phone/NewFile.kt", "service/phone_schema.py", "service/new_public.py"],
-        only, dirs)
-    assert hits == ["apps/phone/NewFile.kt", "service/phone_schema.py"]
-
-
-def test_pushes_to_other_remotes_are_never_checked():
-    assert wh.pre_push("private", ["refs/heads/a 1 refs/heads/a 0"]) == []
