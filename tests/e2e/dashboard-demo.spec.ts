@@ -6,9 +6,15 @@
  * `default-src 'none'`, and every server-side test would stay green against a blank page.
  * This boots the real demo app and drives it.
  */
-import { expect, test } from "@playwright/test"
+import { expect, test, type Page } from "@playwright/test"
 
 const FIXED_SHAPE_HEADING = /Send transfer/
+
+/** The fixed example needs nothing from anyone, so it is under Failures, not on Needs you. */
+async function openFixed(page: Page): Promise<void> {
+  await page.getByRole("button", { name: "Failures", exact: true }).first().click()
+  await page.getByRole("button", { name: FIXED_SHAPE_HEADING }).first().click()
+}
 
 test.describe("public demo console", () => {
   test.beforeEach(async ({ page }) => {
@@ -31,7 +37,14 @@ test.describe("public demo console", () => {
     expect(box!.y).toBeLessThan(120)
   })
 
-  test("renders the overview with real numbers", async ({ page }) => {
+  test("lands on Needs you, and Trends keeps the overview's real numbers", async ({ page }) => {
+    // The header line's three numbers, and the open failures grouped by the next action.
+    await expect(page.locator(".ny-top h1")).toContainText(/need(s)? you/)
+    await expect(page.locator(".ny-stats")).toContainText("proven fixed this week")
+    await expect(page.locator(".ny-stats")).toContainText("affected by open failures")
+    await expect(page.locator(".ny-group").first()).toBeVisible()
+    await page.getByRole("button", { name: "Trends", exact: true }).first().click()
+    await expect(page).toHaveURL(/#\/trends$/)
     await expect(page.locator(".hero")).toContainText("open right now")
     await expect(page.locator(".stripe")).toContainText("Proven fixed")
   })
@@ -41,14 +54,14 @@ test.describe("public demo console", () => {
     const sidebar = page.locator("#stagenav")
     for (const stage of [
       "Waiting for a test run", "Seen before", "Test needs fixing",
-      "Confirmed broken", "Still broken", "Fixed and proven",
+      "Fails as reported", "Still broken", "Fix verified",
     ]) {
       await expect(sidebar).toContainText(stage)
     }
   })
 
   test("a failure has a URL that survives a reload", async ({ page }) => {
-    await page.getByRole("button", { name: FIXED_SHAPE_HEADING }).first().click()
+    await openFixed(page)
     await expect(page.locator("h1")).toContainText(FIXED_SHAPE_HEADING)
     const url = page.url()
     expect(url).toContain("#/shape/shp_")
@@ -76,26 +89,26 @@ test.describe("public demo console", () => {
     await expect(page.locator("h1")).toContainText(FIXED_SHAPE_HEADING)
   })
 
-  test("the workflow stripe is the dominant status: state plus one next action", async ({ page }) => {
-    await page.getByRole("button", { name: FIXED_SHAPE_HEADING }).first().click()
-    const stripe = page.locator(".workflow-stripe")
-    await expect(stripe).toBeVisible()
-    // The fixed demo trace has measured red -> green, so the furthest step is lit
-    // and the next action honestly says there is nothing left to do.
-    await expect(stripe.locator(".workflow-step.current")).toContainText(/confirmed_fixed|Confirmed fixed/)
-    await expect(stripe).toContainText(/Next:|next_action/)
+  test("the lifecycle strip is the dominant status: plain steps plus one next action", async ({ page }) => {
+    await openFixed(page)
+    const strip = page.locator(".lifecycle")
+    await expect(strip).toBeVisible()
+    // The fixed demo trace has measured red -> green, so every step is lit, and the one
+    // next action opens the recorded proof (the hosted console is read-only).
+    await expect(strip.locator("li.done").last()).toContainText("Fix verified")
+    await expect(page.locator(".next-card button.primary")).toHaveText("See the proof it's fixed")
   })
 
   test("the fixed failure shows a measured red then green", async ({ page }) => {
     await page.goto("/dashboard")
-    await page.getByRole("button", { name: FIXED_SHAPE_HEADING }).first().click()
+    await openFixed(page)
     await page.getByRole("tab", { name: /Proof it's fixed|Verify/ }).click()
     const panel = page.locator("#tabpanel")
-    await expect(panel).toContainText(/confirmed_fixed|Fixed and proven|proven/i)
+    await expect(panel).toContainText(/confirmed_fixed|Fix verified|proven/i)
   })
 
   test("the privacy proof names what was scrubbed", async ({ page }) => {
-    await page.getByRole("button", { name: FIXED_SHAPE_HEADING }).first().click()
+    await openFixed(page)
     const panel = page.locator("#tabpanel")
     // The heading is uppercased by CSS, not in the DOM.
     await expect(panel).toContainText(/privacy proof/i)
@@ -109,13 +122,13 @@ test.describe("public demo console", () => {
   })
 
   test("the attestation renders a hash", async ({ page }) => {
-    await page.getByRole("button", { name: FIXED_SHAPE_HEADING }).first().click()
+    await openFixed(page)
     await page.getByRole("tab", { name: /Signed record|Attestation/ }).click()
     await expect(page.locator("#tabpanel")).toContainText("sha256:")
   })
 
   test("exporting the reproduction downloads a spec file", async ({ page }) => {
-    await page.getByRole("button", { name: FIXED_SHAPE_HEADING }).first().click()
+    await openFixed(page)
     const downloadPromise = page.waitForEvent("download")
     await page.getByRole("button", { name: "Download .spec.ts" }).click()
     const download = await downloadPromise
@@ -137,6 +150,11 @@ test.describe("public demo console", () => {
   })
 
   test("is usable with a keyboard", async ({ page }) => {
+    // Let the console settle first: it renders after its first fetch, rebuilds the nav in
+    // JS and docks the guide asynchronously. A Tab before that lands on a node that is
+    // about to be replaced, and focus falls back to BODY.
+    await expect(page.locator(".ny-top h1")).toBeVisible()
+    await page.waitForLoadState("networkidle")
     await page.keyboard.press("Tab")
     const focused = await page.evaluate(() => document.activeElement?.tagName)
     expect(["A", "BUTTON", "INPUT"]).toContain(focused)
@@ -149,7 +167,7 @@ test.describe("public demo console", () => {
 
   test("meets basic accessibility expectations", async ({ page }) => {
     // The console renders after its first fetch resolves; assert on the settled page.
-    await expect(page.locator(".hero h1")).toBeVisible()
+    await expect(page.locator(".ny-top h1")).toBeVisible()
     const report = await page.evaluate(() => {
       const name = (el: Element) =>
         (el.getAttribute("aria-label") || el.textContent || "").trim()
@@ -174,7 +192,7 @@ test.describe("public demo console", () => {
     await page.setViewportSize({ width: 375, height: 812 })
     await page.goto("/dashboard")
     await expect(page.locator("#demobar")).toBeVisible()
-    await expect(page.locator(".hero")).toBeVisible()
+    await expect(page.locator(".ny-top")).toBeVisible()
     // Nothing may overflow the viewport horizontally.
     const overflow = await page.evaluate(
       () => document.documentElement.scrollWidth - document.documentElement.clientWidth)
