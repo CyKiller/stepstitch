@@ -87,9 +87,17 @@ SCENARIOS = [
         "endpoint": "/api/accounts/:id/transfers",
         "explanation": "Sending $250.00 to account 4111 1111 1111 1234 failed. "
                        "Reach me at dana.holt@example.test — my SSN is 000-00-0000.",
-        "days_ago": 1.2,
+        # Newest on purpose: the console lists failures by last seen, so the fixed-and-proven
+        # example leads the Failures list and is where the Overview points first.
+        "days_ago": 0.15,
+        # The 0.14.0 referee's numbers for the recorded example: the reproduction failed
+        # 5 of 5 times before the fix, the hidden check also reproduced it, and after the
+        # fix it passed 5 of 5 with the hidden check passing. Only this row carries them.
         "verifications": [(False, True, "PR #482 — guard the settlement ledger call",
-                           "https://github.com/example/bank/actions/runs/1482")],
+                           "https://github.com/example/bank/actions/runs/1482",
+                           {"red_runs": 5, "red_failures": 5,
+                            "held_out_red_verdict": "reproduced",
+                            "runs": 5, "runs_passed": 5, "held_out_result": "passed"})],
     },
     {
         # Nearly the fixed shape — same route, endpoint and status, reached by a different
@@ -143,7 +151,7 @@ SCENARIOS = [
         "selector": "[data-testid=freeze-card]",
         "endpoint": "/api/cards/:id/freeze",
         "explanation": "Freeze card button does nothing.",
-        "days_ago": 0.1,
+        "days_ago": 0.2,
         "verifications": [],
     },
 ]
@@ -190,10 +198,11 @@ def build() -> dict:
             "created_at": created.isoformat(),
         })
 
-        for order, (pre, post, fix_ref, run_url) in enumerate(scenario["verifications"]):
+        for order, (pre, post, fix_ref, run_url, *extra) in enumerate(
+                scenario["verifications"]):
             # The verdict comes from the real rule table, never from a literal.
             verdict = derive_verdict(pre, post)
-            reported = created + timedelta(hours=6 + order)
+            reported = created + timedelta(hours=2 + order)
             verifications.append({
                 "id": f"ver_{scenario['id']}_{order}",
                 "trace_id": scenario["id"],
@@ -210,6 +219,9 @@ def build() -> dict:
                 "evidence_grade": derive_grade(
                     measured_by_stepstitch=(verdict == VERDICT_CONFIRMED_FIXED)),
                 "created_at": reported.isoformat(),
+                # Referee fields appear only where the recorded example has real numbers;
+                # other rows omit them, so the console shows "not run yet", never zeros.
+                **(extra[0] if extra else {}),
             })
             audit.append({
                 "id": f"aud_{scenario['id']}_v{order}",
@@ -233,7 +245,9 @@ def build() -> dict:
 
 def main() -> int:
     dataset = build()
-    OUT.write_text(json.dumps(dataset, indent=2, sort_keys=True) + "\n")
+    # bytes, not write_text: Windows would turn "\n" into CRLF and the file would differ from
+    # the one CI regenerates on Linux.
+    OUT.write_bytes((json.dumps(dataset, indent=2, sort_keys=True) + "\n").encode("utf-8"))
     verdicts = sorted({v["verdict"] for v in dataset["verifications"]})
     print(f"wrote {OUT.relative_to(ROOT)}")
     print(f"  {len(dataset['traces'])} traces, {len(dataset['verifications'])} verifications")

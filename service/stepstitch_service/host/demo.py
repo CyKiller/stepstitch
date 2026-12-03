@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 import pathlib
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 from fastapi import FastAPI, HTTPException
@@ -138,6 +139,25 @@ class _ReadOnlyStore:
                 if v["verdict"] == want and v.get("fingerprint") is not None
                 and v.get("evidence_grade", ASSERTED) in grades
             ]
+        # The "Needs you" annotations (router._annotate_for_needs_you): when each fix was
+        # proven (so the header counts the recorded fix against the pinned clock), which
+        # hidden checks failed, and the footsteps readiness is judged from.
+        if q.startswith("SELECT trace_id, created_at FROM stepstitch_verifications "
+                        "WHERE verdict = ?"):
+            want, limit = params[0], int(params[1])
+            return [(v["trace_id"], v["created_at"]) for v in self._verifs_desc
+                    if v["verdict"] == want][:limit]
+        if q.startswith("SELECT trace_id FROM stepstitch_verifications "
+                        "WHERE held_out_result = ?"):
+            # Uncapped: the router reads every failed hidden check (an optional LIMIT
+            # is still honoured).
+            want = params[0]
+            failed = [(v["trace_id"],) for v in self._verifs_desc
+                      if v.get("held_out_result") == want]
+            return failed[:int(params[1])] if len(params) > 1 else failed
+        if q.startswith("SELECT id, footsteps FROM stepstitch_traces WHERE id IN"):
+            return [(i, self._by_id[i]["footsteps"]) for i in params if i in self._by_id]
+
         if q.startswith("SELECT trace_id, verdict FROM stepstitch_verifications"):
             limit = int(params[0]) if params else 500
             return [(v["trace_id"], v["verdict"]) for v in self._verifs_desc[:limit]]
@@ -190,7 +210,18 @@ def build_demo_app(dataset: Optional[Dict[str, Any]] = None) -> FastAPI:
     """A credential-free, read-only copy of the console over synthetic data."""
     import secrets
 
-    store = _ReadOnlyStore(dataset if dataset is not None else load_dataset())
+    dataset = dataset if dataset is not None else load_dataset()
+    store = _ReadOnlyStore(dataset)
+    # The overview windows its chart on "today". The sample was recorded at a fixed moment,
+    # so the demo's clock is that moment; otherwise the window drifts past the data and the
+    # chart goes empty. A dataset without "now" falls back to the real clock.
+    pinned = dataset.get("now")
+
+    def _clock() -> datetime:
+        if not pinned:
+            return datetime.now(timezone.utc)
+        moment = datetime.fromisoformat(pinned)
+        return moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)
     profile = load_profile("financial-services-enterprise")
 
     async def _no_audit(action: str, actor: str, detail: dict) -> None:
@@ -215,6 +246,7 @@ def build_demo_app(dataset: Optional[Dict[str, Any]] = None) -> FastAPI:
         base_url=DEMO_BASE_URL,
         scrub_policy=profile,
         repro_config_provider=_repro_config,
+        clock=_clock,
     )
 
     app = FastAPI(title="StepStitch demo console", docs_url=None, redoc_url=None)
@@ -280,8 +312,33 @@ def build_demo_app(dataset: Optional[Dict[str, Any]] = None) -> FastAPI:
             readiness(cfg, footsteps, fallback_base_url=DEMO_BASE_URL),
             verifications=rows,
         )
+        # The same additive referee fields the real host serves, read from the recorded
+        # example. A row without the numbers gives None ("not run yet"), never zeros.
+        fixed = next((v for v in rows if v.get("verdict") == "confirmed_fixed"), None)
+        referee = None
+        if (fixed and isinstance(fixed.get("red_runs"), int)
+                and isinstance(fixed.get("red_failures"), int)):
+            referee = {"red_runs": fixed["red_runs"], "red_failures": fixed["red_failures"],
+                       "held_out_check": ("armed"
+                                          if fixed.get("held_out_red_verdict") == "reproduced"
+                                          else "not_applicable"),
+                       # A confirmed fix needs a measured red, so the recorded one is it.
+                       "red_verdict": "reproduced"}
+        latest_fix = ({"verdict": "confirmed_fixed", "fixed_commit": fixed.get("fixed_commit"),
+                       "runs": fixed.get("runs"), "runs_passed": fixed.get("runs_passed"),
+                       "held_out_result": fixed.get("held_out_result"),
+                       "created_at": fixed.get("created_at")} if fixed else None)
+        # The recorded verdicts, newest first, in the real host's shape (the console reads
+        # them to tell a failed fix from one never tried).
+        verifications = [
+            {"pre_passed": v.get("pre_passed"), "post_passed": v.get("post_passed"),
+             "verdict": v.get("verdict"), "evidence_grade": v.get("evidence_grade"),
+             "created_at": v.get("created_at")}
+            for v in sorted(rows, key=lambda v: str(v.get("created_at")), reverse=True)]
         return {"status": "ok", "trace_id": trace_id, "demo": True,
                 "profile": profile.name, "customer_data_status": "not_verified",
+                "referee": referee, "latest_fix": latest_fix,
+                "verifications": verifications,
                 **summary}
 
     @app.get("/admin/agents")
