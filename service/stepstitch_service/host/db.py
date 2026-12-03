@@ -141,6 +141,21 @@ CREATE TABLE IF NOT EXISTS stepstitch_diagnostics (
 );
 CREATE INDEX IF NOT EXISTS ix_stepstitch_diag_trace ON stepstitch_diagnostics (trace_id, created_at DESC);
 
+-- Links from a failure's trace to the tickets, pull requests and CI runs that answer it.
+-- URLs are stored and returned as text; the host never fetches them (links.py validates).
+CREATE TABLE IF NOT EXISTS stepstitch_trace_links (
+    id          TEXT PRIMARY KEY,
+    trace_id    TEXT NOT NULL,
+    kind        TEXT NOT NULL,
+    label       TEXT NOT NULL,
+    url         TEXT NOT NULL,
+    status      TEXT NOT NULL,
+    created_by  TEXT NOT NULL,
+    created_at  TIMESTAMPTZ NOT NULL,
+    updated_at  TIMESTAMPTZ NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_stepstitch_trace_links_trace ON stepstitch_trace_links (trace_id, created_at DESC);
+
 -- Operator config (dashboard). A small per-key JSON store; today holds the scrub overrides
 -- (custom redaction patterns + extra forbidden keys) that only ever TIGHTEN the base
 -- profile. Carries no raw values.
