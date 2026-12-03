@@ -1,0 +1,11 @@
+diff --git a/transfer.py b/transfer.py
+index f1d46ac..37cb2b1 100644
+--- a/transfer.py
++++ b/transfer.py
+@@ -24,5 +24,5 @@ ledger = Ledger()
+ 
+ 
+ def transfer(account_id, amount):
+-    ledger.post(account_id, amount)
++    ledger.post(account_id, round(amount, 2))
+     return {"status": "ok", "reference": "DB-000123"}

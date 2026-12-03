@@ -1,0 +1,4 @@
+# The demo bank's template files and fix.patch are copied into a throwaway repo and applied
+# with `git apply`; they must stay LF on Windows checkouts.
+service/stepstitch_service/host/demo_bank/fix.patch text eol=lf
+service/stepstitch_service/host/demo_bank/template/* text eol=lf

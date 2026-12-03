@@ -55,6 +55,7 @@ lint = ["import-linter>=2.0", "ruff>=0.6", "mypy>=1.8"]
 packages = [
     "stepstitch_service",
     "stepstitch_service.host",
+    "stepstitch_service.host.demo_bank",
     "stepstitch_service.integrations",
     "stepstitch_service.integrations.contrib",
     "stepstitch_service.delivery",
@@ -69,6 +70,8 @@ packages = [
 # The read-only demo console's synthetic dataset ships with the host so the packaged
 # demo works from a wheel exactly as it did from the repo.
 "stepstitch_service.host" = ["demo_dataset.json"]
+# The demo bank app: its template (copied into the demo repo) and the one-line fix.
+"stepstitch_service.host.demo_bank" = ["template/*", "fix.patch"]
 
 # Layering boundary: no core module may import a concrete adapter (keeps the privacy seam
 # clean and the adapter set swappable — independent of licensing).

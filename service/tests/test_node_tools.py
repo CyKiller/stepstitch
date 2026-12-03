@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 
 from stepstitch_service import node_tools
-from stepstitch_service.node_tools import npx_argv
+from stepstitch_service.node_tools import npm_argv, npx_argv
 from stepstitch_service.runner import child_env
 
 
@@ -55,6 +55,24 @@ def test_windows_falls_back_to_the_full_path_of_npx_cmd(monkeypatch, tmp_path):
     _windows(monkeypatch, {"node": str(node), "npx": str(npx)})
 
     assert npx_argv("playwright", "--version") == [str(npx), "playwright", "--version"]
+
+
+@pytest.mark.parametrize("fn,tool,cli_name", [(npx_argv, "npx", "npx-cli.js"),
+                                              (npm_argv, "npm", "npm-cli.js")])
+def test_npm_and_npx_share_one_windows_rule(monkeypatch, tmp_path, fn, tool, cli_name):
+    node = tmp_path / "node.exe"
+    node.write_bytes(b"")
+    cli = tmp_path / "node_modules" / "npm" / "bin" / cli_name
+    cli.parent.mkdir(parents=True)
+    cli.write_text("//")
+    _windows(monkeypatch, {"node": str(node), tool: str(tmp_path / f"{tool}.cmd")})
+    assert fn("install") == [str(node), str(cli), "install"]
+    cli.unlink()                       # no bundled cli: the full path of the .cmd shim
+    assert fn("install") == [str(tmp_path / f"{tool}.cmd"), "install"]
+    _windows(monkeypatch, {})          # nothing found: the bare name
+    assert fn("install") == [tool, "install"]
+    monkeypatch.setattr(node_tools, "_WINDOWS", False)
+    assert fn("install") == [tool, "install"]
 
 
 def test_windows_without_node_keeps_the_bare_name_so_the_launch_error_is_honest(monkeypatch):

@@ -16,6 +16,9 @@ delegated paths, to RFC 8032's own test vectors in ``tests/test_ed25519.py``.
 """
 from __future__ import annotations
 
+import secrets
+from pathlib import Path
+
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import (
     Ed25519PrivateKey,
@@ -127,6 +130,18 @@ def public_key(seed: bytes) -> bytes:
     if len(seed) != SEED_BYTES:
         raise ValueError("an ed25519 seed is exactly 32 bytes")
     return Ed25519PrivateKey.from_private_bytes(seed).public_key().public_bytes_raw()
+
+
+def write_new_seed(path: Path) -> bytes:
+    """Generate a fresh 32-byte seed and write it to ``path`` as 64 hex chars (mode 0600).
+
+    The one place a signing seed is created: ``stepstitch proof keygen`` and the demo
+    store both call it. The caller decides what to do when ``path`` already exists.
+    """
+    seed = secrets.token_bytes(SEED_BYTES)
+    path.touch(mode=0o600)
+    path.write_text(seed.hex() + "\n", encoding="utf-8")
+    return seed
 
 
 def sign(seed: bytes, message: bytes) -> bytes:
