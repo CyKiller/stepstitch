@@ -102,3 +102,15 @@ def test_no_predictable_destructive_target_remains():
               "prove_migrations_replay.py").read_text(encoding="utf-8")
     assert "DROP DATABASE IF EXISTS stepstitch_bootstrap_replay" not in source
     assert 'REPLAY_DB = "stepstitch_bootstrap_replay"' not in source
+
+
+def test_migration_head_is_0013():
+    import re
+    assert script.EXPECTED_HEAD == "0013"
+    versions = Path(__file__).resolve().parents[1] / "migrations" / "versions"
+    revisions = []
+    for f in versions.glob("*.py"):
+        m = re.search(r'^revision:\s*str\s*=\s*"(\d+)"', f.read_text(encoding="utf-8"), re.M)
+        if m:
+            revisions.append(m.group(1))
+    assert revisions and max(revisions) == script.EXPECTED_HEAD

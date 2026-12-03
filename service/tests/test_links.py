@@ -250,3 +250,46 @@ def test_repros_agent_can_read_but_not_write():
     assert scope_allows("verify", "POST", post) and scope_allows("verify", "PUT", put)
     assert not scope_allows("verify", "GET", get)     # CI writes links; it does not browse them
     assert not scope_allows("repros", "DELETE", put)
+
+
+def test_a_verify_agent_cannot_tell_an_unknown_trace_or_link_from_an_unverified_one():
+    ci = {"user_id": "agent:ci-bot", "agent_id": "a1", "scope": "verify"}
+    db = LinkDB()
+    db.verifications.append(("t1", "agent:ci-bot"))
+    client, _, holder = _client(ci, db)
+    # Unknown trace and a real trace it never verified answer identically.
+    assert client.post(f"{_PFX}/session/nope/links", json=GOOD).status_code == 403
+    assert client.post(f"{_PFX}/session/t2/links", json=GOOD).status_code == 403
+    assert client.put(f"{_PFX}/links/missing", json={"status": "closed"}).status_code == 403
+    # Operators still learn that something is missing.
+    holder["actor"] = {"user_id": "admin-1"}
+    assert client.post(f"{_PFX}/session/nope/links", json=GOOD).status_code == 404
+    assert client.put(f"{_PFX}/links/missing", json={"status": "closed"}).status_code == 404
+
+
+def test_put_with_a_bad_url_is_422_and_leaves_the_stored_url_alone():
+    client, db, _ = _client()
+    link = client.post(f"{_PFX}/session/t1/links", json=GOOD).json()["link"]
+    r = client.put(f"{_PFX}/links/{link['id']}", json={"url": "javascript:alert(1)"})
+    assert r.status_code == 422
+    assert db.links[link["id"]][4] == GOOD["url"]
+
+
+def test_writes_on_a_store_without_the_links_table_are_503_not_500():
+    class OldStore(LinkDB):
+        async def execute(self, query, params=()):
+            if "stepstitch_trace_links" in query:
+                raise RuntimeError("no such table: stepstitch_trace_links")
+            await super().execute(query, params)
+
+        async def fetchone(self, query, params=()):
+            if "stepstitch_trace_links" in query:
+                raise RuntimeError("no such table: stepstitch_trace_links")
+            return await super().fetchone(query, params)
+
+    client, _, _ = _client(db=OldStore())
+    post = client.post(f"{_PFX}/session/t1/links", json=GOOD)
+    put = client.put(f"{_PFX}/links/x", json={"status": "closed"})
+    for r in (post, put):
+        assert r.status_code == 503
+        assert "needs its database migrated" in r.json()["detail"]
