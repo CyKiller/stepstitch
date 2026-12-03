@@ -103,6 +103,8 @@ class _ReadOnlyStore:
         if q.startswith("SELECT footsteps, explanation, user_id, project_id, created_at"):
             return (row["footsteps"], row["explanation"], row["user_id"],
                     row["project_id"], row["created_at"])
+        if q.startswith("SELECT user_id, created_at FROM stepstitch_traces"):
+            return (row["user_id"], row["created_at"])
         if q.startswith("SELECT footsteps FROM stepstitch_traces"):
             return (row["footsteps"],)
         if q.startswith("SELECT trace_metadata FROM stepstitch_traces"):
@@ -162,6 +164,11 @@ class _ReadOnlyStore:
             return failed[:int(params[1])] if len(params) > 1 else failed
         if q.startswith("SELECT id, footsteps FROM stepstitch_traces WHERE id IN"):
             return [(i, self._by_id[i]["footsteps"]) for i in params if i in self._by_id]
+
+        if q.startswith("SELECT verdict, created_at FROM stepstitch_verifications "
+                        "WHERE trace_id = ?"):
+            return [(v["verdict"], v["created_at"]) for v in self._verifs_desc
+                    if v["trace_id"] == params[0]]
 
         if q.startswith("SELECT trace_id, verdict FROM stepstitch_verifications"):
             limit = int(params[0]) if params else 500
