@@ -33,6 +33,7 @@ from .attestation import (
     canonical_bytes,
     verify_recipe,
 )
+from .blockers import explain as explain_blocker
 from .delivery.base import DeliveryError, DeliveryService, RecordWriter
 from .egress import guard_outbound
 from .evidence import ASSERTED, GRADE_MEANING, MEASURED, SIGNED, TamperError, derive_grade
@@ -42,8 +43,11 @@ from .fix_memory import match as fix_match
 from .fragility import compute_fragility_map, minimal_repro
 from .github_bridge.content import branch_name, regression_test_path
 from .integrations.base import DraftAdapter, build_trace_summary, export_preview
+from .metrics import headline as overview_headline
+from .metrics import needs_you as overview_needs_you
 from .metrics import summary as overview_summary
 from .replayability import score_trace
+from .repro_config import readiness
 from .retention import purge_expired_traces
 from .scrubber import (
     FINANCIAL_SERVICES_ENTERPRISE,
@@ -259,6 +263,21 @@ def _is_agent(actor: Any) -> bool:
     return isinstance(actor, dict) and bool(actor.get("agent_id"))
 
 
+def is_older_schema(exc: BaseException) -> bool:
+    """True when a read failed only because the store predates a column or table.
+
+    SQLite says "no such column/table"; Postgres raises SQLSTATE 42703 (undefined column)
+    or 42P01 (undefined table), worded "... does not exist". Anything else is a real
+    error and must surface, not be read as "nothing recorded".
+    """
+    code = getattr(exc, "sqlstate", None) or getattr(exc, "pgcode", None)
+    if code in ("42703", "42P01"):
+        return True
+    text = str(exc).lower()
+    return ("no such column" in text or "no such table" in text
+            or ("does not exist" in text and ("column" in text or "relation" in text)))
+
+
 def _loads(value: Any) -> Any:
     return json.loads(value) if isinstance(value, (str, bytes)) else value
 
@@ -289,6 +308,7 @@ def create_stepstitch_router(
     draft_adapters: Optional[List[DraftAdapter]] = None,
     record_writers: Optional[List[RecordWriter]] = None,
     github_bridge: Optional[Any] = None,
+    clock: Optional[Callable[[], datetime]] = None,
 ) -> APIRouter:
     """Build the StepStitch router with host-injected auth + DB.
 
@@ -1455,6 +1475,10 @@ def create_stepstitch_router(
         # Default match weights, same as /similar-fixes — one notion of "similar" everywhere.
         return cluster_shapes(traces, corpus=corpus)
 
+    def _now() -> datetime:
+        # Injectable so a fixed sample dataset can be viewed at the moment it was recorded.
+        return clock() if clock is not None else datetime.now(timezone.utc)
+
     def _recent_days(span: int = 30) -> List[str]:
         """The chart's x-axis: `span` dates ending today, oldest first.
 
@@ -1462,8 +1486,134 @@ def create_stepstitch_router(
         still a zero on the chart. Inferring the axis from the traces themselves would
         silently drop quiet days and make a bad week look like a busy one.
         """
-        today = datetime.now(timezone.utc).date()
+        today = _now().date()
         return [(today - timedelta(days=n)).isoformat() for n in range(span - 1, -1, -1)]
+
+    async def _annotate_for_needs_you(shapes: List[Dict[str, Any]]) -> None:
+        """Add the fields the "Needs you" grouping reads to each shape (additive keys only).
+
+        Four reads for the whole list, never one per shape: the freeze rows, the held-out
+        failures, the confirmed verifications (for when each fix was proven) and the
+        footsteps of each undecided shape's first trace (for readiness). Every read is
+        optional: a host without the table or column answers with defaults, and a default
+        never promotes a shape. Any other database error surfaces.
+
+        The same reads carry the facts behind each "Needs you" row's one-line reason (the
+        hidden check's state, the first blocker in plain words), so the console never has to
+        read every row's execution to say why it is there.
+        """
+        for shape in shapes:
+            shape.update({"frozen": False, "red_runs": None, "red_failures": None,
+                          "red_verdict": None, "held_out_check": None,
+                          "held_out_failed": False, "readiness_blocking": False,
+                          "blocker": None, "confirmed_at": None})
+        by_trace: Dict[str, Dict[str, Any]] = {}
+        for shape in shapes:
+            for tid in shape["trace_ids"]:
+                by_trace[tid] = shape
+
+        # Freeze rows. Pre-referee hosts have no run counts: the shape is frozen, NULL counts.
+        frozen_rows: List[Any] = []
+        for columns in ("trace_id, red_verdict, red_runs, red_failures, held_out_red_verdict",
+                        "trace_id, red_verdict, red_runs, red_failures", "trace_id"):
+            try:
+                # Newest first, so a cap never drops the rows that matter now.
+                frozen_rows = await fetchall(
+                    f"SELECT {columns} FROM stepstitch_frozen_repros "
+                    "ORDER BY frozen_at DESC LIMIT ?", (5000,)) or []
+                break
+            except Exception as exc:
+                # A store that predates a column tries the next, shorter read. Any other
+                # error is real and surfaces: it must never read as "nothing frozen".
+                if not is_older_schema(exc):
+                    raise
+                logger.debug("stepstitch: freeze rows unavailable (%s)", columns, exc_info=True)
+        for row in frozen_rows:
+            hit = by_trace.get(row[0])
+            if hit is None:
+                continue
+            # A shape is as ready as its most convincing frozen trace.
+            has_counts = len(row) > 3
+            runs = row[2] if has_counts else None
+            failures = row[3] if has_counts else None
+            verdict = row[1] if has_counts else None
+            def _rank(r: Any, f: Any, v: Any) -> int:
+                if isinstance(r, int) and r == f and v == "reproduced":
+                    return 2
+                return 1 if r is not None else 0
+
+            # The hidden check is armed when its own red run reproduced too (the same rule
+            # as /execution's referee.held_out_check). Unknown on a store without the column.
+            held: Optional[str] = None
+            if len(row) > 4:
+                held = "armed" if row[4] == "reproduced" else "not_applicable"
+            if not hit["frozen"] or _rank(runs, failures, verdict) > _rank(
+                    hit["red_runs"], hit["red_failures"], hit["red_verdict"]):
+                hit.update({"frozen": True, "red_verdict": verdict, "held_out_check": held,
+                              "red_runs": runs, "red_failures": failures})
+
+        # Hidden-check failures and the time of each shape's newest confirmed fix. The
+        # failed-only read has no cap: a capped read could miss a failed hidden check and
+        # let that shape read as ready for a fix.
+        try:
+            for row in await fetchall(
+                    "SELECT trace_id FROM stepstitch_verifications "
+                    "WHERE held_out_result = ?", ("failed",)) or []:
+                if row[0] in by_trace:
+                    by_trace[row[0]]["held_out_failed"] = True
+        except Exception as exc:
+            if not is_older_schema(exc):
+                raise
+            logger.debug("stepstitch: held-out results unavailable", exc_info=True)
+        try:
+            for row in await fetchall(
+                    "SELECT trace_id, created_at FROM stepstitch_verifications "
+                    "WHERE verdict = ? ORDER BY created_at DESC LIMIT ?",
+                    (VERDICT_CONFIRMED_FIXED, 5000)) or []:
+                found = by_trace.get(row[0])
+                when = row[1].isoformat() if hasattr(row[1], "isoformat") else row[1]
+                if found is not None and when and (
+                        found["confirmed_at"] is None or str(when) > str(found["confirmed_at"])):
+                    found["confirmed_at"] = when
+        except Exception as exc:
+            if not is_older_schema(exc):
+                raise
+            logger.debug("stepstitch: confirmation times unavailable", exc_info=True)
+
+        # Readiness: only a shape with nothing frozen can be waiting on a setting.
+        pending = [s for s in shapes if s["stage"] != "fixed" and not s["frozen"]]
+        if not pending:
+            return
+        cfg = await _repro_config()
+        footsteps_of: Dict[str, Any] = {}
+        ids = [s["representative_trace_id"] for s in pending]
+        for start in range(0, len(ids), 200):
+            chunk = ids[start:start + 200]
+            try:
+                rows = await fetchall(
+                    "SELECT id, footsteps FROM stepstitch_traces WHERE id IN ("
+                    + ",".join("?" for _ in chunk) + ")", tuple(chunk)) or []
+            except Exception as exc:
+                if not is_older_schema(exc):
+                    raise
+                logger.debug("stepstitch: footsteps unavailable for readiness", exc_info=True)
+                continue
+            for row in rows:
+                try:
+                    footsteps_of[row[0]] = _loads(row[1])
+                except Exception:
+                    continue
+        for shape in pending:
+            steps = footsteps_of.get(shape["representative_trace_id"])
+            if not isinstance(steps, list):
+                continue
+            blocking = [item for item in readiness(cfg, steps, fallback_base_url=base_url)
+                        if item.get("blocking") and not item.get("ready")]
+            shape["readiness_blocking"] = bool(blocking)
+            if blocking:
+                # The first blocker in the words the failure page and the Setup page use.
+                words = explain_blocker(blocking[0], steps)
+                shape["blocker"] = {k: words[k] for k in ("sentence", "field", "names")}
 
     @router.get("/shapes")
     async def list_shapes(
@@ -1473,6 +1623,7 @@ def create_stepstitch_router(
         # Failure Shapes: traces grouped by what actually broke, arranged into the pipeline
         # columns derived from the verdict state machine. Forty reports of one bug is one shape.
         shapes = await _load_shapes(limit)
+        await _annotate_for_needs_you(shapes)
         await _audit("stepstitch.shapes", _actor_id(admin), {"shapes": len(shapes)})
         return {"status": "ok", "stages": list(STAGE_ORDER), "shapes": shapes,
                 "board": shape_board(shapes),
@@ -1480,7 +1631,13 @@ def create_stepstitch_router(
                 # rather than re-derived by whichever client is drawing it. A dashboard that
                 # quietly computes the wrong number is worse than no dashboard, and the only
                 # way that stays true is if the code under test is the code that runs.
-                "overview": overview_summary(shapes, _recent_days(), STAGE_ORDER)}
+                "overview": {
+                    **overview_summary(shapes, _recent_days(), STAGE_ORDER),
+                    # Additive: open failures grouped by next action, and the header line's
+                    # three numbers. `now` comes from the same injectable clock as the axis.
+                    "needs_you": overview_needs_you(shapes),
+                    "headline": overview_headline(shapes, now=_now()),
+                }}
 
     @router.get("/shapes/{shape_id}")
     async def get_shape(
