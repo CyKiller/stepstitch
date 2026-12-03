@@ -14,6 +14,7 @@ from stepstitch_service.host.demo_runner import (
     runner_dir,
     runner_state,
 )
+from stepstitch_service.node_tools import MIN_NODE_MAJOR
 
 REPO = Path(__file__).resolve().parents[2]
 
@@ -41,7 +42,8 @@ def test_runner_state_reports_each_missing_piece(monkeypatch):
     monkeypatch.setattr(demo_runner.sys, "platform", "win32")
     state = runner_state(no_node)
     assert state["node"] is False and state["packages"] is False and state["browser"] is False
-    assert "https://nodejs.org" in state["detail"] and "winget" in state["detail"]
+    assert state["detail"].startswith(f"Install Node {MIN_NODE_MAJOR} or newer from ")
+    assert "winget" in state["detail"]
     assert "Check again" in state["detail"]
 
     monkeypatch.setattr(demo_runner.sys, "platform", "darwin")
@@ -158,7 +160,7 @@ def test_install_failure_is_reported():
         return _proc(out="v22.1.0\n")
 
     assert "too long" in install_runner(boom)["error"]
-    assert "nodejs.org" in install_runner(lambda a, **k: _proc(code=1))["error"]
+    assert install_runner(lambda a, **k: _proc(code=1))["error"].startswith("Install Node ")
 
 
 def test_browser_probe_uses_runner_dir(tmp_path):

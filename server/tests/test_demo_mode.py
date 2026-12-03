@@ -8,6 +8,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 import pytest
+from stepstitch_service.host.demo_actions import GIT_MISSING
 from stepstitch_service.host.demo_bank import DemoGitMissing, ensure_demo_repo
 from stepstitch_service.host.demo_bank.server import (
     DEMO_BANK_PORT,
@@ -806,7 +807,7 @@ def test_apply_fix_without_git_is_a_blocker(tmp_path, monkeypatch):
         r = client.post(path, headers=_admin(app))
         assert r.status_code == 409, path
         detail = r.json()["detail"]
-        assert "git-scm.com" in detail and "Install" in detail
+        assert detail == GIT_MISSING
 
 
 def test_apply_fix_git_failure_is_a_409_with_a_plain_detail(tmp_path, monkeypatch):
