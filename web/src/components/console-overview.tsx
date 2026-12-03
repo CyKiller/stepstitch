@@ -38,7 +38,7 @@ export function ConsoleOverview() {
               ["Open failures", "6"],
               ["People affected", "87"],
               ["Ready to reproduce", "4"],
-              ["Fixed and proven", "12"],
+              ["Fix verified", "12"],
             ].map(([label, value]) => (
               <div key={label} className="bg-bg p-4 sm:p-5">
                 <dt className="text-xs text-muted">{label}</dt>
