@@ -39,12 +39,13 @@ class _DB:
         # (trace_id, red_verdict, red_runs, red_failures[, held_out_red_verdict])
         self.frozen = []
         self.held_out_failed = []  # trace ids whose hidden check failed
+        self.config = {}          # stepstitch_config rows: key -> JSON text
 
     async def execute(self, query, params=()):
         q = " ".join(query.split())
         if q.startswith("INSERT INTO stepstitch_traces"):
             self.traces[params[0]] = {
-                "id": params[0], "project_id": params[2], "footsteps": params[5],
+                "id": params[0], "app_id": params[1], "project_id": params[2], "footsteps": params[5],
                 "trace_metadata": params[6], "created_at": params[9], "fingerprint": params[10],
             }
             self.order.append(params[0])
@@ -57,6 +58,9 @@ class _DB:
 
     async def fetchone(self, query, params=()):
         q = " ".join(query.split())
+        if "FROM stepstitch_config" in q:
+            v = self.config.get(params[0])
+            return (v,) if v is not None else None
         row = self.traces.get(params[0]) if params else None
         if q.startswith("SELECT footsteps, project_id"):
             return (row["footsteps"], row["project_id"]) if row else None
@@ -69,6 +73,9 @@ class _DB:
         if q.startswith("SELECT id, fingerprint, created_at FROM stepstitch_traces"):
             rows = [self.traces[i] for i in reversed(self.order)]
             return [(r["id"], r["fingerprint"], r["created_at"]) for r in rows]
+        if q.startswith("SELECT id, app_id FROM stepstitch_traces"):
+            return [(self.traces[i]["id"], self.traces[i]["app_id"])
+                    for i in reversed(self.order)]
         if q.startswith("SELECT trace_id, verdict FROM stepstitch_verifications"):
             return [(v["trace_id"], v["verdict"]) for v in reversed(self.verifications)]
         if q.startswith("SELECT trace_id, fix_ref, run_url, fingerprint"):
@@ -104,9 +111,9 @@ def _build(clock=None):
 
 
 def _ingest(client, route="/accounts/:id/transfer", status=500,
-            selector="[data-testid=review-transfer]"):
+            selector="[data-testid=review-transfer]", app_id="a"):
     return client.post(f"{_PFX}/session", json={
-        "app_id": "a",
+        "app_id": app_id,
         "footsteps": [
             {"timestamp": "t0", "type": "click", "route": route, "target": selector,
              "label": "[masked]"},
@@ -433,3 +440,55 @@ def test_needs_you_reads_are_newest_first():
     assert frozen and all("ORDER BY frozen_at DESC LIMIT" in q for q in frozen)
     failed = [q for q in seen if "WHERE held_out_result" in q]
     assert failed and all("LIMIT" not in q for q in failed)
+
+
+# --- app names and the app filter ------------------------------------------------------------
+
+def _two_apps():
+    client, db = _build()
+    _ingest(client, app_id="web")
+    _ingest(client, app_id="web")
+    _ingest(client, app_id="mobile")
+    _ingest(client, route="/checkout", status=422, selector="[data-testid=apply-promo]",
+            app_id="mobile")
+    return client, db
+
+
+def test_shapes_carry_their_apps_with_counts():
+    import json
+    client, db = _two_apps()
+    db.config["app_labels"] = json.dumps(
+        {"apps": {"web": {"name": "Web checkout", "owner": "Payments"}}})
+    shapes = client.get(f"{_PFX}/shapes").json()["shapes"]
+    by_count = {s["occurrences"]: s for s in shapes}
+    assert by_count[3]["apps"] == [
+        {"id": "web", "name": "Web checkout", "count": 2},
+        {"id": "mobile", "name": "mobile", "count": 1},
+    ]
+    assert by_count[1]["apps"] == [{"id": "mobile", "name": "mobile", "count": 1}]
+    one = client.get(f"{_PFX}/shapes/{by_count[3]['shape_id']}").json()["shape"]
+    assert one["apps"] == by_count[3]["apps"]
+
+
+def test_app_filter_keeps_shapes_with_a_trace_in_that_app():
+    client, _ = _two_apps()
+    assert len(client.get(f"{_PFX}/shapes").json()["shapes"]) == 2
+    web = client.get(f"{_PFX}/shapes", params={"app": "web"}).json()
+    assert [s["occurrences"] for s in web["shapes"]] == [3]
+    assert sum(len(c) for c in web["board"].values()) == 1
+    mobile = client.get(f"{_PFX}/shapes", params={"app": "mobile"}).json()
+    assert len(mobile["shapes"]) == 2
+    assert client.get(f"{_PFX}/shapes", params={"app": "nope"}).json()["shapes"] == []
+
+
+def test_a_host_with_no_labels_still_lists_shapes():
+    client, _ = _two_apps()
+    body = client.get(f"{_PFX}/shapes").json()
+    assert body["status"] == "ok" and len(body["shapes"]) == 2
+    assert all(a["name"] == a["id"] for s in body["shapes"] for a in s["apps"])
+
+
+def test_corrupt_labels_and_a_store_without_the_app_read_do_not_break_shapes():
+    client, db = _two_apps()
+    db.config["app_labels"] = "{not json"
+    assert len(client.get(f"{_PFX}/shapes").json()["shapes"]) == 2
