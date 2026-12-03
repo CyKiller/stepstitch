@@ -180,3 +180,139 @@ def test_people_series_survives_shapes_with_no_daily_tally():
 
 def test_people_series_on_no_shapes_is_all_zeros():
     assert people_series([], DAYS) == [0, 0, 0, 0]
+
+
+# ---- "Needs you" ------------------------------------------------------------------------
+# The overview groups open failures by the next thing a person has to do. The router adds the
+# fields below to each shape (frozen, red_runs, red_failures, red_verdict, held_out_failed,
+# readiness_blocking, confirmed_at); a host that writes none of them leaves every shape in
+# "waiting for the first run", never in "ready for a fix".
+from datetime import datetime, timezone  # noqa: E402
+
+from stepstitch_service.metrics import headline, needs_you  # noqa: E402
+
+NOW = datetime(2026, 11, 30, 12, 0, tzinfo=timezone.utc)
+
+
+def _n(sid, *, stage="reproduced", verdicts=(), frozen=False, red_runs=None, red_failures=None,
+       red_verdict=None, blocking=False, held_out_failed=False, confirmed_at=None,
+       occurrences=2, last_seen="2026-11-29T10:00:00+00:00"):
+    return {"shape_id": sid, "plain_summary": f"summary {sid}", "stage": stage,
+            "verdicts": list(verdicts), "occurrences": occurrences, "last_seen": last_seen,
+            "frozen": frozen, "red_runs": red_runs, "red_failures": red_failures,
+            "red_verdict": red_verdict, "readiness_blocking": blocking,
+            "held_out_failed": held_out_failed, "confirmed_at": confirmed_at}
+
+
+def _red(sid, **kw):
+    return _n(sid, frozen=True, red_runs=5, red_failures=5, red_verdict="reproduced", **kw)
+
+
+def test_groups_in_fixed_order_and_empty_groups_dropped():
+    shapes = [
+        _n("wait"),
+        _n("set", blocking=True),
+        _red("ready"),
+        _n("bad", verdicts=["tests_modified"]),
+        _n("done", stage="fixed", verdicts=["confirmed_fixed"]),
+    ]
+    groups = needs_you(shapes)
+    assert [g["group"] for g in groups] == [
+        "proof_failed", "ready_for_fix", "needs_setting", "waiting_first_run"]
+    assert [i["shape_id"] for g in groups for i in g["items"]] == ["bad", "ready", "set", "wait"]
+    item = groups[1]["items"][0]
+    assert {k: item[k] for k in ("shape_id", "title", "people", "last_seen", "action")} == {
+        "shape_id": "ready", "title": "summary ready", "people": 2,
+        "last_seen": "2026-11-29T10:00:00+00:00", "action": "copy_for_agent"}
+    # Plus the facts behind the row's one-line reason (additive keys).
+    assert {k: item[k] for k in ("stage", "red_runs", "red_failures", "held_out_check",
+                                 "proof", "blocker")} == {
+        "stage": "reproduced", "red_runs": 5, "red_failures": 5, "held_out_check": None,
+        "proof": None, "blocker": None}
+    assert groups[0]["items"][0]["proof"] == "tests_modified"
+    assert [g["items"][0]["action"] for g in groups] == [
+        "review_fix", "copy_for_agent", "add_setting", "run_test"]
+    # Nothing in a group, no group.
+    assert [g["group"] for g in needs_you([_n("wait")])] == ["waiting_first_run"]
+    assert needs_you([]) == []
+    assert needs_you([_n("done", stage="fixed")]) == []
+
+
+def test_held_out_failed_and_tests_modified_land_in_proof_failed():
+    shapes = [
+        _red("a", verdicts=["tests_modified"]),               # would otherwise be ready
+        _red("b", held_out_failed=True),                      # the held-out result on file
+        _n("c", verdicts=["held_out_failed"]),
+        # Not "the fix failed its proof": CI ran another spec / an old workflow. Not proof_failed.
+        _n("d", verdicts=["repro_mismatch"]),
+        _n("e", verdicts=["unverified_template"]),
+    ]
+    groups = {g["group"]: [i["shape_id"] for i in g["items"]] for g in needs_you(shapes)}
+    assert groups["proof_failed"] == ["a", "b", "c"]
+    reasons = {i["shape_id"]: i["proof"] for g in needs_you(shapes) for i in g["items"]}
+    assert reasons["a"] == "tests_modified" and reasons["b"] == "held_out_failed"
+    assert groups["waiting_first_run"] == ["d", "e"]
+    assert "ready_for_fix" not in groups
+
+
+def test_a_fix_that_left_the_test_failing_is_a_failed_proof():
+    # not_fixed: a fix was tried and the test still failed. That is "Fix failed its proof"
+    # (review the fix), not "Waiting for the first run".
+    groups = {g["group"]: g["items"] for g in needs_you([
+        _n("tried", stage="fix_failed", verdicts=["reproduced_unfixed", "not_fixed"])])}
+    [item] = groups["proof_failed"]
+    assert item["action"] == "review_fix" and item["proof"] == "not_fixed"
+
+
+def test_ready_for_fix_needs_a_unanimous_red_of_at_least_five():
+    shapes = [
+        _red("ok"),
+        _n("four", frozen=True, red_runs=4, red_failures=4, red_verdict="reproduced"),
+        _n("split", frozen=True, red_runs=5, red_failures=4, red_verdict="reproduced"),
+        _n("flaky", frozen=True, red_runs=5, red_failures=5, red_verdict="not_reproduced"),
+    ]
+    groups = {g["group"]: [i["shape_id"] for i in g["items"]] for g in needs_you(shapes)}
+    assert groups["ready_for_fix"] == ["ok"]
+    assert groups["waiting_first_run"] == ["four", "split", "flaky"]
+
+
+def test_null_referee_columns_never_count_as_unanimous_red():
+    """A host that does not write red_runs / red_failures must not look ready: NULL is not 5."""
+    shapes = [
+        _n("null_both", frozen=True),
+        _n("null_failures", frozen=True, red_runs=5, red_verdict="reproduced"),
+        _n("null_runs", frozen=True, red_failures=5, red_verdict="reproduced"),
+        _n("null_verdict", frozen=True, red_runs=5, red_failures=5),
+        # Missing keys altogether, as on a shape no annotation touched.
+        {"shape_id": "bare", "stage": "reproduced", "occurrences": 1, "last_seen": None},
+    ]
+    groups = needs_you(shapes)
+    assert [g["group"] for g in groups] == ["waiting_first_run"]
+    assert [i["shape_id"] for i in groups[0]["items"]] == [
+        "null_both", "null_failures", "null_runs", "null_verdict", "bare"]
+    assert groups[0]["items"][-1]["title"] == "bare"        # no summary: fall back to the id
+
+
+def test_a_frozen_shape_does_not_ask_for_a_setting():
+    groups = needs_you([_n("x", frozen=True, blocking=True)])
+    assert [g["group"] for g in groups] == ["waiting_first_run"]
+
+
+def test_headline_counts_proven_in_last_7_days_only():
+    shapes = [
+        _n("in", stage="fixed", confirmed_at="2026-11-28T08:00:00+00:00"),
+        _n("edge", stage="fixed", confirmed_at="2026-11-23T12:00:00+00:00"),   # exactly 7d
+        _n("old", stage="fixed", confirmed_at="2026-11-20T08:00:00+00:00"),
+        _n("future", stage="fixed", confirmed_at="2026-12-02T08:00:00+00:00"),
+        _n("naive", stage="fixed", confirmed_at="2026-11-29T08:00:00"),
+        _n("zulu", stage="fixed", confirmed_at="2026-11-29T08:00:00Z"),
+        _n("undated", stage="fixed"),
+        _n("open", occurrences=3),
+        _red("ready", occurrences=4),
+    ]
+    h = headline(shapes, now=NOW)
+    assert h == {"need_you": 2, "proven_7d": 4, "people_open": 7}
+
+
+def test_headline_on_an_empty_deployment():
+    assert headline([], now=NOW) == {"need_you": 0, "proven_7d": 0, "people_open": 0}

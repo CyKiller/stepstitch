@@ -15,6 +15,7 @@ from __future__ import annotations
 import re
 
 from stepstitch_service.host.dashboard import DASHBOARD_HTML
+from stepstitch_service.host.demo import render_dashboard
 from stepstitch_service.host.host import ScrubConfig, ScrubPreview
 
 
@@ -73,3 +74,651 @@ def test_strict_allowlist_editors_exist_and_are_flag_gated():
     assert "cfg.strict_schema" in DASHBOARD_HTML
     assert "approved_testids" in DASHBOARD_HTML
     assert "route_templates" in DASHBOARD_HTML
+
+
+# --- 0.15.0: the guide, the referee baseline, the simpler failure page, the first screen ---
+
+def _guide_section() -> str:
+    """The console code added for the guide, between its two delimiter comments."""
+    start = DASHBOARD_HTML.index("// ---- guide, next action and lifecycle (0.15.0)")
+    end = DASHBOARD_HTML.index("// ---- end of the guide section")
+    return DASHBOARD_HTML[start:end]
+
+
+def test_failure_page_offers_run_five_times():
+    # The referee baseline is a button on the failure page, calling the existing /freeze.
+    assert '"/freeze"' in DASHBOARD_HTML
+    assert "Run the test 5 times" in DASHBOARD_HTML
+    # The guard: a unanimous red of at least 5 hides it, and re-baselining is a separate,
+    # labelled control behind the Technical switch.
+    assert "function unanimousRed(" in DASHBOARD_HTML
+    assert "r.red_runs === r.red_failures && r.red_runs >= MIN_RED_RUNS" in DASHBOARD_HTML
+    # A row frozen before a dead app stopped counting as red may say 5 of 5; only a frozen
+    # "reproduced" verdict is a red baseline.
+    guard = DASHBOARD_HTML[DASHBOARD_HTML.index("function unanimousRed("):
+                           DASHBOARD_HTML.index("function verifiedFix(")]
+    assert 'r.red_verdict === "reproduced"' in guard
+    # The re-baseline control sits inside the Technical-only block and only once a unanimous
+    # red exists, so a plain-view click after the fix cannot overwrite the red evidence.
+    top = DASHBOARD_HTML[DASHBOARD_HTML.index("function failureTop("):
+                         DASHBOARD_HTML.index("function whyDisclosure(")]
+    tech_block = top[top.index("if (tech) {"):]
+    assert "Run the baseline again" in tech_block
+    gate = tech_block.index("unanimousRed(frozen)")
+    assert gate < tech_block.index("Run the baseline again")
+    assert "Run the baseline again" not in top[:top.index("if (tech) {")]
+    # And the plain primary is only "Run the test 5 times" while there is no unanimous red.
+    nxt = DASHBOARD_HTML[DASHBOARD_HTML.index("function nextAction("):
+                         DASHBOARD_HTML.index("function actionButton(")]
+    assert nxt.index("if (!unanimousRed(frozen)) {") < nxt.index('label: "Run the test 5 times"')
+
+
+def test_guide_copy_present():
+    section = _guide_section()
+    for title in ("A customer hit this bug", "Run the test StepStitch wrote",
+                  "Apply the fix and verify it", "Check the signed proof"):
+        assert title in section, f"guide step title missing: {title}"
+    # The lifecycle strip reads its labels from the one vocabulary map.
+    lifecycle = section[section.index("var LIFECYCLE = ["):
+                        section.index("function lifecycleStrip(")]
+    for label in ('"Reported"', "VOCAB.draft", "VOCAB.reproduced", "VOCAB.confirmed_fixed"):
+        assert label in lifecycle, f"lifecycle label missing: {label}"
+    for key, words in (("draft", "Test written"), ("reproduced", "Fails as reported"),
+                       ("confirmed_fixed", "Fix verified")):
+        assert f'{key}: "{words}"' in DASHBOARD_HTML, f"VOCAB.{key} must read {words!r}"
+    for fn in ("function renderGuide(", "function nextAction(", "function lifecycleStrip(",
+               "function firstScreen("):
+        assert fn in DASHBOARD_HTML
+    # Steps 2 to 4 drive the real endpoints.
+    for path in ('"/demo/runner"', '"/demo/runner/install"', '"/demo/apply-fix"',
+                 '"/verify-fix"', '"/fixproof/download"', '"/guide"'):
+        assert path in section, f"the guide never calls {path}"
+    assert "fixed_commit: fix.sha" in section
+    assert "npx stepstitch proof verify fixproof.json --policy" in section
+    assert 'setPref("guide_proof_" + ' in section
+
+
+def test_recorded_example_label_in_demo_mode():
+    demo = render_dashboard("n0nce", demo=True)
+    real = render_dashboard("n0nce", demo=False)
+    # The two renders differ only in the DEMO flag...
+    assert demo.replace("var DEMO = true", "var DEMO = false") == real
+    assert "var DEMO = true" in demo and "var DEMO = false" in real
+    # ...and that flag is what switches the guide to the recorded example: the recorded
+    # guide is loaded only on the DEMO branch, and only it shows the label.
+    assert "if (DEMO) { guide = await recordedGuide(); return guide; }" in demo
+    assert demo.count("await recordedGuide()") == 1
+    label = "Recorded example. Run it yourself with npx stepstitch start --demo"
+    assert label in demo
+    guide = demo[demo.index("function renderGuide("):demo.index("function attachGuide(")]
+    assert "if (state.recorded) {" in guide and "RECORDED_LABEL" in guide
+    # A real host never reaches it: its guide comes from /admin/guide, which has no
+    # "recorded" field.
+    assert "recorded: true" in demo[demo.index("async function recordedGuide("):]
+
+
+def test_guide_primary_is_the_first_focus_stop_after_the_title():
+    # Every page with a title docks the guide right after it (a .guide-slot), and pages
+    # without one dock it first. Only the token gate, which has no guide, is exempt.
+    html = DASHBOARD_HTML
+    titles = [m.start() for m in re.finditer(r'el\("h1"', html)]
+    gate = html.index('el("h1", { text: "Connect to your host" })')
+    for at in titles:
+        if at == gate:
+            continue
+        window = html[at:at + 400]
+        assert "guide-slot" in window, f"no guide slot after the title at {html[at:at + 80]!r}"
+    for fn in ("async function renderBoard(", "async function renderAgents(",
+               "async function renderGovernance("):
+        body = html[html.index(fn):html.index(fn) + 900]
+        assert 'class: "guide-slot"' in body, f"{fn} has no guide slot"
+    # In the finished state, "Set up my app" (the guide's primary) comes before the
+    # command's Copy button in DOM order; CSS order draws the command above it.
+    finish = html[html.index("function finishBlock("):html.index("function renderGuide(")]
+    assert finish.index('text: "Set up my app"') < finish.index("copyBtn(")
+    assert ".gd-finish .fo-5 { order:5; }" in html
+    # The step card puts its button before any note, and the header (Hide) comes after
+    # the step list in DOM order.
+    guide = html[html.index("function renderGuide("):html.index("function attachGuide(")]
+    assert guide.index('class: "gd-steps"') < guide.index('class: "gd-head"')
+
+
+def test_plain_view_keeps_the_explanations_behind_why():
+    # Spec 4: long paragraphs collapse behind "Why?" disclosures in the plain view; the
+    # Technical view still shows them expanded.
+    html = DASHBOARD_HTML
+    assert "function whyDisclosure(" in html
+    assert 'el("details", { class: "why" }' in html
+    for summary in ("Why this status?", "How do we know what an AI sees?",
+                    "What should a developer check first?"):
+        assert summary in html
+
+
+def test_no_console_sample_report():
+    assert "console-sample" not in DASHBOARD_HTML
+    assert "sendSampleReport" not in DASHBOARD_HTML
+    assert "Send a sample report" not in DASHBOARD_HTML
+
+
+def test_first_screen_two_choices():
+    assert "npx stepstitch start --demo" in DASHBOARD_HTML
+    assert "See it work in five minutes" in DASHBOARD_HTML
+    assert "Connect your own app" in DASHBOARD_HTML
+    assert "Set up my app" in DASHBOARD_HTML
+    # An empty host opens on the two choices, not the settings checklist.
+    assert "return mount(firstScreen(status))" in DASHBOARD_HTML
+    assert "return mount(setupView(status))" not in DASHBOARD_HTML
+
+
+def test_new_console_copy_uses_the_vocabulary():
+    # Written in the 0.15.0 vocabulary from the start: no em-dash asides, no "shape".
+    section = _guide_section()
+    strings = re.findall(r'"((?:[^"\\]|\\.)*)"', section)
+    for s in strings:
+        if " " not in s:
+            continue        # a route, an id or a class name: those keep their names
+        assert "\u2014" not in s, f"em dash in new copy: {s!r}"
+        assert not re.search(r"\bshapes?\b", s, re.I), f"'shape' in new copy: {s!r}"
+
+
+def test_console_treats_an_unknown_browser_as_checking_not_missing():
+    # null means "the host has not looked yet". Only an explicit false is a missing browser,
+    # and the console asks again (bounded) until it is known.
+    html = DASHBOARD_HTML
+    assert "s.browser_available === false" in html
+    assert "browser_available === null" in html
+    start = html.index("function repollWhileChecking(")
+    poll = html[start:html.index("async function loadStatus(")]
+    assert "statusRepolls < 15" in poll and "2000" in poll
+    # The demo runner check does the same for its own "checking" answer.
+    assert "runner.checking" in html and "runnerRepolls < 15" in html
+    # The install prompt is only offered after the checking branch has been ruled out.
+    assert html.index("runner.checking))") < html.index('id: "install"')
+
+
+def test_console_stops_saying_checking_once_the_repoll_budget_is_spent():
+    html = DASHBOARD_HTML
+    spent = html[html.index("runnerRepolls += 1;"):html.index("if (busy) return;",
+                                                             html.index("runnerRepolls += 1;"))]
+    assert "checking: false" in spent        # falls through to the normal not-ready step
+
+
+# --- 0.15.0: the Setup page (screen E) and blockers in plain words ---
+
+def _setup_section() -> str:
+    """The Setup page's console code, between its two delimiter comments."""
+    start = DASHBOARD_HTML.index("// ---- setup (screen E)")
+    end = DASHBOARD_HTML.index("// ---- end of the setup section")
+    return DASHBOARD_HTML[start:end]
+
+
+def test_setup_route_and_four_steps():
+    html = DASHBOARD_HTML
+    section = _setup_section()
+    # A sidebar item of its own, with a live count.
+    assert '{ id: "setup", label: "Setup", render: renderSetup }' in html
+    nav = html[html.index("function renderNav("):html.index("function renderStageNav(")]
+    assert '" of 4"' in nav
+    # The steps come from the host's live check, never from clicks.
+    assert "function renderSetup(" in section
+    assert 'adminApi("/setup")' in section
+    assert "Each step is checked live against this host." in section
+    assert '"Set up StepStitch with "' in section
+    for title in ("Capture bugs from your app", "Run tests against your app",
+                  "Verify fixes in your CI", "Connect your coding agent"):
+        assert f'"{title}"' in section, f"setup step title missing: {title}"
+    for step_id in ("capture", "tests", "ci", "agent"):
+        assert f'{step_id}:' in section, f"no copy for the {step_id!r} step"
+    # 1: the init command, with the framework kits as tabs.
+    assert "npx stepstitch init" in section and "CONNECT_KITS.forEach" in section
+    # Done, it says the host's own line ("2 reports received, last 5 minutes ago", pinned in
+    # test_setup_state.py), never a count the page made up.
+    capture = section[section.index("function captureStep("):section.index("function testsStep(")]
+    assert "step.done ? step.detail : null" in capture
+    # 2: where the app runs, the id field, optional sign-in, one save-and-test.
+    assert "Tests need to know where " in section
+    assert '"Save and test it"' in section
+    assert '"Sign-in for tests (optional)"' in section
+    assert '"/config/repro", jsonPut(' in section
+    assert '"/freeze"' in section
+    assert '"Needs 1 thing"' in section
+    # 3: CI, with its own narrow token.
+    for label in ("Download stepstitch-repro.yml", "Create a CI token", "Check for a CI report"):
+        assert f'"{label}"' in section
+    assert '"/setup/ci-workflow"' in section
+    assert ("Then add two repository secrets: STEPSTITCH_BASE_URL and "
+            "STEPSTITCH_VERIFY_TOKEN.") in section
+    assert '"Not set up"' in section
+    # 4: the agent, read-only.
+    assert "npx stepstitch start --connect claude" in section
+    assert "is connected with read-only access. It can't record a verdict on its own fix." \
+        in section
+    # Everything done: one line per step.
+    assert "allDone" in section
+    # The old views are folded in, and every way in reaches the new page.
+    for dead in ("function connectView(", "function setupView(", "function setupMini(",
+                 "function setupSteps(", "function checklist(", "Let's get this working"):
+        assert dead not in html, f"dead setup code left behind: {dead}"
+    first = html[html.index("function firstScreen("):html.index("// ---- end of the guide")]
+    assert 'go("setup")' in first
+    finish = html[html.index("function finishBlock("):html.index("function renderGuide(")]
+    assert 'go("setup")' in finish
+    # The guide docks right after the title, so its primary is the first focus stop.
+    title = section.index('el("h1"')
+    assert "guide-slot" in section[title:title + 400]
+    # Written in the 0.15.0 vocabulary.
+    for s in re.findall(r'"((?:[^"\\]|\\.)*)"', section):
+        if " " not in s:
+            continue
+        assert "\u2014" not in s, f"em dash in setup copy: {s!r}"
+        assert not re.search(r"\bshapes?\b", s, re.I), f"'shape' in setup copy: {s!r}"
+
+
+def test_ci_token_uses_verify_scope():
+    html = DASHBOARD_HTML
+    section = _setup_section()
+    # The Agents form offers the CI scope, labelled for what it can do.
+    scopes = html[html.index("var SCOPES = ["):html.index("async function renderAgents(")]
+    assert '["verify", "CI token (can only report results)"]' in scopes
+    # The Setup page issues it through the existing Agents endpoint, scoped to verify only.
+    assert '"/agents", jsonPost({' in section
+    assert 'scope: "verify"' in section
+    # Shown once, with a copy button, next to the secret it goes in. Never stored.
+    assert "STEPSTITCH_VERIFY_TOKEN" in section
+    assert "copyBtn(function () { return ciToken; }" in section
+    # Once one is shown, the button cannot mint another.
+    create = section[section.index('text: "Create a CI token"'):]
+    assert create.index("disabled: !!ciToken") < create.index(");")
+    # Local mode hands over the ingest credential the app server needs, beside the command.
+    capture = section[section.index("function captureStep("):section.index("function testsStep(")]
+    assert '"STEPSTITCH_INGEST_TOKEN=" + t' in capture
+    # One /admin/setup read per visit, and none on the browser re-polls.
+    count = section[section.index("function loadSetupCount("):]
+    assert 'current === "setup") return;' in count[:300]
+    assert "loadStatus(true)" in html and "if (!repoll) loadSetupCount();" in html
+    assert "localStorage" not in section
+    assert "sessionStorage" not in section
+    assert "setPref(" not in section
+
+
+def test_failure_page_blockers_use_plain_sentences():
+    html = DASHBOARD_HTML
+    # The sentences come from the host's one table, never from a copy in the page.
+    assert 'adminApi("/blockers")' in html
+    assert "function explainBlocker(" in html
+    assert "function blockerField(" in html
+    assert "This page has an id in its address" not in html
+    # One explainer: the host's. The console reads `explained` off /execution and never
+    # re-parses a readiness item's detail text.
+    explainer = html[html.index("function explainBlocker("):html.index("function mergeRepro(")]
+    assert "b.explained" in explainer
+    assert ".detail" not in explainer and ".exec(" not in explainer
+    assert "needs a test value for" not in html
+    # The fix writes through the existing configuration API.
+    field = html[html.index("function blockerField("):html.index("// ---- end of the setup")]
+    assert "await saveRepro(p);" in field
+    save = html[html.index("async function saveRepro("):html.index("function blockerField(")]
+    assert 'callHost(ADMIN, "/config/repro", jsonPut({ config: ' in save
+    # The failure page's next action says the sentence, and the raw item text is gone.
+    nxt = html[html.index("function nextAction("):html.index("function actionButton(")]
+    assert "explainBlocker(" in nxt
+    assert "b0.title" not in nxt and "b0.detail" not in nxt
+    top = html[html.index("function failureTop("):html.index("function whyDisclosure(")]
+    assert "blockerField(" in top
+    # Raw codes and the readiness item text stay, but only behind the Technical switch.
+    for fn, nxt_fn in (("function executionBox(", "function shapeDetail("),
+                       ("function reproVerdict(", "async function panelRepro(")):
+        body = html[html.index(fn):html.index(nxt_fn)]
+        raw = body.index("b.title")
+        assert "tech" in body[:raw], f"{fn} shows raw blocker text outside Technical"
+        assert "explainBlocker(" in body, f"{fn} has no plain sentence"
+
+
+def test_setup_and_blockers_degrade_in_the_hosted_sample_console():
+    # The hosted sample console has no /admin/setup and no /admin/blockers. The page must
+    # never ask for them there: it says setup is for your own install, with the command.
+    from fastapi.testclient import TestClient
+
+    from server.demo_app import app
+
+    client = TestClient(app)
+    assert client.get("/admin/setup").status_code == 404
+    assert client.get("/admin/blockers").status_code == 404
+    assert client.get("/dashboard").status_code == 200
+
+    demo = render_dashboard("n0nce", demo=True)
+    section = demo[demo.index("// ---- setup (screen E)"):
+                   demo.index("// ---- end of the setup section")]
+    render = section[section.index("async function renderSetup("):]
+    guard = render.index("if (DEMO) return mount(setupSample());")
+    assert guard < render.index("await loadSetupData()")
+    # The only other reader of /admin/setup is a check button on the page itself, which the
+    # sample page never draws.
+    sample = section[section.index("function setupSample("):section.index("function setupStep(")]
+    assert "recheck(" not in sample and "adminApi(" not in sample
+    loader = section[section.index("function loadBlockers("):]
+    assert loader.index("if (DEMO)") < loader.index('adminApi("/blockers")')
+    count = demo[demo.index("function loadSetupCount("):]
+    assert count.index("if (DEMO") < count.index('adminApi("/setup")')
+    assert "Setup is for your own install." in section
+    assert "npx stepstitch start" in section
+
+
+# --- 0.15.0: "Needs you" (screen F), Trends, and one vocabulary -----------------------------
+
+def _routes() -> str:
+    start = DASHBOARD_HTML.index("var ROUTES = [")
+    return DASHBOARD_HTML[start:DASHBOARD_HTML.index("];", start)]
+
+
+def _needs_section() -> str:
+    """The "Needs you" console code, between its two delimiter comments."""
+    start = DASHBOARD_HTML.index("// ---- needs you (screen F)")
+    end = DASHBOARD_HTML.index("// ---- end of the needs-you section")
+    return DASHBOARD_HTML[start:end]
+
+
+def test_default_route_is_needs_you():
+    html = DASHBOARD_HTML
+    routes = _routes()
+    # The sidebar, in the approved order: Needs you lands, Trends keeps the charts.
+    assert re.findall(r'\{ id: "(\w+)"', routes) == [
+        "needs", "board", "trends", "setup", "agents", "governance"]
+    assert '{ id: "needs", label: "Needs you", render: renderNeedsYou }' in routes
+    # It is where the console opens, and where an empty or unknown fragment falls back to.
+    assert 'var current = "needs"' in html
+    assert 'go(known ? known.id : "needs"' in html
+    # The sidebar carries its live count, like Setup's "n of 4".
+    nav = html[html.index("function renderNav("):html.index("function renderStageNav(")]
+    assert 'id: "needsct"' in nav
+
+    section = _needs_section()
+    assert "async function renderNeedsYou(" in section
+    # The groups and the header line come from the server (metrics.py, where they are
+    # tested), never re-derived here.
+    assert "overview.needs_you" in section
+    for number in ("need_you", "proven_7d", "people_open"):
+        assert f"headline.{number}" in section, f"header line never shows {number}"
+    for words in ('" need you"', '" needs you"', '" proven fixed this week"',
+                  '" affected by open failures"'):
+        assert words in section, f"header line copy missing: {words}"
+    # Four groups in the fixed order, with the approved headings and lines.
+    groups = [
+        ("proof_failed", "Fix failed its proof", "A fix was tried, and it did not pass its proof."),
+        ("ready_for_fix", "Ready for a fix", "Hand to a developer or an agent."),
+        ("needs_setting", "Needs one setting", "The test can't run yet."),
+        ("waiting_first_run", "Waiting for the first run", None),
+    ]
+    table = section[section.index("var NEEDS_GROUPS = ["):]
+    at = [table.index(f'id: "{key}"') for key, _, _ in groups]
+    assert at == sorted(at), "the groups must render in metrics.GROUP_ORDER"
+    for key, heading, line in groups:
+        assert f'"{heading}"' in table, f"group heading missing: {heading}"
+        if line:
+            assert line in table, f"group line missing: {line}"
+    # One button per row, mapped from the server's action key onto the failure page's own
+    # next action. StepStitch dispatches nothing: the view never writes.
+    for key, label in (("review_fix", '"Review the fix"'), ("copy_for_agent", '"Copy for agent"'),
+                       ("add_setting", '"Add the value"'), ("run_test", '"Run the test 5 times"')):
+        assert f"{key}:" in section and label in section, f"no button for {key}"
+    runner = section[section.index("async function runNeedsAction("):]
+    assert "nextAction(" in runner, "a row's button must run the failure page's next action"
+    assert "act.run(" in runner
+    assert "jsonPost(" not in section and 'method: "POST"' not in section
+    # Rendering the view reads no row's execution (each read is an audited admin read): the
+    # one-line reasons come from the facts on each item. Only a click reads one, and the
+    # failure page it opens reuses it rather than reading it again.
+    render = section[:section.index("async function runNeedsAction(")]
+    assert "/execution" not in render and "adminApi(" not in render.replace(
+        'adminApi("/status")', "")
+    assert runner.count('"/execution"') == 1 and "execution: ex" in runner
+    loader = html[html.index("async function loadTrace("):html.index("var EXECUTION_LABELS")]
+    assert "if (p === null && execution) return Promise.resolve(execution);" in loader
+    why = section[section.index("function needsWhy("):
+                  section.index("async function runNeedsAction(")]
+    for fact in ("i.proof", "i.held_out_check", "i.blocker", "i.red_runs", "i.stage"):
+        assert fact in why, f"the reason never reads {fact}"
+    # The hosted sample leads with its proven fix, which is in no group.
+    assert "if (provenShape) root.appendChild(provenLead(provenShape));" in section
+    assert '"See a fix proven end to end"' in section and '"Recorded example"' in section
+    # The failure page shows the same action: "Review the fix" is its primary when a fix
+    # failed its proof, and "Copy for agent" when the test is ready for one.
+    nxt = html[html.index("function reviewFixAction("):html.index("function actionButton(")]
+    assert 'id: "review-fix", label: "Review the fix"' in nxt
+    # Hosted sample included: a failed fix is reviewed there too, not downloaded.
+    assert nxt.count("return reviewFixAction(") == 2
+    assert "not_fixed: 1" in html[html.index("var PROOF_FAILED = {"):]
+    assert 'id: "agent", label: "Copy for agent"' in nxt
+    # The guide docks right after the title, so its primary is the first focus stop.
+    title = section.index('el("h1"')
+    assert "guide-slot" in section[title:title + 600]
+
+
+def test_trends_route_keeps_charts():
+    routes = _routes()
+    # Trends is the old overview, unchanged: same renderer, same charts.
+    assert '{ id: "trends", label: "Trends", render: renderOverview }' in routes
+    assert '"overview"' not in routes, "the overview is now Trends"
+    body = DASHBOARD_HTML[DASHBOARD_HTML.index("async function renderOverview("):
+                          DASHBOARD_HTML.index("function pageName(")]
+    for chart in ("areaChart(m.series", "donut(m.stages", "overviewMetrics(overview)"):
+        assert chart in body, f"Trends lost {chart}"
+    for tile in ("Open failures", "People affected", "Proven fixed", "Repeat rate"):
+        assert tile in body
+    # An old #/overview link still lands on the charts.
+    router = DASHBOARD_HTML[DASHBOARD_HTML.index("function routeFromHash("):]
+    assert 'parts[0] === "overview"' in router[:900] and '"trends"' in router[:900]
+
+
+# Every visible string in the console speaks the vocabulary (spec section 9, the glossary):
+# the internal names stay in the code, the API and the enum values, never on screen.
+_COPY_KEYS = re.compile(
+    r'(?<![\w.$])(?:text|label|plain|title|why|teach|blank|card|todo|done|placeholder|'
+    r'"aria-label")\s*:\s*')
+_COPY_CALLS = re.compile(r"(?:createTextNode|box|whyDisclosure|spinner|emptyState)\(|"
+                         r"\.textContent\s*=\s*")
+_INTERNAL_WORDS = [
+    (re.compile(r"\bshapes?\b", re.I), "shape"),
+    (re.compile(r"\bDraft\b"), "Draft"),
+    (re.compile(r"needs_setup"), "needs_setup"),
+    (re.compile(r"held_out_failed"), "held_out_failed"),
+]
+
+
+def _literals_in_expression(src: str, at: int) -> list[str]:
+    """The string literals of the JS expression starting at ``at``: up to the comma, semicolon
+    or closing bracket that ends it at its own depth. Literals inside nested calls count:
+    ``text: tech ? "a" : plain("b")`` yields both."""
+    out, depth, i = [], 0, at
+    while i < len(src):
+        c = src[i]
+        if c in "\"'`":
+            j, buf = i + 1, []
+            while src[j] != c:
+                if src[j] == "\\":
+                    buf.append(src[j:j + 2])
+                    j += 2
+                    continue
+                buf.append(src[j])
+                j += 1
+            out.append("".join(buf))
+            i = j + 1
+            continue
+        if c in "([{":
+            depth += 1
+        elif c in ")]}":
+            if depth == 0:
+                break
+            depth -= 1
+        elif c in ",;" and depth == 0:
+            break
+        i += 1
+    return out
+
+
+def _is_copy(literal: str) -> bool:
+    """Words a person reads, not an identifier, a class name, a route or an API path."""
+    if not re.search(r"[A-Za-z]", literal):
+        return False
+    if not re.search(r"\s", literal):
+        if re.search(r"[/_#.:=$]", literal) or re.fullmatch(r"[a-z][a-z0-9-]*", literal):
+            return False        # "#/shape/", "/shapes/", "known_shape", "gd-card"
+    return True
+
+
+def _visible_copy() -> list[str]:
+    script = DASHBOARD_HTML[DASHBOARD_HTML.index("<script"):]
+    found: list[str] = []
+    for pattern in (_COPY_KEYS, _COPY_CALLS):
+        for m in pattern.finditer(script):
+            found.extend(_literals_in_expression(script, m.end()))
+    # The plain-word tables the page renders from.
+    vocab = dict(re.findall(r'(\w+): "([^"]*)"', script[script.index("var VOCAB = {"):
+                                                          script.index("};", script.index(
+                                                              "var VOCAB = {"))]))
+    found.extend(vocab.values())
+    for table in ("var STAGES = [", "var WARNINGS = {", "var CONFIDENCE = [",
+                  "var FIX_WORDS = {", "var SCOPES = [", "var LIFECYCLE = ["):
+        start = script.index(table)
+        found.extend(_literals_in_expression(script, start + len(table)))
+    return [s for s in found if _is_copy(s)]
+
+
+def test_no_internal_words_in_visible_copy():
+    copy = _visible_copy()
+    assert len(copy) > 300, "the scan found too little copy: did a pattern stop matching?"
+    for s in copy:
+        for pattern, word in _INTERNAL_WORDS:
+            assert not pattern.search(s), f"internal word {word!r} in visible copy: {s!r}"
+        # No em-dash asides. A lone dash is the empty-cell placeholder, not an aside.
+        if s.strip() != "—":
+            assert "—" not in s, f"em dash in visible copy: {s!r}"
+    # The scan is not fooled by identifiers and routes, which keep their names.
+    assert not _is_copy("#/shape/") and not _is_copy("/shapes/") and not _is_copy("known_shape")
+    assert _is_copy("Draft") and _is_copy("Known shape")
+    # The vocabulary is one map, and the stage labels and the lifecycle strip read from it.
+    script = DASHBOARD_HTML
+    vocab = script[script.index("var VOCAB = {"):script.index("};", script.index("var VOCAB = {"))]
+    for key, words in (("draft", "Test written"), ("reproduced", "Fails as reported"),
+                       ("confirmed_fixed", "Fix verified"), ("needs_setup", "Needs one setting"),
+                       ("held_out_failed", "Failed the hidden check"),
+                       ("replayability", "How reliably it reproduces")):
+        assert f'{key}: "{words}"' in vocab, f"VOCAB.{key} must read {words!r}"
+    stages = script[script.index("var STAGES = ["):script.index("var ALWAYS_SHOWN")]
+    assert "plain: VOCAB.reproduced" in stages and "plain: VOCAB.confirmed_fixed" in stages
+    labels = script[script.index("var EXECUTION_LABELS = {"):
+                    script.index("function workflowStripe(")]
+    for key in ("draft", "reproduced", "confirmed_fixed"):
+        assert f"label: VOCAB.{key}" in labels
+
+
+def _fn(name: str, until: str) -> str:
+    return DASHBOARD_HTML[DASHBOARD_HTML.index(f"function {name}("):
+                          DASHBOARD_HTML.index(until)]
+
+
+def test_an_unread_failure_state_offers_no_primary_action():
+    """A failed /execution read must never look like "not run yet": that would offer
+    "Run the test 5 times" on a frozen test, and a second run replaces its red baseline."""
+    nxt = _fn("nextAction", "function actionButton(")
+    unread = nxt.index("trace.execution === null")
+    # The unread branch is the first decision, before any branch that can offer a run.
+    assert unread < nxt.index("if (DEMO)") < nxt.index('label: "Run the test 5 times"')
+    branch = nxt[unread:nxt.index("var ex = (trace || {}).execution || {};")]
+    assert 'id: "retry"' in branch and 'label: "Retry"' in branch
+    assert "Couldn't read this failure's state" in branch
+    assert "actFreeze" not in branch and "actVerify" not in branch
+    # Every read hands null on failure, never {} (which reads as "nothing frozen yet").
+    load = _fn("loadTrace", "var EXECUTION_LABELS")
+    assert '"/execution").catch(function () { return null; })' in load
+    assert "execution: results[5] || null" in load
+    row = _fn("runNeedsAction", "// ---- end of the needs-you section")
+    assert ".catch(function () { return null; })" in row
+    assert "return {}" not in row
+    # Unread from the list: open the failure page (which reads it again), pick no action.
+    assert row.index("if (!ex) return openShape(") < row.index("nextAction(")
+
+
+def test_copy_never_claims_success_without_the_clipboard():
+    packet = _fn("copyPacket", "function specDownload(")
+    assert "copyText(" in packet and "navigator.clipboard" not in packet
+    copy = _fn("copyText", "function selectContents(")
+    # Without the Clipboard API (or when it refuses): the select-and-copy fallback, and a
+    # rejection when that fails too, so the button shows the failure, not "Copied".
+    assert "copyByHand(text)" in copy
+    by_hand = _fn("copyByHand", "function copyText(")
+    assert ".select()" in by_hand and 'execCommand("copy")' in by_hand
+    assert "throw new Error(COPY_FAILED)" in by_hand
+    btn = _fn("copyBtn", "// Evidence has to be able to LEAVE")
+    assert btn.index('"Copied"') > btn.index("copyText(getText())")
+    assert "Couldn't copy" in btn and "selectContents(" in btn
+    # "It's selected" only when something was; otherwise say what to do.
+    assert "picked ?" in btn and "Select the text and copy it yourself" in btn
+
+
+def test_the_proof_check_names_the_demo_policy_by_its_full_path():
+    """Step 4 runs from wherever the browser saved fixproof.json, with npx (a person who
+    started the demo with npx has no `stepstitch` on their PATH)."""
+    cmd = _fn("proofCommand", "function finishBlock(")
+    assert "'npx stepstitch proof verify fixproof.json --policy \"'" in cmd
+    assert '"proof-policy.json"' in cmd
+    finish = _fn("finishBlock", "// The guide panel.")
+    assert "proofCommand(state.folder)" in finish
+    assert "where fixproof.json was saved" in finish.replace("\" +\n        \"", "")
+
+
+def test_needs_page_declares_proven_once():
+    page = _fn("needsPage", "function provenLead(")
+    assert page.count("var proven ") == 1
+    assert "var provenShape" in page
+
+
+def test_start_over_copy_matches_its_button():
+    # The guide tells the person which control loads the demo report again; it must be the
+    # control's real label, and reset really does load it again (test_demo_mode).
+    assert 'text: "Start the demo over"' in DASHBOARD_HTML
+    assert "press Start the demo over to load it again" in DASHBOARD_HTML
+    assert "press Start over" not in DASHBOARD_HTML
+
+
+_NEXT_ACTION_HARNESS = """
+var DEMO = false, lastStatus = { local_mode: true }, guide = null, demoFix = null;
+var runner = { node: true, packages: true, browser: true }, runnerChecking = false;
+var currentShapeId = "s1", opened = [];
+function guideOn() { return false; }
+function unanimousRed() { return false; }
+function proofFailedVerdict() { return null; }
+function runnerReady() { return true; }
+function explainBlocker(b) { return b; }
+function pref() { return false; }
+function openShape(id, o) { opened.push([id, o]); }
+var unread = nextAction({ id: "t", execution: null }, null, null);
+unread.run();
+var empty = nextAction({ id: "t", execution: {} }, null, null);
+console.log(JSON.stringify({ unread: [unread.id, unread.label], opened: opened,
+                             empty: empty.id }));
+"""
+
+
+def test_an_unread_failure_state_runs_as_retry_only(tmp_path):
+    """The same rule, executed: nextAction on an unread state offers Retry (which reads the
+    page again), while a read that found nothing still offers the first run."""
+    import json
+    import shutil
+    import subprocess
+
+    import pytest
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not on PATH")
+    script = render_dashboard("n0nce", demo=False)
+    body = script[script.index("  function nextAction("):script.index("  function actionButton(")]
+    harness = tmp_path / "next_action.js"
+    harness.write_text(body + _NEXT_ACTION_HARNESS, encoding="utf-8")
+    out = subprocess.run([node, str(harness)], capture_output=True, text=True, timeout=60,
+                         shell=False, check=True).stdout
+    got = json.loads(out)
+    assert got["unread"] == ["retry", "Retry"]
+    assert got["opened"] == [["s1", {"fromHash": True, "refresh": True}]]
+    assert got["empty"] == "freeze"
