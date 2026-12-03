@@ -84,10 +84,10 @@ describe("/dashboard", { timeout: 20_000 }, () => {
   it("names every lifecycle stage the demo shows", async () => {
     await renderPage();
     for (const stage of [
-      "Fixed and proven",
+      "Fix verified",
       "Waiting for a test run",
       "Seen before",
-      "Confirmed broken",
+      "Fails as reported",
       "Still broken",
       "Test needs fixing",
     ]) {

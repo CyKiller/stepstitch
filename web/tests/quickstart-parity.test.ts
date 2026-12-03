@@ -2,6 +2,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
+  DEMO_PROOF_VERIFY,
+  DEMO_START,
   DOCKER_DOCTOR,
   DOCKER_SEED,
   DOCKER_UP,
@@ -36,6 +38,13 @@ function linesOf(block: string): string[] {
 }
 
 describe("README and website quickstart cannot drift", () => {
+  it("documents the guided demo first, and the offline proof check", () => {
+    expect(readme).toContain(DEMO_START);
+    expect(readme).toContain(DEMO_PROOF_VERIFY);
+    expect(readme.indexOf(DEMO_START)).toBeLessThan(readme.indexOf(SDK_INSTALL));
+    expect(readme.indexOf("## Quickstart")).toBeLessThan(readme.indexOf("## Privacy posture"));
+  });
+
   it("documents the SDK install", () => {
     expect(readme).toContain(SDK_INSTALL);
   });
