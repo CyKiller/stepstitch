@@ -18,7 +18,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any, Awaitable, Callable, Dict, List, Literal, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Body, Depends, HTTPException, Query
 from fastapi.responses import JSONResponse, PlainTextResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -44,6 +44,7 @@ from .fix_memory import match as fix_match
 from .fragility import compute_fragility_map, minimal_repro
 from .github_bridge.content import branch_name, regression_test_path
 from .integrations.base import DraftAdapter, build_trace_summary, export_preview
+from .links import LinkError, validate_link
 from .metrics import headline as overview_headline
 from .metrics import needs_you as overview_needs_you
 from .metrics import summary as overview_summary
@@ -1069,6 +1070,112 @@ def create_stepstitch_router(
         return {"status": "ok", "trace_id": trace_id,
                 "verifications": [_verification_row(r) for r in rows]}
 
+    async def _require_link_writer(actor: Any, trace_id: str) -> None:
+        """An agent may write a link only if it is the 'verify' credential that posted a
+        verification for THIS trace. The scope table already limits agents to 'verify';
+        this narrows it to the traces it has evidence on, so a CI token cannot annotate
+        failures it never ran. Operators (not agents) are unrestricted."""
+        if not _is_agent(actor):
+            return
+        if actor.get("scope") != "verify":
+            raise HTTPException(status_code=403, detail="this agent scope cannot write links")
+        try:
+            row = await fetchone(
+                "SELECT id FROM stepstitch_verifications "
+                "WHERE trace_id = ? AND verified_by = ?",
+                (trace_id, _actor_id(actor)),
+            )
+        except Exception as exc:
+            if not is_older_schema(exc):
+                raise
+            row = None
+        if not row:
+            raise HTTPException(
+                status_code=403,
+                detail="this agent has not verified this trace, so it cannot link it")
+
+    @router.get("/session/{trace_id}/links")
+    async def get_links(
+        trace_id: str,
+        admin: Any = Depends(require_admin),
+    ) -> Dict[str, Any]:
+        exists = await fetchone(
+            "SELECT footsteps FROM stepstitch_traces WHERE id = ?", (trace_id,))
+        if not exists:
+            raise HTTPException(status_code=404, detail="Trace not found")
+        try:
+            rows = await fetchall(
+                f"SELECT {_LINK_COLUMNS} FROM stepstitch_trace_links "
+                "WHERE trace_id = ? ORDER BY created_at DESC, id DESC",
+                (trace_id,),
+            )
+        except Exception as exc:
+            if not is_older_schema(exc):
+                raise
+            rows = []     # a store that predates the table has no links
+        await _audit("stepstitch.links_read", _actor_id(admin), {"trace_id": trace_id})
+        return {"links": [_link_row(r) for r in rows or []]}
+
+    @router.post("/session/{trace_id}/links")
+    async def post_link(
+        trace_id: str,
+        body: Dict[str, Any] = Body(...),
+        admin: Any = Depends(require_admin),
+    ) -> Dict[str, Any]:
+        exists = await fetchone(
+            "SELECT footsteps FROM stepstitch_traces WHERE id = ?", (trace_id,))
+        if not exists:
+            raise HTTPException(status_code=404, detail="Trace not found")
+        await _require_link_writer(admin, trace_id)
+        try:
+            fields = validate_link(body)
+        except LinkError as exc:
+            raise HTTPException(status_code=422, detail=str(exc))
+        link_id = str(uuid.uuid4())
+        now = datetime.now(timezone.utc)
+        actor = _actor_id(admin)
+        await execute(
+            "INSERT INTO stepstitch_trace_links (id, trace_id, kind, label, url, status, "
+            "created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (link_id, trace_id, fields["kind"], fields["label"], fields["url"],
+             fields["status"], actor, now, now),
+        )
+        await _audit("stepstitch.link_created", actor,
+                     {"link_id": link_id, "trace_id": trace_id, "kind": fields["kind"]})
+        return {"link": _link_row(
+            (link_id, trace_id, fields["kind"], fields["label"], fields["url"],
+             fields["status"], actor, now, now))}
+
+    @router.put("/links/{link_id}")
+    async def put_link(
+        link_id: str,
+        body: Dict[str, Any] = Body(...),
+        admin: Any = Depends(require_admin),
+    ) -> Dict[str, Any]:
+        row = await fetchone(
+            f"SELECT {_LINK_COLUMNS} FROM stepstitch_trace_links WHERE id = ?", (link_id,))
+        if not row:
+            raise HTTPException(status_code=404, detail="Link not found")
+        await _require_link_writer(admin, row[1])
+        try:
+            changes = validate_link(body, partial=True)
+        except LinkError as exc:
+            raise HTTPException(status_code=422, detail=str(exc))
+        now = datetime.now(timezone.utc)
+        # Column names come from validate_link's fixed key set, never from the caller.
+        assignments = ", ".join(f"{name} = ?" for name in changes)
+        await execute(
+            f"UPDATE stepstitch_trace_links SET {assignments}, updated_at = ? WHERE id = ?",
+            (*changes.values(), now, link_id),
+        )
+        actor = _actor_id(admin)
+        await _audit("stepstitch.link_updated", actor,
+                     {"link_id": link_id, "trace_id": row[1], "fields": sorted(changes)})
+        merged = _link_row(row)
+        merged.update(changes)
+        merged["updated_at"] = now.isoformat()
+        return {"link": merged}
+
     @router.get("/session/{trace_id}/similar-fixes")
     async def get_similar_fixes(
         trace_id: str,
@@ -1788,6 +1895,17 @@ def _recommended_next_step(summary: Any) -> str:
     if summary.replayability_grade in {"A", "B"}:
         return "Attach the repro to the support case and prioritize by affected workflow."
     return "Ask support to gather one more consented reproduction path before escalation."
+
+
+def _link_row(r: Any) -> Dict[str, Any]:
+    def _t(v: Any) -> Any:
+        return v.isoformat() if hasattr(v, "isoformat") else v
+    return {"id": r[0], "trace_id": r[1], "kind": r[2], "label": r[3], "url": r[4],
+            "status": r[5], "created_by": r[6], "created_at": _t(r[7]),
+            "updated_at": _t(r[8])}
+
+
+_LINK_COLUMNS = "id, trace_id, kind, label, url, status, created_by, created_at, updated_at"
 
 
 def _verification_row(r: Any) -> Dict[str, Any]:

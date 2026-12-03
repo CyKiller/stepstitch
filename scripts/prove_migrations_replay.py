@@ -37,7 +37,7 @@ import sys
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
-EXPECTED_HEAD = "0012"
+EXPECTED_HEAD = "0013"
 ENVELOPE_COLUMNS = ("execution_envelope_sha256", "execution_envelope_json")
 # 0010's FixProof bindings — asserted post-replay like the envelope columns, so the
 # proof checks the migration DID something, not merely that the version stamp moved.
@@ -46,6 +46,9 @@ FIXPROOF_COLUMNS = ("base_commit", "fixed_commit", "verified_by")
 REFEREE_FROZEN_COLUMNS = ("red_runs", "red_failures", "held_out_script", "held_out_sha256",
                           "held_out_red_verdict")
 REFEREE_VERIFIED_COLUMNS = ("runs", "runs_passed", "held_out_result")
+# 0013: links from a failure to its tickets and pull requests.
+TRACE_LINK_COLUMNS = ("id", "trace_id", "kind", "label", "url", "status", "created_by",
+                      "created_at", "updated_at")
 REPO = Path(__file__).resolve().parent.parent
 
 # Lowercase letters, digits, underscores; well under Postgres's 63-byte identifier limit.
@@ -192,6 +195,15 @@ def main() -> None:
                 if missing:
                     raise ProofFailure(f"referee verification columns missing: {missing}")
                 print("  ok   referee verification columns present")
+
+                cur.execute(
+                    "SELECT column_name FROM information_schema.columns "
+                    "WHERE table_name = 'stepstitch_trace_links'")
+                columns = {row[0] for row in cur.fetchall()}
+                missing = [c for c in TRACE_LINK_COLUMNS if c not in columns]
+                if missing:
+                    raise ProofFailure(f"trace link columns missing: {missing}")
+                print("  ok   trace link table present")
 
             # Replaying a second time must change nothing and break nothing.
             upgrade("alembic upgrade head a second time (idempotency)")
