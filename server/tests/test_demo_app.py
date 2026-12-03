@@ -204,3 +204,74 @@ def test_demo_serves_the_execution_projection(client):
     assert body["next_action"]
     assert body["customer_data_status"] == "not_verified"
     assert client.get("/admin/session/nope/execution").status_code == 404
+
+
+def test_demo_execution_carries_the_referee_fields_without_inventing_numbers(client):
+    # The recorded example answers the same additive fields the real host does. A
+    # verification row without the referee numbers gives None, never zeros.
+    body = client.get("/admin/session/trc_demo_transfer_fixed/execution").json()
+    assert body["latest_fix"]["verdict"] == "confirmed_fixed"
+    ref = body["referee"]
+    assert ref is None or (ref["red_runs"] == ref["red_failures"] and ref["red_runs"] >= 5)
+
+
+def test_demo_overview_series_is_not_all_zero(client):
+    # The overview's "People affected" chart is computed live against a clock. The demo's
+    # clock is the dataset's pinned "now", so its window contains the recorded traces.
+    overview = client.get(f"{_API}/shapes").json()["overview"]
+    counts = overview["series"]
+    assert sum(counts) > 0, "the chart must not be empty in the hosted sample"
+
+
+def test_fixed_example_carries_referee_fields(client):
+    dataset = load_dataset()
+    fixed = next(v for v in dataset["verifications"] if v["verdict"] == "confirmed_fixed")
+    assert (fixed["red_runs"], fixed["red_failures"]) == (5, 5)
+    assert fixed["held_out_red_verdict"] == "reproduced"
+    assert (fixed["runs"], fixed["runs_passed"]) == (5, 5)
+    assert fixed["held_out_result"] == "passed"
+    body = client.get("/admin/session/trc_demo_transfer_fixed/execution").json()
+    assert body["referee"] == {"red_runs": 5, "red_failures": 5, "held_out_check": "armed",
+                               "red_verdict": "reproduced"}
+    assert body["latest_fix"]["runs"] == 5 and body["latest_fix"]["runs_passed"] == 5
+    assert body["latest_fix"]["held_out_result"] == "passed"
+    # The recorded example leads: first in the Failures list and the overview's primary link.
+    shapes = client.get(f"{_API}/shapes").json()
+    assert shapes["shapes"][0]["representative_trace_id"] == "trc_demo_transfer_fixed"
+
+
+def test_host_dataset_copy_matches_generator():
+    """Both committed copies (the one CI diffs and the one the app loads) equal the
+    generator's output, byte for byte."""
+    import importlib.util
+
+    root = pathlib.Path(__file__).resolve().parents[2]
+    spec = importlib.util.spec_from_file_location(
+        "build_demo_dataset", root / "scripts" / "build_demo_dataset.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    expected = json.dumps(module.build(), indent=2, sort_keys=True) + "\n"
+    for copy in (root / "server" / "demo_dataset.json",
+                 root / "service" / "stepstitch_service" / "host" / "demo_dataset.json"):
+        assert copy.read_bytes().decode("utf-8") == expected, f"{copy} is stale"
+
+
+def test_hosted_needs_you_shows_the_proven_fix_and_the_failed_one(client):
+    # The hosted sample lands on "Needs you". Its recorded fix was proven against the
+    # dataset's pinned clock, so the header counts it as proven this week, and the fix that
+    # left its test failing (not_fixed) is under "Fix failed its proof", not waiting for a run.
+    overview = client.get(f"{_API}/shapes").json()["overview"]
+    assert overview["headline"]["proven_7d"] == 1
+    groups = {g["group"]: g["items"] for g in overview["needs_you"]}
+    [failed] = groups["proof_failed"]
+    assert failed["action"] == "review_fix" and failed["proof"] == "not_fixed"
+    # The failure page's next action reads the verdicts off /execution, as on a real host.
+    shapes = client.get(f"{_API}/shapes").json()["shapes"]
+    trace = next(x["representative_trace_id"] for x in shapes
+                 if x["shape_id"] == failed["shape_id"])
+    body = client.get(f"/admin/session/{trace}/execution").json()
+    assert "not_fixed" in [v["verdict"] for v in body["verifications"]]
+    # Every title follows the copy rules: no dash asides.
+    for items in groups.values():
+        for item in items:
+            assert "—" not in item["title"], item["title"]
