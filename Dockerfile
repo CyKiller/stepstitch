@@ -1,4 +1,4 @@
-# StepStitch ingest API — the deployable host (docs/DEPLOY.md, PRODUCT-PLAN A).
+# StepStitch ingest API — the deployable host (docs/DEPLOY.md).
 # Mounts create_stepstitch_router into FastAPI and serves it with uvicorn.
 # (The MCP connector has its own image: service/Dockerfile.mcp.)
 # Base image: python:3.11-slim pinned by digest for reproducible builds.
