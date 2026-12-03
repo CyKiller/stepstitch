@@ -284,9 +284,10 @@ def is_older_schema(exc: BaseException) -> bool:
 
 
 def _soft(dep: Callable[..., Any]) -> Callable[..., Any]:
-    """``dep`` with the same parameters, but a refusal comes back as ``(False, None)``
-    instead of an error, so one route can try two credentials in turn. Only an
-    ``HTTPException`` counts as a refusal; any other failure still surfaces."""
+    """``dep`` with the same parameters, but a refusal (401 or 403) comes back as ``(False, None)``
+    instead of an error, so one route can try two credentials in turn. Only a 401 or 403
+    counts as a refusal; any other failure (a 503 or 429 from a host's identity provider
+    included) still surfaces."""
     sig = inspect.signature(dep, eval_str=True)
 
     async def attempt(**kwargs: Any) -> Any:
@@ -297,7 +298,9 @@ def _soft(dep: Callable[..., Any]) -> Callable[..., Any]:
                 result = await run_in_threadpool(dep, **kwargs)
                 if inspect.isawaitable(result):
                     result = await result
-        except HTTPException:
+        except HTTPException as exc:
+            if exc.status_code not in (401, 403):
+                raise     # an identity provider that is down is not a refusal
             return (False, None)
         return (True, result)
 
@@ -1159,7 +1162,11 @@ def create_stepstitch_router(
         Readable by an operator (``require_admin``) or by the identity that submitted the
         trace (``get_user_id`` equals the trace's ``user_id``). Each credential is checked
         by its own dependency, so neither is widened by the other. A trace that does not
-        exist and a trace the caller may not read answer identically. Not in the agent
+        exist and a trace the caller may not read answer identically.
+
+        Limit: in a host with one shared ingest credential, that credential can read the
+        status of any trace it can name. Per-reporter isolation needs a host
+        ``get_user_id`` that returns a real identity. Not in the agent
         scope table: an agent token is refused before it gets here."""
         admin_ok, admin = as_admin
         reporter_ok, reporter = as_reporter
@@ -1167,7 +1174,9 @@ def create_stepstitch_router(
             raise HTTPException(status_code=401, detail="credentials required")
         trace = await fetchone(
             "SELECT user_id, created_at FROM stepstitch_traces WHERE id = ?", (trace_id,))
-        if not trace or not (admin_ok or str(trace[0]) == str(reporter)):
+        owns = (reporter is not None and trace is not None and trace[0] is not None
+                and str(trace[0]) == str(reporter))
+        if not trace or not (admin_ok or owns):
             raise HTTPException(status_code=404, detail="Trace not found")
 
         async def _rows(query: str) -> List[Any]:

@@ -3,7 +3,6 @@ auth, over an in-memory store. The real host (agent tokens, SQLite) is in
 ``server/tests/test_report_status_host.py``."""
 from datetime import datetime, timezone
 
-import pytest
 from fastapi import FastAPI, Header, HTTPException
 from fastapi.testclient import TestClient
 
@@ -90,7 +89,7 @@ class StatusDB:
         raise AssertionError(f"unexpected read: {q}")
 
 
-def _app(db):
+def _app(db, user_dep=None):
     """Two real credentials: 'admin-tok' is an operator, 'alice-tok' / 'bob-tok' are
     reporters. Each dependency refuses the other's credential, as the shipped host does."""
     def require_admin(authorization: str = Header(default=None)):
@@ -105,7 +104,7 @@ def _app(db):
         return who
 
     router = create_stepstitch_router(
-        get_user_id=get_user_id, require_admin=require_admin,
+        get_user_id=user_dep or get_user_id, require_admin=require_admin,
         execute=db.execute, fetchone=db.fetchone, fetchall=db.fetchall,
         generate_playwright_test=generate_playwright_test)
     app = FastAPI()
@@ -143,14 +142,15 @@ def test_a_measured_red_run_reads_in_progress():
 def test_a_proven_fix_reads_fixed_and_updated_at_is_the_newest_event():
     db = StatusDB()
     db.frozen["t1"] = ("reproduced", datetime(2026, 12, 3, 10, 0, tzinfo=timezone.utc))
-    db.verifications["t1"] = [("confirmed_fixed", datetime(2026, 12, 3, 11, 0, tzinfo=timezone.utc))]
+    db.verifications["t1"] = [
+        ("confirmed_fixed", datetime(2026, 12, 3, 11, 0, tzinfo=timezone.utc))]
     db.links["t1"] = [("2026-12-03 12:30:00",)]
     r = _get(_app(db), "alice-tok").json()
     assert r["status"] == "fixed"
     assert r["updated_at"] == "2026-12-03T12:30:00+00:00"
 
 
-def test_null_referee_columns_do_not_make_progress_on_their_own():
+def test_null_referee_columns_do_not_make_progress_on_their_own_route():
     db = StatusDB()
     db.frozen["t1"] = (None, T0)
     assert _get(_app(db), "alice-tok").json()["status"] == "received"
@@ -202,8 +202,27 @@ def test_a_real_failure_is_not_read_as_nothing_recorded():
                       headers={"Authorization": "Bearer alice-tok"}).status_code == 500
 
 
-@pytest.mark.parametrize("path", ["status"])
-def test_the_route_is_get_only(path):
-    r = _app(StatusDB()).post(f"/api/stepstitch/v1/session/t1/{path}",
+def test_the_route_is_get_only():
+    r = _app(StatusDB()).post("/api/stepstitch/v1/session/t1/status",
                               headers={"Authorization": "Bearer admin-tok"})
     assert r.status_code == 405
+
+
+def test_an_identity_of_none_cannot_read_a_trace_stored_without_an_owner():
+    db = StatusDB()
+    db.traces["t1"] = (None, T0)
+    client = _app(db, user_dep=lambda: None)
+    assert client.get(_URL.format("t1")).status_code == 404
+    # the string "None" is not a stand-in for a missing owner either
+    db.traces["t1"] = ("None", T0)
+    assert client.get(_URL.format("t1")).status_code == 404
+
+
+def test_a_failing_identity_provider_surfaces_instead_of_reading_as_a_refusal():
+    def down():
+        raise HTTPException(status_code=503, detail="identity provider unavailable")
+
+    r = _app(StatusDB(), user_dep=down).get(_URL.format("t1"))
+    assert r.status_code == 503
+    # both dependencies are evaluated, so the outage is not hidden from an operator either
+    assert _get(_app(StatusDB(), user_dep=down), "admin-tok").status_code == 503
