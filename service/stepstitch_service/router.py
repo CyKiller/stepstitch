@@ -47,7 +47,7 @@ from .fragility import compute_fragility_map, minimal_repro
 from .github_bridge.content import branch_name, regression_test_path
 from .integrations.base import DraftAdapter, build_trace_summary, export_preview
 from .links import LinkError, validate_link
-from .metrics import PROOF_FAILED_ORDER
+from .metrics import PROOF_FAILED_ORDER, parse_time
 from .metrics import headline as overview_headline
 from .metrics import leadership as overview_leadership
 from .metrics import needs_you as overview_needs_you
@@ -64,9 +64,10 @@ from .scrubber import (
     ScrubRejection,
     scrub_trace_payload,
 )
-from .shapes import STAGE_ORDER
+from .shapes import STAGE_ORDER, canonical_fingerprint
 from .shapes import board as shape_board
 from .shapes import cluster as cluster_shapes
+from .shapes import shape_id as shape_key
 from .verification.verdict import (
     ALL_VERDICTS,
     VERDICT_CONFIRMED_FIXED,
@@ -1780,54 +1781,150 @@ def create_stepstitch_router(
         today = _now().date()
         return [(today - timedelta(days=n)).isoformat() for n in range(span - 1, -1, -1)]
 
-    async def _annotate_times_and_links(by_trace: Dict[str, Dict[str, Any]]) -> None:
-        """Three more batched reads for the role pages, each optional on an older store: when
-        each reproduction was frozen, when a fix last failed its proof, and the links (the
-        newest per failure, and whether any says "claimed fixed" and since when). A read that
-        cannot be answered leaves its keys as the defaults (None / False)."""
-        def _iso(value: Any) -> Any:
-            return value.isoformat() if hasattr(value, "isoformat") else value
-
-        async def _read(query: str, params: tuple) -> List[Any]:
+    async def _read_by_ids(head: str, lead: tuple, ids: List[str], tail: str = "") -> List[Any]:
+        """``head`` + ``IN (<ids>)`` + ``tail``, in chunks of ``_IN_CHUNK`` ids, rows
+        concatenated. Reads exactly the ids asked for, with no row cap, so no row that
+        matters is ever left out. A store that predates the table or column reads as no rows."""
+        rows: List[Any] = []
+        for start in range(0, len(ids), _IN_CHUNK):
+            chunk = ids[start:start + _IN_CHUNK]
             try:
-                return await fetchall(query, params) or []
+                rows.extend(await fetchall(
+                    f"{head} IN ({','.join('?' for _ in chunk)}){tail}",
+                    lead + tuple(chunk)) or [])
             except Exception as exc:
                 if not is_older_schema(exc):
                     raise
                 logger.debug("stepstitch: optional read unavailable", exc_info=True)
                 return []
+        return rows
 
-        for row in await _read(
-                "SELECT trace_id, frozen_at FROM stepstitch_frozen_repros "
-                "ORDER BY frozen_at DESC LIMIT ?", (5000,)):
+    async def _annotate_times_and_links(by_trace: Dict[str, Dict[str, Any]]) -> None:
+        """More batched reads for the role pages, by the loaded trace ids, aggregated in SQL:
+        each shape's first confirmed verification, when its reproduction was frozen, when a
+        fix last failed its proof, and its links (the newest, and whether any says "claimed
+        fixed"). A read the store cannot answer leaves the defaults (None / False)."""
+        ids = list(by_trace)
+        if not ids:
+            return
+
+        def _later(old: Any, new: Any) -> bool:
+            a, b = parse_time(old), parse_time(new)
+            return b is not None and (a is None or b > a)
+
+        def _iso(value: Any) -> Any:
+            return value.isoformat() if hasattr(value, "isoformat") else value
+
+        for row in await _read_by_ids(
+                "SELECT trace_id, MIN(created_at) FROM stepstitch_verifications "
+                "WHERE verdict = ? AND trace_id", (VERDICT_CONFIRMED_FIXED,), ids,
+                " GROUP BY trace_id"):
             found, when = by_trace.get(row[0]), _iso(row[1])
-            # The newest freeze: the reproduction a person can act on now.
             if found is not None and when and (
-                    found["frozen_at"] is None or str(when) > str(found["frozen_at"])):
-                found["frozen_at"] = when
+                    found["first_confirmed_at"] is None
+                    or _later(when, found["first_confirmed_at"])):
+                found["first_confirmed_at"] = when
+        for row in await _read_by_ids(
+                "SELECT trace_id, MAX(frozen_at) FROM stepstitch_frozen_repros "
+                "WHERE trace_id", (), ids, " GROUP BY trace_id"):
+            found, when = by_trace.get(row[0]), _iso(row[1])
+            if found is not None and when and _later(found["frozen_at"], when):
+                found["frozen_at"] = when        # the newest freeze: what a person acts on
         failed = tuple(PROOF_FAILED_ORDER)
-        for row in await _read(
-                "SELECT trace_id, created_at FROM stepstitch_verifications WHERE verdict IN ("
-                + ",".join("?" for _ in failed) + ") ORDER BY created_at DESC LIMIT ?",
-                failed + (5000,)):
+        for row in await _read_by_ids(
+                "SELECT trace_id, MAX(created_at) FROM stepstitch_verifications WHERE verdict IN ("
+                + ",".join("?" for _ in failed) + ") AND trace_id", failed, ids,
+                " GROUP BY trace_id"):
             found, when = by_trace.get(row[0]), _iso(row[1])
-            if found is not None and when and (
-                    found["failed_proof_at"] is None
-                    or str(when) > str(found["failed_proof_at"])):
+            if found is not None and when and _later(found["failed_proof_at"], when):
                 found["failed_proof_at"] = when
-        for row in await _read(
+        for row in await _read_by_ids(
+                "SELECT DISTINCT trace_id FROM stepstitch_trace_links WHERE status = ? "
+                "AND trace_id", (CLAIMED_STATUS,), ids):
+            if row[0] in by_trace:
+                by_trace[row[0]]["claimed"] = True
+        newest: Dict[int, Any] = {}
+        for row in await _read_by_ids(
                 "SELECT trace_id, kind, label, url, status, updated_at "
-                "FROM stepstitch_trace_links ORDER BY updated_at DESC LIMIT ?", (5000,)):
-            found, when = by_trace.get(row[0]), _iso(row[5])
+                "FROM stepstitch_trace_links WHERE trace_id", (), ids):
+            found = by_trace.get(row[0])
             if found is None:
                 continue
-            if found["newest_link"] is None:      # newest first: the first one seen wins
+            when = _iso(row[5])
+            if id(found) not in newest or _later(newest[id(found)], when):
+                newest[id(found)] = when
                 found["newest_link"] = {"kind": row[1], "label": row[2], "url": row[3],
                                         "status": row[4]}
-            if row[4] == CLAIMED_STATUS:
-                found["claimed"] = True
-                if when and (found["claimed_at"] is None or str(when) < str(found["claimed_at"])):
-                    found["claimed_at"] = when
+
+    async def _leadership_inputs(app: Optional[str]) -> Any:
+        """The failures behind the leadership figures, read over the WHOLE store (three
+        aggregate reads, whatever ``limit`` the page used), and the oldest stored report.
+
+        One row per (failure, app): first and latest report, report count, first confirmed
+        verification. Failures are keyed by their shape id so the same failure under different
+        apps merges; with ``app`` only that app's rows are kept, so every count is that
+        app's own. A store that cannot answer gives no failures and no ``covered_since``."""
+        try:
+            traces = await fetchall(
+                "SELECT fingerprint, app_id, MIN(created_at), MAX(created_at), COUNT(*) "
+                "FROM stepstitch_traces WHERE fingerprint IS NOT NULL "
+                "GROUP BY fingerprint, app_id") or []
+            proofs = await fetchall(
+                "SELECT t.fingerprint, t.app_id, MIN(v.created_at) FROM stepstitch_verifications v "
+                "JOIN stepstitch_traces t ON t.id = v.trace_id "
+                "WHERE v.verdict = ? AND t.fingerprint IS NOT NULL "
+                "GROUP BY t.fingerprint, t.app_id", (VERDICT_CONFIRMED_FIXED,)) or []
+            oldest = await fetchall("SELECT MIN(created_at) FROM stepstitch_traces") or []
+        except Exception as exc:
+            if not is_older_schema(exc):
+                raise
+            logger.debug("stepstitch: leadership reads unavailable", exc_info=True)
+            return [], None
+        labels = await _read_app_labels()
+        key_of: Dict[str, Optional[str]] = {}
+
+        def _key(fp_text: Any) -> Optional[str]:
+            if fp_text not in key_of:
+                try:
+                    canon = canonical_fingerprint(_loads(fp_text))
+                    key_of[fp_text] = (None if all(v is None for v in canon.values())
+                                       else shape_key(canon))
+                except Exception:
+                    key_of[fp_text] = None
+            return key_of[fp_text]
+
+        def _iso(value: Any) -> Any:
+            return value.isoformat() if hasattr(value, "isoformat") else value
+
+        def _before(a: Any, b: Any) -> bool:
+            """a is a time and b is missing or later (times compared parsed, never as text)."""
+            ta, tb = parse_time(a), parse_time(b)
+            return ta is not None and (tb is None or ta < tb)
+
+        failures: Dict[str, Dict[str, Any]] = {}
+        for fp_text, app_id, first, last, count in traces:
+            key = _key(fp_text)
+            if key is None or (app is not None and app_id != app):
+                continue
+            f: Dict[str, Any] = failures.setdefault(key, {"first_seen": None, "last_seen": None,
+                                          "occurrences": 0, "first_confirmed_at": None,
+                                          "apps": []})
+            first, last = _iso(first), _iso(last)
+            if _before(first, f["first_seen"]):
+                f["first_seen"] = first
+            if _before(f["last_seen"], last):
+                f["last_seen"] = last
+            f["occurrences"] += int(count)
+            f["apps"].append({"id": app_id, "name": labels.name(app_id), "count": int(count)})
+        for fp_text, app_id, first in proofs:
+            key = _key(fp_text)
+            hit = failures.get(key) if key else None
+            if hit is None or (app is not None and app_id != app) or first is None:
+                continue
+            if _before(first := _iso(first), hit["first_confirmed_at"]):
+                hit["first_confirmed_at"] = first
+        covered = _iso(oldest[0][0]) if oldest and oldest[0] else None
+        return list(failures.values()), covered
 
     async def _annotate_for_needs_you(shapes: List[Dict[str, Any]]) -> None:
         """Add the fields the "Needs you" grouping reads to each shape (additive keys only).
@@ -1848,7 +1945,7 @@ def create_stepstitch_router(
                           "held_out_failed": False, "readiness_blocking": False,
                           "blocker": None, "confirmed_at": None, "first_confirmed_at": None,
                           "frozen_at": None, "failed_proof_at": None, "claimed": False,
-                          "claimed_at": None, "newest_link": None})
+                          "newest_link": None})
         by_trace: Dict[str, Dict[str, Any]] = {}
         for shape in shapes:
             for tid in shape["trace_ids"]:
@@ -1917,10 +2014,6 @@ def create_stepstitch_router(
                 if found is not None and when and (
                         found["confirmed_at"] is None or str(when) > str(found["confirmed_at"])):
                     found["confirmed_at"] = when
-                if found is not None and when and (
-                        found["first_confirmed_at"] is None
-                        or str(when) < str(found["first_confirmed_at"])):
-                    found["first_confirmed_at"] = when
         except Exception as exc:
             if not is_older_schema(exc):
                 raise
@@ -1935,8 +2028,8 @@ def create_stepstitch_router(
         cfg = await _repro_config()
         footsteps_of: Dict[str, Any] = {}
         ids = [s["representative_trace_id"] for s in pending]
-        for start in range(0, len(ids), 200):
-            chunk = ids[start:start + 200]
+        for start in range(0, len(ids), _IN_CHUNK):
+            chunk = ids[start:start + _IN_CHUNK]
             try:
                 rows = await fetchall(
                     "SELECT id, footsteps FROM stepstitch_traces WHERE id IN ("
@@ -1978,6 +2071,7 @@ def create_stepstitch_router(
             # the board and the overview so every number on the page agrees with the list.
             shapes = [s for s in shapes if any(a["id"] == app for a in s["apps"])]
         await _annotate_for_needs_you(shapes)
+        failures, covered_since = await _leadership_inputs(app)
         await _audit("stepstitch.shapes", _actor_id(admin), {"shapes": len(shapes)})
         return {"status": "ok", "stages": list(STAGE_ORDER), "shapes": shapes,
                 "board": shape_board(shapes),
@@ -1990,9 +2084,12 @@ def create_stepstitch_router(
                     # Additive: open failures grouped by next action, and the header line's
                     # three numbers. `now` comes from the same injectable clock as the axis.
                     "needs_you": overview_needs_you(shapes),
-                    "headline": overview_headline(shapes, now=_now()),
+                    "headline": overview_headline(
+                        shapes, now=_now(), failures=failures, covered_since=covered_since),
                     # Additive: time to a proven fix, claimed versus proven, counts by app.
-                    "leadership": overview_leadership(shapes, now=_now(), weeks=weeks),
+                    "leadership": overview_leadership(
+                        failures, now=_now(), weeks=weeks, covered_since=covered_since,
+                        app=app),
                 }}
 
     @router.get("/shapes/{shape_id}")
@@ -2103,6 +2200,9 @@ def _link_row(r: Any) -> Dict[str, Any]:
             "status": r[5], "created_by": r[6], "created_at": _t(r[7]),
             "updated_at": _t(r[8])}
 
+
+# Trace ids per ``IN (...)`` read: well under every database's bind-parameter limit.
+_IN_CHUNK = 200
 
 _LINK_COLUMNS = "id, trace_id, kind, label, url, status, created_by, created_at, updated_at"
 

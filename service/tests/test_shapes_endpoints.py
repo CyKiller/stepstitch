@@ -43,6 +43,7 @@ class _DB:
         self.frozen_at = {}       # trace id -> frozen_at
         # (trace_id, kind, label, url, status, updated_at)
         self.links = []
+        self.in_queries = []      # every page-level annotation read, for assertions
 
     async def execute(self, query, params=()):
         q = " ".join(query.split())
@@ -75,7 +76,7 @@ class _DB:
     async def fetchall(self, query, params=()):
         q = " ".join(query.split())
         if q.startswith("SELECT id, fingerprint, created_at FROM stepstitch_traces"):
-            rows = [self.traces[i] for i in reversed(self.order)]
+            rows = [self.traces[i] for i in reversed(self.order)][:params[-1]]
             return [(r["id"], r["fingerprint"], r["created_at"]) for r in rows]
         if q.startswith("SELECT id, app_id FROM stepstitch_traces"):
             return [(self.traces[i]["id"], self.traces[i]["app_id"])
@@ -90,15 +91,51 @@ class _DB:
             return [tuple(r) + (None,) * (5 - len(r)) for r in self.frozen]
         if q.startswith("SELECT trace_id FROM stepstitch_verifications WHERE held_out_result"):
             return [(t,) for t in self.held_out_failed]
-        if q.startswith("SELECT trace_id, frozen_at FROM stepstitch_frozen_repros"):
-            return [(t, w) for t, w in self.frozen_at.items()]
-        if q.startswith("SELECT trace_id, created_at FROM stepstitch_verifications "
+        # Whole-store aggregates for the leadership block (independent of the shape page).
+        if q.startswith("SELECT fingerprint, app_id, MIN(created_at), MAX(created_at), "
+                        "COUNT(*) FROM stepstitch_traces"):
+            groups = {}
+            for t in self.traces.values():
+                if t["fingerprint"] is not None:
+                    groups.setdefault((t["fingerprint"], t["app_id"]), []).append(t["created_at"])
+            return [(fp, app, min(c), max(c), len(c)) for (fp, app), c in groups.items()]
+        if q.startswith("SELECT t.fingerprint, t.app_id, MIN(v.created_at) FROM"):
+            groups = {}
+            for v in self.verifications:
+                t = self.traces.get(v["trace_id"])
+                if t and t["fingerprint"] is not None and v["verdict"] == params[0]:
+                    groups.setdefault((t["fingerprint"], t["app_id"]), []).append(v["created_at"])
+            return [(fp, app, min(c)) for (fp, app), c in groups.items()]
+        if q.startswith("SELECT MIN(created_at) FROM stepstitch_traces"):
+            times = [t["created_at"] for t in self.traces.values()]
+            return [(min(times) if times else None,)]
+        # Page-level annotations: always by the loaded trace ids, in chunks.
+        self.in_queries.append(q)
+        if q.startswith("SELECT trace_id, MIN(created_at) FROM stepstitch_verifications "
+                        "WHERE verdict = ? AND trace_id IN"):
+            found = {}
+            for v in self.verifications:
+                if v["verdict"] == params[0] and v["trace_id"] in params[1:]:
+                    found.setdefault(v["trace_id"], []).append(v["created_at"])
+            return [(t, min(c)) for t, c in found.items()]
+        if q.startswith("SELECT trace_id, MAX(created_at) FROM stepstitch_verifications "
                         "WHERE verdict IN"):
-            return [(v["trace_id"], v["created_at"]) for v in reversed(self.verifications)
-                    if v["verdict"] in params]
+            found = {}
+            for v in self.verifications:
+                if v["verdict"] in params[:3] and v["trace_id"] in params[3:]:
+                    found.setdefault(v["trace_id"], []).append(v["created_at"])
+            return [(t, max(c)) for t, c in found.items()]
+        if q.startswith("SELECT trace_id, MAX(frozen_at) FROM stepstitch_frozen_repros "
+                        "WHERE trace_id IN"):
+            return [(t, w) for t, w in self.frozen_at.items() if t in params]
+        if q.startswith("SELECT DISTINCT trace_id FROM stepstitch_trace_links "
+                        "WHERE status = ? AND trace_id IN"):
+            return [(t,) for t in {r[0] for r in self.links if r[4] == params[0]}
+                    if t in params[1:]]
         if q.startswith("SELECT trace_id, kind, label, url, status, updated_at FROM "
-                        "stepstitch_trace_links"):
-            return list(self.links)
+                        "stepstitch_trace_links WHERE trace_id IN"):
+            return [r for r in self.links if r[0] in params]
+        self.in_queries.pop()
         if q.startswith("SELECT trace_id, created_at FROM stepstitch_verifications"):
             return [(v["trace_id"], v["created_at"]) for v in reversed(self.verifications)
                     if v["verdict"] == params[0]]
@@ -450,8 +487,12 @@ def test_needs_you_reads_are_newest_first():
     client, _ = _build_reading(wrap)
     _ingest(client)
     client.get(f"{_PFX}/shapes")
-    frozen = [q for q in seen if "FROM stepstitch_frozen_repros" in q]
+    frozen = [q for q in seen if "FROM stepstitch_frozen_repros" in q
+              and "MAX(frozen_at)" not in q]
     assert frozen and all("ORDER BY frozen_at DESC LIMIT" in q for q in frozen)
+    # The freeze-time read is by trace id and aggregated: no cap that could drop a row.
+    times = [q for q in seen if "MAX(frozen_at)" in q]
+    assert times and all("LIMIT" not in q and "GROUP BY trace_id" in q for q in times)
     failed = [q for q in seen if "WHERE held_out_result" in q]
     assert failed and all("LIMIT" not in q for q in failed)
 
@@ -510,6 +551,10 @@ def test_corrupt_labels_and_a_store_without_the_app_read_do_not_break_shapes():
 
 # --- role-page metrics: time to a proven fix, claimed versus proven, counts by app -----------
 
+NOW = datetime(2026, 11, 30, 12, 0, tzinfo=timezone.utc)
+OLD = "2026-10-01T00:00:00+00:00"        # a store that has been collecting since October
+
+
 def _at(db, tid, iso):
     db.traces[tid]["created_at"] = iso
 
@@ -520,46 +565,102 @@ def _prove(client, db, tid, iso):
     db.verifications[-1]["created_at"] = iso
 
 
-def _overview(client):
-    return client.get(f"{_PFX}/shapes").json()["overview"]
+def _overview(client, **params):
+    return client.get(f"{_PFX}/shapes", params=params).json()["overview"]
+
+
+def _routes(n):
+    return [dict(route=f"/r{i}", status=500 + i, selector=f"[data-testid=b{i}]")
+            for i in range(n)]
 
 
 def test_overview_gains_leadership_and_headline_numbers_additively():
-    now = datetime(2026, 11, 30, 12, 0, tzinfo=timezone.utc)
-    client, db = _build(clock=lambda: now)
+    client, db = _build(clock=lambda: NOW)
     tid = _ingest(client, app_id="web")
     _at(db, tid, "2026-11-28T00:00:00+00:00")
+    db.traces[_ingest(client, route="/old")]["created_at"] = OLD
     _prove(client, db, tid, "2026-11-28T06:00:00+00:00")
     ov = _overview(client)
     assert ov["headline"]["median_report_to_proven_hours"] == 6.0
-    assert ov["headline"]["claimed_unproven"] == 0
+    assert ov["headline"]["proven_first_7d"] == 1 and ov["headline"]["claimed_unproven"] == 0
     lead = ov["leadership"]
-    assert len(lead["weeks"]) == 8 and lead["weeks"][-1]["start"] == "2026-11-30"
-    assert lead["weeks"][-2] == {"start": "2026-11-23", "proven": 1, "claimed": 0}
+    assert len(lead["weeks"]) == 8 and lead["weeks"][-1] == {"start": "2026-11-30", "proven": 0}
+    assert lead["weeks"][-2] == {"start": "2026-11-23", "proven": 1}
+    assert lead["covered_since"] == OLD and lead["app"] is None
     assert lead["median_report_to_proven_hours"] == 6.0
     assert lead["previous_median_report_to_proven_hours"] is None
     assert lead["reports_fixed"] == 1 and lead["came_back"] == 0
-    assert lead["by_app"] == [{"id": "web", "name": "web", "open": 0, "proven": 1}]
+    assert {a["id"]: (a["open"], a["proven"]) for a in lead["by_app"]} == {
+        "web": (0, 1), "a": (1, 0)}
+
+
+def test_leadership_comes_from_the_whole_store_not_the_page_of_newest_traces():
+    client, db = _build(clock=lambda: NOW)
+    tids = [_ingest(client, **kw) for kw in _routes(6)]
+    for i, tid in enumerate(tids):
+        _at(db, tid, f"2026-11-1{i}T00:00:00+00:00")
+        _prove(client, db, tid, f"2026-11-1{i}T04:00:00+00:00")
+    db.traces[_ingest(client, route="/oldest")]["created_at"] = OLD
+    body = client.get(f"{_PFX}/shapes", params={"limit": 2, "weeks": 4}).json()
+    assert len(body["shapes"]) == 2                         # the page is two traces long
+    lead = body["overview"]["leadership"]
+    assert lead["reports_fixed"] == 6                        # the window is not
+    assert sum(w["proven"] for w in lead["weeks"]) == 6
+    assert lead["median_report_to_proven_hours"] == 4.0
+
+
+def test_a_store_that_starts_mid_window_says_so_with_nulls():
+    client, db = _build(clock=lambda: NOW)
+    tid = _ingest(client)
+    _at(db, tid, "2026-11-20T00:00:00+00:00")
+    _prove(client, db, tid, "2026-11-28T00:00:00+00:00")
+    lead = _overview(client, weeks=4)["leadership"]
+    assert lead["covered_since"] == "2026-11-20T00:00:00+00:00"
+    assert [w["proven"] for w in lead["weeks"]] == [None, None, 1, 0]
+    assert lead["median_report_to_proven_hours"] is None
+    assert lead["previous_median_report_to_proven_hours"] is None
+    assert lead["reports_fixed"] is None and lead["came_back"] is None
+
+
+def test_leadership_for_one_app_counts_only_that_apps_reports():
+    client, db = _build(clock=lambda: NOW)
+    web = _ingest(client, app_id="web")
+    mobile = _ingest(client, app_id="mobile")           # the same failure, another app
+    base = _ingest(client, route="/old", app_id="web")
+    _at(db, base, OLD)
+    _at(db, web, "2026-11-28T00:00:00+00:00")
+    _at(db, mobile, "2026-11-27T00:00:00+00:00")
+    _prove(client, db, mobile, "2026-11-27T05:00:00+00:00")
+    everyone = _overview(client)["leadership"]
+    assert everyone["app"] is None and everyone["reports_fixed"] == 2
+    only_web = _overview(client, app="web")["leadership"]
+    assert only_web["app"] == "web" and only_web["reports_fixed"] is not None
+    assert only_web["reports_fixed"] == 0 and only_web["median_report_to_proven_hours"] is None
+    assert [a["id"] for a in only_web["by_app"]] == ["web"]
+    only_mobile = _overview(client, app="mobile")["leadership"]
+    assert only_mobile["reports_fixed"] == 1
+    assert only_mobile["median_report_to_proven_hours"] == 5.0
 
 
 def test_weeks_query_selects_the_window_and_is_bounded():
     client, _ = _build()
-    assert len(client.get(f"{_PFX}/shapes", params={"weeks": 3}).json()
-               ["overview"]["leadership"]["weeks"]) == 3
+    assert len(_overview(client, weeks=3)["leadership"]["weeks"]) == 3
     assert client.get(f"{_PFX}/shapes", params={"weeks": 0}).status_code == 422
     assert client.get(f"{_PFX}/shapes", params={"weeks": 27}).status_code == 422
 
 
 def test_an_empty_store_gives_nulls_and_empties_not_zeros():
     ov = _overview(_build()[0])
+    lead = ov["leadership"]
     assert ov["headline"]["median_report_to_proven_hours"] is None
-    assert ov["leadership"]["by_app"] == [] and ov["leadership"]["reports_fixed"] == 0
-    assert ov["leadership"]["median_report_to_proven_hours"] is None
+    assert ov["headline"]["proven_first_7d"] is None
+    assert lead["covered_since"] is None and lead["by_app"] == []
+    assert lead["reports_fixed"] is None and lead["median_report_to_proven_hours"] is None
+    assert all(w["proven"] is None for w in lead["weeks"])
 
 
 def test_claimed_link_counts_until_proven_and_newest_link_is_reported():
-    now = datetime(2026, 11, 30, 12, 0, tzinfo=timezone.utc)
-    client, db = _build(clock=lambda: now)
+    client, db = _build(clock=lambda: NOW)
     claimed = _ingest(client)
     plain = _ingest(client, route="/checkout", status=422, selector="[data-testid=apply-promo]")
     db.links = [
@@ -577,7 +678,7 @@ def test_claimed_link_counts_until_proven_and_newest_link_is_reported():
         "status": "claimed_fixed"}
     assert items[shapes[plain]]["newest_link"] is None
     assert items[shapes[claimed]]["apps"] == [{"id": "a", "name": "a", "count": 1}]
-    assert ov["leadership"]["weeks"][-2]["claimed"] == 1
+    assert "claimed" not in ov["leadership"]["weeks"][0]
     _prove(client, db, claimed, "2026-11-30T00:00:00+00:00")
     assert _overview(client)["headline"]["claimed_unproven"] == 0
 
@@ -600,11 +701,34 @@ def test_waiting_since_comes_from_the_freeze_the_failed_proof_or_the_first_repor
     assert groups["waiting_first_run"][0]["waiting_since"] == "2026-11-20T00:00:00+00:00"
 
 
+def test_page_annotations_read_by_trace_id_in_chunks_with_no_global_cap(monkeypatch):
+    from stepstitch_service import router as router_module
+    monkeypatch.setattr(router_module, "_IN_CHUNK", 2)
+    client, db = _build(clock=lambda: NOW)
+    tids = [_ingest(client, **kw) for kw in _routes(7)]
+    for i, tid in enumerate(tids):
+        _at(db, tid, f"2026-11-0{i + 1}T00:00:00+00:00")
+    db.frozen = [(t, "reproduced", 5, 5) for t in tids]
+    db.frozen_at = {t: f"2026-11-1{i}T00:00:00+00:00" for i, t in enumerate(tids)}
+    db.links = [(t, "ticket", f"T-{i}", f"https://t.example/{i}", "claimed_fixed",
+                 f"2026-11-2{i}T00:00:00+00:00") for i, t in enumerate(tids)]
+    ov = _overview(client)
+    items = [i for g in ov["needs_you"] for i in g["items"]]
+    assert len(items) == 7
+    assert ov["headline"]["claimed_unproven"] == 7
+    assert sorted(i["newest_link"]["label"] for i in items) == [f"T-{i}" for i in range(7)]
+    assert sorted(i["waiting_since"] for i in items) == [
+        f"2026-11-1{i}T00:00:00+00:00" for i in range(7)]
+    assert db.in_queries and all("LIMIT" not in q for q in db.in_queries)
+    assert all(len([p for p in q.split("IN (")[-1].split(")")[0].split(",")]) <= 2
+               for q in db.in_queries)
+
+
 def test_a_store_without_links_or_freeze_times_still_serves_the_overview():
     def wrap(real):
         async def older(query, params=()):
             q = " ".join(query.split())
-            if "stepstitch_trace_links" in q or "SELECT trace_id, frozen_at" in q:
+            if "stepstitch_trace_links" in q or "MAX(frozen_at)" in q:
                 raise RuntimeError("no such table: stepstitch_trace_links")
             return await real(query, params)
         return older
