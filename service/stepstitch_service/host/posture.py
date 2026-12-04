@@ -19,6 +19,8 @@ SERVICE_DISTRIBUTION = "stepstitch-service"
 REFUSAL_WINDOW_DAYS = 7
 # How many of the newest reports are read to find the newest SDK version. Cheap on purpose.
 SDK_SCAN_LIMIT = 5
+# The version is shown as plain text on the Security page; a reporter chose the string.
+SDK_VERSION_MAX = 40
 
 
 def _iso(value: Any) -> Any:
@@ -32,8 +34,10 @@ def _sdk_version(rows: Any) -> Optional[str]:
         except ValueError:
             continue
         version = parsed.get("sdk_version") if isinstance(parsed, dict) else None
-        if isinstance(version, str) and version.strip():
-            return version.strip()
+        if isinstance(version, str):
+            text = "".join(ch for ch in version if ch.isprintable()).strip()
+            if text:
+                return text[:SDK_VERSION_MAX]
     return None
 
 
@@ -45,8 +49,12 @@ async def posture(
     retention_days: int,
     purge_interval_hours: Optional[float] = None,
     now: Optional[datetime] = None,
+    count_scrub_refusals: bool = True,
 ) -> Dict[str, Any]:
-    """The Security page's facts. ``now`` is injectable so a test controls the 7-day window."""
+    """The Security page's facts. ``now`` is injectable so a test controls the 7-day window.
+
+    ``count_scrub_refusals`` is False when the host has no durable audit sink: refusals are
+    then never written to the table, and a count of 0 would be a number it cannot back."""
     clock = now or datetime.now(timezone.utc)
     out: Dict[str, Any] = {"profile": profile, "retention_days": retention_days}
     if purge_interval_hours is not None:
@@ -56,10 +64,11 @@ async def posture(
     if newest and newest[0] is not None:
         out["last_report_at"] = _iso(newest[0])
 
-    refusals = await fetchone(
-        "SELECT count(*) FROM stepstitch_audit WHERE action = ? AND created_at >= ?",
-        ("stepstitch.scrub_reject", clock - timedelta(days=REFUSAL_WINDOW_DAYS)))
-    out["scrub_refusals_7d"] = int(refusals[0]) if refusals else 0
+    if count_scrub_refusals:
+        refusals = await fetchone(
+            "SELECT count(*) FROM stepstitch_audit WHERE action = ? AND created_at >= ?",
+            ("stepstitch.scrub_reject", clock - timedelta(days=REFUSAL_WINDOW_DAYS)))
+        out["scrub_refusals_7d"] = int(refusals[0]) if refusals else 0
 
     try:
         out["service_version"] = metadata.version(SERVICE_DISTRIBUTION)

@@ -252,7 +252,7 @@ reported in an `X-StepStitch-Egress` header, so a signature is never broken. Pro
 | `POST /session/{id}/financial-services-export-preview` | named financial-services support draft pack (sends nothing) | ✅ agent-safe (draft) | `stepstitch.financial_services_export_preview` |
 | `GET /session/{id}` | read one raw trace (carries `explanation`; includes `replayability`) | admin-only | `stepstitch.read` |
 | `GET /correlation/{id}/summary` | reverse-lookup sanitized summary from `stepstitch:<trace_id>` | admin-only | `stepstitch.by_correlation` |
-| `GET /audit` | governance read of the durable audit trail | admin-only | `stepstitch.audit_read` |
+| `GET /audit` | governance read of the durable audit trail, newest first; `?before=<cursor>` continues from a page's `next` (an opaque cursor; `next` is null at the end; a malformed cursor is a 400) | admin-only | `stepstitch.audit_read` |
 | `GET /session/{id}/verifications` | verification history for a trace | admin-only | `stepstitch.verifications` |
 | `GET /corpus` | regression corpus (reproduced failures by verdict) | admin-only | `stepstitch.corpus` |
 | `POST /session/{id}/verify` | CI reports the repro outcome; StepStitch derives + stores the verdict, refereed (`repro_mismatch` / `tests_modified` / `unverified_template` are never a fix — see docs/integrations/verified-fix.md) | admin-only | `stepstitch.verify` |

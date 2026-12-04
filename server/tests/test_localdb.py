@@ -17,7 +17,7 @@ from server.audit import make_db_audit
 from server.auth import build_auth
 from server.host import build_app
 from server.localdb import build_local_db_callables, connect_local, local_path_from_dsn
-from server.tests.storage_suite import storage_roundtrip
+from server.tests.storage_suite import storage_new_sql, storage_roundtrip
 
 ADMIN = "admin-secret"
 INGEST = "ingest-secret"
@@ -40,6 +40,15 @@ def test_local_store_passes_the_shared_storage_suite(tmp_path):
     try:
         execute, fetchone, fetchall = build_local_db_callables(conn)
         asyncio.run(storage_roundtrip(execute, fetchone, fetchall))
+    finally:
+        conn.close()
+
+
+def test_local_store_passes_the_new_sql_cases(tmp_path):
+    conn = connect_local(tmp_path / "local.db")
+    try:
+        execute, fetchone, fetchall = build_local_db_callables(conn)
+        asyncio.run(storage_new_sql(execute, fetchone, fetchall))
     finally:
         conn.close()
 
