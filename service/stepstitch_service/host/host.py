@@ -54,6 +54,7 @@ from .auth import _bearer
 from .demo import dashboard_csp, render_dashboard
 from .metrics import Metrics
 from .posture import posture as build_posture
+from .setup_state import AUDIT_SCAN_LIMIT
 
 _SERVICE_PREFIX = "/api/stepstitch/v1"
 # Signed artifacts: editing one breaks its signature, so the egress guard reports on them
@@ -306,6 +307,9 @@ def build_app(
     ``record_writers`` enable the optional governed direct-write; ``audit`` is the audit
     sink (defaults to logging — a deployment should pass a durable store)."""
 
+    # Whether the caller gave a durable audit sink. Without one the default below only logs,
+    # so the audit table never receives scrub refusals and the posture must not count them.
+    audit_is_durable = audit is not None
     if audit is None:
         async def audit(action: str, actor: str, detail: dict) -> None:
             # Default: audit to logs. PRODUCTION: pass a durable sink (server/audit.py)
@@ -621,7 +625,8 @@ def build_app(
         # The Security page's facts. Admin-gated; keys the host cannot back are absent.
         return await build_posture(
             fetchone=fetchone, fetchall=fetchall, profile=profile,
-            retention_days=retention_days, purge_interval_hours=purge_interval_hours)
+            retention_days=retention_days, purge_interval_hours=purge_interval_hours,
+            count_scrub_refusals=audit_is_durable)
 
     # --- Scrub-policy editor (operator config; only ever TIGHTENS the base profile) ---
     @app.get("/admin/config/scrub")
@@ -1339,21 +1344,25 @@ def build_app(
     @app.get("/admin/agents")
     async def get_agents(admin: Any = Depends(require_admin)) -> dict:
         agents = await list_agents(fetchall)
-        # One batched read for every agent's last use: a single UNION ALL statement, one
-        # MAX per agent over the access rows whose detail names it. Exact (no scan cap),
-        # and agent ids are host-generated, so the LIKE pattern carries no user input.
+        # ONE bounded read for every agent's last use: the newest AUDIT_SCAN_LIMIT
+        # ``stepstitch.agent_access`` rows (the same window the setup checklist uses), the
+        # agent id read from each row's JSON detail. An agent whose last use is older than
+        # that window shows null, which means "not seen in the recent window".
+        wanted = {str(a["id"]) for a in agents}
         last: dict = {}
-        if agents:
-            one = ("SELECT ?, MAX(created_at) FROM stepstitch_audit "
-                   "WHERE action = ? AND detail LIKE ?")
-            params: list = []
-            for a in agents:
-                params += [str(a["id"]), "stepstitch.agent_access",
-                           '%"agent_id": ' + json.dumps(str(a["id"])) + "%"]
-            rows = await fetchall(" UNION ALL ".join([one] * len(agents)), tuple(params))
-            for aid, when in rows or []:
-                if when is not None:
-                    last[str(aid)] = when.isoformat() if hasattr(when, "isoformat") else when
+        if wanted:
+            rows = await fetchall(
+                "SELECT detail, created_at FROM stepstitch_audit WHERE action = ? "
+                f"ORDER BY created_at DESC LIMIT {AUDIT_SCAN_LIMIT}",
+                ("stepstitch.agent_access",))
+            for detail, when in rows or []:
+                try:
+                    parsed = json.loads(detail) if isinstance(detail, str) else (detail or {})
+                except ValueError:
+                    continue
+                aid = str(parsed.get("agent_id")) if isinstance(parsed, dict) else None
+                if aid in wanted and aid not in last:   # newest first: the first hit wins
+                    last[aid] = when.isoformat() if hasattr(when, "isoformat") else when
         for a in agents:
             a["last_used"] = last.get(str(a["id"]))
         return {"status": "ok", "agents": agents}
