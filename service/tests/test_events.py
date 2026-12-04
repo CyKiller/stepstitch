@@ -19,6 +19,7 @@ from stepstitch_service.events import (
     decode_cursor,
     encode_cursor,
 )
+from stepstitch_service.host.audit import make_db_audit
 from stepstitch_service.host.localdb import build_local_db_callables, connect_local
 from stepstitch_service.report_status import as_utc
 
@@ -34,7 +35,7 @@ class Store:
         router = create_stepstitch_router(
             get_user_id=lambda: "user-1", require_admin=lambda: {"user_id": "admin-1"},
             execute=execute, fetchone=fetchone, fetchall=fetchall,
-            generate_playwright_test=generate_playwright_test)
+            audit=make_db_audit(execute), generate_playwright_test=generate_playwright_test)
         app = FastAPI()
         app.include_router(router, prefix="/api")
         self.client = TestClient(app)
@@ -228,3 +229,81 @@ def test_the_cursor_round_trips_an_awkward_id():
     assert decode_cursor(encode_cursor(at, "link.updated:a|b=c")) == (at, "link.updated:a|b=c")
 
 
+
+
+def _paged(store, limit):
+    ids, cursor = [], None
+    for _ in range(500):
+        params = {"limit": limit, **({"after": cursor} if cursor else {})}
+        body = store.get(**params).json()
+        if not body["events"]:
+            return ids
+        ids += [e["id"] for e in body["events"]]
+        cursor = body["next"]
+    raise AssertionError("paging did not end")
+
+
+def test_same_instant_rows_of_one_source_are_not_lost_when_paging_at_limit_one(store):
+    same = "2026-12-03T09:00:00+00:00"
+    store.trace("t1", "2026-12-03T08:00:00+00:00")
+    store.verification("a", "t1", "confirmed_fixed", same)
+    store.verification("b", "t1", "not_fixed", same)
+    store.link("x", "t1", "claimed_fixed", same)
+    store.link("y", "t1", "claimed_fixed", same)
+    whole = [e["id"] for e in store.get(limit=200).json()["events"]]
+    assert len(whole) == 7
+    assert _paged(store, 1) == whole
+
+
+def test_paging_at_any_limit_equals_one_page_under_heavy_timestamp_collisions(store):
+    import random
+    rng = random.Random(20261203)
+    stamps = [f"2026-12-03T09:00:0{n}+00:00" for n in range(4)]
+    verdicts = ["confirmed_fixed", "not_fixed", "held_out_failed", "tests_modified",
+                "repro_mismatch", "reproduced_unfixed"]
+    statuses = ["open", "claimed_fixed", "closed"]
+    for n in range(10):
+        store.trace(f"t{n:02d}", rng.choice(stamps))
+    for n in range(10):
+        if rng.random() < 0.8:
+            store.frozen(f"t{n:02d}", rng.choice(stamps))
+    for n in range(14):
+        store.verification(f"v{n:02d}", f"t{rng.randrange(10):02d}",
+                           rng.choice(verdicts), rng.choice(stamps))
+    for n in range(14):
+        store.link(f"l{n:02d}", f"t{rng.randrange(10):02d}", rng.choice(statuses),
+                   rng.choice(stamps))
+    whole = [e["id"] for e in store.get(limit=200).json()["events"]]
+    assert len(whole) == len(set(whole)) > 30
+    for limit in range(1, 8):
+        assert _paged(store, limit) == whole, limit
+
+
+def test_a_cursor_at_the_start_of_time_is_a_plain_400(store):
+    year_one = base64.urlsafe_b64encode(b"0001-01-01T00:00:00+00:00|report.received:x").decode()
+    r = store.get(after=year_one)
+    assert r.status_code == 400
+
+
+def test_a_reproduced_red_without_run_counts_still_emits_the_event(store):
+    for tid in ("a", "b"):
+        store.trace(tid, "2026-12-03T09:00:00+00:00")
+    store.frozen("a", "2026-12-03T09:01:00+00:00", red="reproduced")   # red_runs, red_failures NULL
+    store.frozen("b", "2026-12-03T09:01:00+00:00", red=None)
+    got = [e["trace_id"] for e in store.get().json()["events"]
+           if e["type"] == "test.failed_as_reported"]
+    assert got == ["a"]
+    row = store.conn.execute(
+        "SELECT * FROM stepstitch_frozen_repros WHERE trace_id = 'a'").fetchone()
+    assert None in row      # the unwritten referee columns really are NULL
+
+
+def test_every_feed_read_is_audited_without_text(store):
+    store.trace("t1", "2026-12-03T09:00:00+00:00")
+    cursor = store.get().json()["next"]
+    store.get(after=cursor)
+    rows = store.conn.execute(
+        "SELECT action, detail FROM stepstitch_audit WHERE action = 'stepstitch.events_read' "
+        "ORDER BY created_at").fetchall()
+    details = [json.loads(r[1]) for r in rows]
+    assert details == [{"after": False, "count": 1}, {"after": True, "count": 0}]

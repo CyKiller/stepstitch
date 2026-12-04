@@ -68,6 +68,11 @@ def decode_cursor(cursor: str) -> Order:
     except (binascii.Error, UnicodeError, ValueError):
         at = None
         event_id = ""
+    if at is not None:
+        try:
+            at - timedelta(seconds=1)     # the read bound is one second early; refuse a time
+        except OverflowError:             # too close to the start of time to subtract from
+            at = None
     if at is None or not event_id:
         raise CursorError("after is not a cursor this feed gave out")
     return at, event_id
@@ -159,7 +164,14 @@ async def _read_source(fetchall: FetchAll, source: Tuple[Any, ...], after: Optio
     sql += f" ORDER BY {time_col} ASC, {id_col} ASC LIMIT ? OFFSET ?"
     kept: List[Dict[str, Any]] = []
     offset = 0
-    while len(kept) < limit:
+    # Once ``limit`` events are kept, keep reading only while rows share the last kept
+    # event's time: a source is never cut inside a same-time run, so what it leaves out is
+    # strictly later than everything it supplies, whatever order the database breaks ties in.
+    # (Otherwise a deferred row could sort before an event already returned and be skipped
+    # by every later page.)
+    run_end: Optional[Order] = None
+    done = False
+    while not done:
         try:
             rows = list(await fetchall(sql, tuple(params) + (limit, offset)) or [])
         except Exception as exc:
@@ -168,8 +180,18 @@ async def _read_source(fetchall: FetchAll, source: Tuple[Any, ...], after: Optio
             return kept     # a store that predates this table or column has none of it
         for row in rows:
             for event in mapper(row):
-                if after is None or _order(event) > after:
-                    kept.append(event)
+                order = _order(event)
+                if after is not None and order <= after:
+                    continue
+                if len(kept) >= limit:
+                    if run_end is None:
+                        run_end = max(_order(e) for e in kept)
+                    if order[0] != run_end[0]:
+                        done = True
+                        break
+                kept.append(event)
+            if done:
+                break
         if len(rows) < limit:
             break
         offset += limit
