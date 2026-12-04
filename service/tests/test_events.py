@@ -1,0 +1,230 @@
+"""The events feed: what changed, for tools that poll.
+
+Runs the real router over a real SQLite store so the SQL itself is exercised. How an agent
+token reaches the route (scope table, outbound guard) is proved against the real host in
+``server/tests/test_events_host.py``.
+"""
+import base64
+import json
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from stepstitch_service import create_stepstitch_router, generate_playwright_test
+from stepstitch_service.events import (
+    EVENT_TYPES,
+    STAGE_OF,
+    CursorError,
+    decode_cursor,
+    encode_cursor,
+)
+from stepstitch_service.host.localdb import build_local_db_callables, connect_local
+from stepstitch_service.report_status import as_utc
+
+_PFX = "/api/stepstitch/v1"
+BASE_KEYS = {"id", "type", "at", "trace_id", "app_id", "stage"}
+LINK_KEYS = BASE_KEYS | {"link_id", "status"}
+
+
+class Store:
+    def __init__(self, tmp_path):
+        self.conn = connect_local(tmp_path / "events.db")
+        execute, fetchone, fetchall = build_local_db_callables(self.conn)
+        router = create_stepstitch_router(
+            get_user_id=lambda: "user-1", require_admin=lambda: {"user_id": "admin-1"},
+            execute=execute, fetchone=fetchone, fetchall=fetchall,
+            generate_playwright_test=generate_playwright_test)
+        app = FastAPI()
+        app.include_router(router, prefix="/api")
+        self.client = TestClient(app)
+
+    def trace(self, tid, at, app="web"):
+        self.conn.execute(
+            "INSERT INTO stepstitch_traces (id, app_id, user_id, footsteps, trace_metadata, "
+            "created_at) VALUES (?, ?, 'u', '[]', '{}', ?)", (tid, app, at))
+
+    def frozen(self, tid, at, red="reproduced"):
+        self.conn.execute(
+            "INSERT INTO stepstitch_frozen_repros (trace_id, script, sha256, red_verdict, "
+            "frozen_at) VALUES (?, 's', 'h', ?, ?)", (tid, red, at))
+
+    def verification(self, vid, tid, verdict, at):
+        self.conn.execute(
+            "INSERT INTO stepstitch_verifications (id, trace_id, pre_passed, post_passed, "
+            "verdict, evidence_grade, created_at) VALUES (?, ?, 0, 0, ?, 'asserted', ?)",
+            (vid, tid, verdict, at))
+
+    def link(self, lid, tid, status, at, label="SECRET label", url="https://x.example.com/9"):
+        self.conn.execute(
+            "INSERT INTO stepstitch_trace_links (id, trace_id, kind, label, url, status, "
+            "created_by, created_at, updated_at) VALUES (?, ?, 'ticket', ?, ?, ?, 'a', ?, ?)",
+            (lid, tid, label, url, status, at, at))
+
+    def get(self, **params):
+        return self.client.get(f"{_PFX}/events", params=params)
+
+
+@pytest.fixture
+def store(tmp_path):
+    s = Store(tmp_path)
+    yield s
+    s.conn.close()
+
+
+def _seed_all_types(s):
+    s.trace("t1", "2026-12-03T09:00:00+00:00")
+    s.frozen("t1", "2026-12-03T09:01:00+00:00")
+    s.link("l1", "t1", "claimed_fixed", "2026-12-03T09:02:00+00:00")
+    s.verification("v1", "t1", "confirmed_fixed", "2026-12-03T09:03:00+00:00")
+    s.verification("v2", "t1", "not_fixed", "2026-12-03T09:04:00+00:00")
+
+
+def test_events_come_in_time_order_with_a_stable_cursor(store):
+    store.trace("t2", "2026-12-03T09:05:00+00:00")
+    _seed_all_types(store)
+    body = store.get().json()
+    assert [e["type"] for e in body["events"]] == [
+        "report.received", "test.failed_as_reported", "fix.claimed", "link.updated",
+        "fix.verified", "fix.failed_proof", "report.received"]
+    assert [e["at"] for e in body["events"]] == sorted(e["at"] for e in body["events"])
+    assert store.get().json() == body                      # reading does not move anything
+    assert decode_cursor(body["next"]) == (as_utc("2026-12-03T09:05:00+00:00"),
+                                           "report.received:t2")
+    assert store.get(after=body["next"]).json() == {"events": [], "next": None}
+
+
+def test_a_second_page_continues_without_repeats(store):
+    for n in range(7):
+        store.trace(f"t{n}", f"2026-12-03T09:0{n}:00+00:00")
+    seen, cursor = [], None
+    for _ in range(10):
+        params = {"limit": 3, **({"after": cursor} if cursor else {})}
+        body = store.get(**params).json()
+        if not body["events"]:
+            break
+        seen += [e["id"] for e in body["events"]]
+        cursor = body["next"]
+    assert seen == [f"report.received:t{n}" for n in range(7)]
+
+
+def test_two_events_in_the_same_second_are_both_returned_once(store):
+    same = "2026-12-03T09:00:00+00:00"
+    store.trace("a", same)
+    store.trace("b", same)
+    store.trace("c", same)
+    first = store.get(limit=1).json()
+    second = store.get(limit=1, after=first["next"]).json()
+    third = store.get(limit=5, after=second["next"]).json()
+    ids = [e["id"] for page in (first, second, third) for e in page["events"]]
+    assert ids == ["report.received:a", "report.received:b", "report.received:c"]
+
+
+def test_stored_timestamps_in_mixed_text_forms_still_order_and_resume(store):
+    store.trace("a", "2026-12-03T09:00:00")                  # no offset, no fraction
+    store.trace("b", "2026-12-03T09:00:00.500000+00:00")
+    store.trace("c", "2026-12-03T09:00:01+00:00")
+    first = store.get(limit=2).json()
+    rest = store.get(after=first["next"]).json()
+    ids = [e["id"] for e in first["events"] + rest["events"]]
+    assert ids == ["report.received:a", "report.received:b", "report.received:c"]
+
+
+def test_a_cursor_for_purged_rows_resumes_at_the_next_event(store):
+    for n in range(4):
+        store.trace(f"t{n}", f"2026-12-03T09:0{n}:00+00:00")
+    cursor = store.get(limit=2).json()["next"]              # points at t1
+    store.conn.execute("DELETE FROM stepstitch_traces WHERE id IN ('t0', 't1')")
+    body = store.get(after=cursor).json()
+    assert [e["id"] for e in body["events"]] == ["report.received:t2", "report.received:t3"]
+
+
+@pytest.mark.parametrize("cursor", [
+    "not-a-cursor", "!!!", "%%%%", base64.urlsafe_b64encode(b"no-separator").decode(),
+    base64.urlsafe_b64encode(b"not a time|x").decode(),
+    base64.urlsafe_b64encode(b"2026-12-03T09:00:00+00:00|").decode(),
+    base64.urlsafe_b64encode(b"\xff\xfe|\xff").decode()])
+def test_a_garbage_cursor_is_a_plain_400(store, cursor):
+    r = store.get(after=cursor)
+    assert r.status_code == 400
+    assert r.json()["detail"] == "after is not a cursor this feed gave out"
+    with pytest.raises(CursorError):
+        decode_cursor(cursor)
+
+
+def test_the_limit_is_bounded(store):
+    assert store.get(limit=0).status_code == 422
+    assert store.get(limit=201).status_code == 422
+    assert store.get(limit=200).status_code == 200
+
+
+def test_events_carry_no_report_text(store):
+    _seed_all_types(store)
+    store.verification("v3", "t1", "tests_modified", "2026-12-03T09:05:00+00:00")
+    store.link("l2", "t1", "open", "2026-12-03T09:06:00+00:00")
+    events = store.get().json()["events"]
+    assert {e["type"] for e in events} == set(EVENT_TYPES)
+    for e in events:
+        assert set(e) == (LINK_KEYS if e["type"] in ("link.updated", "fix.claimed")
+                          else BASE_KEYS), e
+        assert e["stage"] == STAGE_OF[e["type"]]
+        assert e["app_id"] == "web" and e["trace_id"] == "t1"
+    assert "SECRET" not in json.dumps(events) and "x.example.com" not in json.dumps(events)
+    assert {e["status"] for e in events if "status" in e} == {"claimed_fixed", "open"}
+
+
+def test_fix_claimed_comes_from_a_claimed_link(store):
+    store.trace("t1", "2026-12-03T09:00:00+00:00")
+    store.link("open1", "t1", "open", "2026-12-03T09:01:00+00:00")
+    store.link("done1", "t1", "claimed_fixed", "2026-12-03T09:02:00+00:00")
+    store.link("shut1", "t1", "closed", "2026-12-03T09:03:00+00:00")
+    claimed = [e for e in store.get().json()["events"] if e["type"] == "fix.claimed"]
+    assert [(e["id"], e["link_id"], e["status"]) for e in claimed] == [
+        ("fix.claimed:done1", "done1", "claimed_fixed")]
+
+
+def test_failed_proof_events_cover_held_out_failed_tests_modified_and_not_fixed(store):
+    store.trace("t1", "2026-12-03T09:00:00+00:00")
+    for n, verdict in enumerate(["held_out_failed", "tests_modified", "not_fixed",
+                                 "confirmed_fixed", "repro_mismatch", "not_reproduced",
+                                 "reproduced_unfixed", "unverified_template"]):
+        store.verification(f"v{n}", "t1", verdict, f"2026-12-03T09:0{n + 1}:00+00:00")
+    events = store.get().json()["events"]
+    failed = [e["id"] for e in events if e["type"] == "fix.failed_proof"]
+    assert failed == ["fix.failed_proof:v0", "fix.failed_proof:v1", "fix.failed_proof:v2"]
+    verified = [e for e in events if e["type"] == "fix.verified"]
+    assert [e["id"] for e in verified] == ["fix.verified:v3"]
+    assert verified[0]["stage"] == "fixed"
+    assert {e["stage"] for e in events if e["type"] == "fix.failed_proof"} == {"fix_failed"}
+
+
+def test_only_a_reproduced_red_counts_as_failing_as_reported(store):
+    for tid in ("a", "b", "c"):
+        store.trace(tid, "2026-12-03T09:00:00+00:00")
+    store.frozen("a", "2026-12-03T09:01:00+00:00", red="reproduced")
+    store.frozen("b", "2026-12-03T09:01:00+00:00", red="not_reproduced")
+    store.frozen("c", "2026-12-03T09:01:00+00:00", red=None)
+    got = [e["trace_id"] for e in store.get().json()["events"]
+           if e["type"] == "test.failed_as_reported"]
+    assert got == ["a"]
+
+
+def test_a_store_without_the_links_table_still_serves_the_rest(store):
+    store.trace("t1", "2026-12-03T09:00:00+00:00")
+    store.conn.execute("DROP TABLE stepstitch_trace_links")
+    assert [e["type"] for e in store.get().json()["events"]] == ["report.received"]
+
+
+def test_a_store_without_the_referee_columns_still_serves_the_rest(tmp_path):
+    s = Store(tmp_path)
+    s.trace("t1", "2026-12-03T09:00:00+00:00")
+    s.conn.execute("ALTER TABLE stepstitch_frozen_repros DROP COLUMN red_verdict")
+    assert [e["type"] for e in s.get().json()["events"]] == ["report.received"]
+    s.conn.close()
+
+
+def test_the_cursor_round_trips_an_awkward_id():
+    at = as_utc("2026-12-03T09:00:00+00:00")
+    assert decode_cursor(encode_cursor(at, "link.updated:a|b=c")) == (at, "link.updated:a|b=c")
+
+
