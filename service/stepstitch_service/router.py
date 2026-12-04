@@ -9,6 +9,7 @@ Operator reads = admin only, and every read emits an audit event.
 """
 from __future__ import annotations
 
+import base64
 import hashlib
 import inspect
 import json
@@ -16,7 +17,7 @@ import logging
 import re
 import uuid
 from datetime import datetime, timedelta, timezone
-from typing import Any, Awaitable, Callable, Dict, List, Literal, Optional
+from typing import Any, Awaitable, Callable, Dict, List, Literal, Optional, Tuple
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query
 from fastapi.responses import JSONResponse, PlainTextResponse
@@ -259,6 +260,25 @@ SCRIPT_SHA256_HEADER = "X-StepStitch-Script-SHA256"
 def _script_sha256(code: str) -> str:
     """sha256 of a compiled spec's exact bytes as served and as CI writes it (UTF-8)."""
     return hashlib.sha256(code.encode("utf-8")).hexdigest()
+
+
+def _encode_audit_cursor(created_at: Any, row_id: Any) -> str:
+    stamp = created_at.isoformat() if hasattr(created_at, "isoformat") else str(created_at)
+    raw = json.dumps([stamp, str(row_id)], separators=(",", ":")).encode("utf-8")
+    return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+
+
+def _decode_audit_cursor(cursor: str) -> Tuple[datetime, str]:
+    """The (created_at, id) a cursor names, or a plain 400. Opaque to callers."""
+    try:
+        padded = cursor + "=" * (-len(cursor) % 4)
+        stamp, row_id = json.loads(base64.urlsafe_b64decode(padded.encode("ascii")))
+        when = datetime.fromisoformat(stamp)
+        if when.tzinfo is None or not isinstance(row_id, str):
+            raise ValueError("cursor")
+        return when, row_id
+    except (ValueError, TypeError, UnicodeError):
+        raise HTTPException(status_code=400, detail="invalid cursor")
 
 
 def _actor_id(actor: Any) -> str:
@@ -554,6 +574,7 @@ def create_stepstitch_router(
         action: Optional[str] = Query(None),
         trace_id: Optional[str] = Query(None),
         limit: int = Query(100, ge=1, le=500),
+        before: Optional[str] = Query(None),
     ) -> Dict[str, Any]:
         # Operator-only governance read of the durable audit trail. NOT an MCP/Copilot tool —
         # the audit log is for humans proving who/what accessed evidence, never for agents.
@@ -563,13 +584,25 @@ def create_stepstitch_router(
         if action:
             clauses.append("action = ?")
             params.append(action)
+        if before:
+            # Keyset paging on the strict pair (created_at, id), written out because a row
+            # comparison is not portable to SQLite's older builds: rows sharing the cursor's
+            # timestamp continue by id, so none is skipped or repeated at a page boundary.
+            when, last_id = _decode_audit_cursor(before)
+            clauses.append("(created_at < ? OR (created_at = ? AND id < ?))")
+            params.extend([when, when, last_id])
         where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
-        params.append(limit)
+        # One extra row tells whether anything follows this page.
+        params.append(limit + 1)
         rows = await fetchall(
             "SELECT id, action, actor, detail, created_at "
-            f"FROM stepstitch_audit{where} ORDER BY created_at DESC LIMIT ?",
+            f"FROM stepstitch_audit{where} ORDER BY created_at DESC, id DESC LIMIT ?",
             tuple(params),
         )
+        next_cursor = None
+        if len(rows) > limit:
+            rows = rows[:limit]
+            next_cursor = _encode_audit_cursor(rows[-1][4], rows[-1][0])
         entries = []
         for r in rows:
             detail = _loads(r[3]) if r[3] else None
@@ -586,7 +619,7 @@ def create_stepstitch_router(
         # Reading the audit log is itself an audited admin action.
         await _audit("stepstitch.audit_read", _actor_id(admin),
                      {"action_filter": action, "trace_id": trace_id, "returned": len(entries)})
-        return {"status": "ok", "entries": entries}
+        return {"status": "ok", "entries": entries, "next": next_cursor}
 
     @router.get("/session/{trace_id}")
     async def get_session(

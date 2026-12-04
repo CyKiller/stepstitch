@@ -53,6 +53,7 @@ from .agents import (
 from .auth import _bearer
 from .demo import dashboard_csp, render_dashboard
 from .metrics import Metrics
+from .posture import posture as build_posture
 
 _SERVICE_PREFIX = "/api/stepstitch/v1"
 # Signed artifacts: editing one breaks its signature, so the egress guard reports on them
@@ -299,6 +300,7 @@ def build_app(
     base_url: Optional[str] = None,
     local_mode: bool = False,
     ingest_limits: Optional[IngestLimits] = None,
+    purge_interval_hours: Optional[float] = None,
 ) -> FastAPI:
     """Build the ingest API. ``draft_adapters`` are the injected (Apache-2.0) adapters;
     ``record_writers`` enable the optional governed direct-write; ``audit`` is the audit
@@ -613,6 +615,13 @@ def build_app(
             "local_mode": local_mode,
             "local_ingest_token": ingest_token if local_mode else None,
         }
+
+    @app.get("/admin/posture")
+    async def admin_posture(admin: Any = Depends(require_admin)) -> dict:
+        # The Security page's facts. Admin-gated; keys the host cannot back are absent.
+        return await build_posture(
+            fetchone=fetchone, fetchall=fetchall, profile=profile,
+            retention_days=retention_days, purge_interval_hours=purge_interval_hours)
 
     # --- Scrub-policy editor (operator config; only ever TIGHTENS the base profile) ---
     @app.get("/admin/config/scrub")
@@ -1329,7 +1338,25 @@ def build_app(
 
     @app.get("/admin/agents")
     async def get_agents(admin: Any = Depends(require_admin)) -> dict:
-        return {"status": "ok", "agents": await list_agents(fetchall)}
+        agents = await list_agents(fetchall)
+        # One batched read for every agent's last use: a single UNION ALL statement, one
+        # MAX per agent over the access rows whose detail names it. Exact (no scan cap),
+        # and agent ids are host-generated, so the LIKE pattern carries no user input.
+        last: dict = {}
+        if agents:
+            one = ("SELECT ?, MAX(created_at) FROM stepstitch_audit "
+                   "WHERE action = ? AND detail LIKE ?")
+            params: list = []
+            for a in agents:
+                params += [str(a["id"]), "stepstitch.agent_access",
+                           '%"agent_id": ' + json.dumps(str(a["id"])) + "%"]
+            rows = await fetchall(" UNION ALL ".join([one] * len(agents)), tuple(params))
+            for aid, when in rows or []:
+                if when is not None:
+                    last[str(aid)] = when.isoformat() if hasattr(when, "isoformat") else when
+        for a in agents:
+            a["last_used"] = last.get(str(a["id"]))
+        return {"status": "ok", "agents": agents}
 
     @app.post("/admin/agents/{agent_id}/revoke")
     async def revoke(agent_id: str, admin: Any = Depends(require_admin)) -> dict:

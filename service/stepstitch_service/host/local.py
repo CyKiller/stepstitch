@@ -131,6 +131,7 @@ def create_local_app_from_env():
         base_url=base_url,
         sign_blob=sign_blob,
         local_mode=True,
+        purge_interval_hours=(purge_interval / 3600 if purge_interval > 0 else None),
     )
     # For `stepstitch start` to surface — not logged.
     app.state.local_admin_token = admin_token

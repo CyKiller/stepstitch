@@ -353,6 +353,11 @@ def build_demo_app(dataset: Optional[Dict[str, Any]] = None) -> FastAPI:
                 "verifications": verifications,
                 **summary}
 
+    @app.get("/admin/posture")
+    async def demo_posture() -> dict:
+        # Only what the fixture store can back; the rest is omitted, not invented.
+        return {"profile": profile.name, "retention_days": 30}
+
     @app.get("/admin/agents")
     async def demo_agents() -> dict:
         # Illustrative only — no token exists for any of these, and none can be issued.
