@@ -28,6 +28,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import HTMLResponse, JSONResponse
 
 from stepstitch_service import create_stepstitch_router, generate_playwright_test
+from stepstitch_service.app_labels import AppLabels
 from stepstitch_service.evidence import ASSERTED
 from stepstitch_service.execution import execution_summary
 from stepstitch_service.profiles import load_profile
@@ -35,6 +36,7 @@ from stepstitch_service.repro_config import ReproConfig, readiness
 
 from .dashboard import DASHBOARD_HTML
 from .fonts import GEIST_SANS_WOFF2_B64
+from .posture import posture as build_posture
 
 DATASET_PATH = pathlib.Path(__file__).resolve().parent / "demo_dataset.json"
 
@@ -45,6 +47,18 @@ DEMO_BASE_URL = "https://demo-bank.example.test"
 # POSTs the console makes that are pure previews — they compute a draft from a trace and
 # store nothing. Everything else is refused regardless of method.
 _PREVIEW_SUFFIXES = ("/export-preview", "/financial-services-export-preview")
+
+
+def _when(value: Any) -> datetime:
+    """A stored time (ISO text, or a datetime a query passed in) as an aware UTC datetime."""
+    parsed = value if isinstance(value, datetime) else datetime.fromisoformat(
+        str(value).replace("Z", "+00:00"))
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+
+
+def _marks(q: str, start: str) -> int:
+    """How many ``?`` the parenthesised list that follows ``start`` holds."""
+    return q.split(start, 1)[1].split(")", 1)[0].count("?")
 
 
 def load_dataset(path: pathlib.Path = DATASET_PATH) -> Dict[str, Any]:
@@ -64,6 +78,8 @@ class _ReadOnlyStore:
         self.traces: List[Dict[str, Any]] = list(dataset.get("traces", []))
         self.verifications: List[Dict[str, Any]] = list(dataset.get("verifications", []))
         self.audit: List[Dict[str, Any]] = list(dataset.get("audit", []))
+        self.links: List[Dict[str, Any]] = list(dataset.get("trace_links", []))
+        self.app_labels: Dict[str, Any] = dict(dataset.get("app_labels") or {})
         self._by_id = {t["id"]: t for t in self.traces}
         # Newest first, matching every ORDER BY created_at DESC in the router.
         self._traces_desc = sorted(self.traces, key=lambda t: t["created_at"], reverse=True)
@@ -77,6 +93,10 @@ class _ReadOnlyStore:
 
     async def fetchone(self, query: str, params: Tuple = ()) -> Optional[Tuple]:
         q = " ".join(query.split())
+        if q.startswith("SELECT count(*) FROM stepstitch_audit WHERE action = ?"):
+            since = _when(params[1])
+            return (sum(1 for a in self.audit if a["action"] == params[0]
+                        and _when(a["created_at"]) >= since),)
         if q.startswith("SELECT count(*)"):
             table = q.split("FROM ")[1].split()[0]
             return ({"stepstitch_traces": len(self.traces),
@@ -84,7 +104,18 @@ class _ReadOnlyStore:
                      "stepstitch_verifications": len(self.verifications),
                      "stepstitch_agents": 0}.get(table, 0),)
         if "FROM stepstitch_config" in q:
-            return None  # no operator overrides in the demo
+            # The one operator override the sample records: its app names.
+            if params and params[0] == "app_labels" and self.app_labels:
+                return (json.dumps(self.app_labels),)
+            return None
+        if q.startswith("SELECT MAX(created_at) FROM stepstitch_traces"):
+            return (max((t["created_at"] for t in self.traces), key=_when, default=None),)
+        if q.startswith("SELECT COUNT(DISTINCT user_id) FROM stepstitch_traces"):
+            return (len({t["user_id"] for t in self.traces}),)
+        if q.startswith("SELECT id, trace_id, kind, label, url, status, created_by, "
+                        "created_at, updated_at FROM stepstitch_trace_links WHERE id = ?"):
+            link = next((lk for lk in self.links if lk["id"] == params[0]), None)
+            return self._link_tuple(link) if link else None
         if q.startswith("SELECT verdict, fix_ref, run_url, evidence_grade "
                         "FROM stepstitch_verifications"):
             for v in self._verifs_desc:
@@ -111,6 +142,137 @@ class _ReadOnlyStore:
             return (row["trace_metadata"],)
         return None
 
+    @staticmethod
+    def _link_tuple(lk: Dict[str, Any]) -> Tuple:
+        return (lk["id"], lk["trace_id"], lk["kind"], lk["label"], lk["url"], lk["status"],
+                lk["created_by"], lk["created_at"], lk["updated_at"])
+
+    def _audit_page(self, q: str, params: Tuple) -> List[Tuple]:
+        """The audit read with its optional ``action`` filter and ``before`` cursor, newest
+        first on the pair (created_at, id), as the router asks for it."""
+        rest = list(params)
+        rows = self.audit
+        if "action = ?" in q:
+            action = rest.pop(0)
+            rows = [a for a in rows if a["action"] == action]
+        if "created_at < ?" in q:
+            when, _, last_id = rest.pop(0), rest.pop(0), rest.pop(0)
+            rows = [a for a in rows if (_when(a["created_at"]), a["id"]) < (when, last_id)]
+        limit = int(rest[-1]) if rest else 50
+        rows = sorted(rows, key=lambda a: (_when(a["created_at"]), a["id"]), reverse=True)
+        return [(a["id"], a["action"], a["actor"], a["detail"], a["created_at"])
+                for a in rows[:limit]]
+
+    def _event_rows(self, q: str, params: Tuple) -> List[Tuple]:
+        """One source of the events feed: (id, trace id, ..., time) rows sorted by (time, id)
+        with the optional lower time bound, LIMIT and OFFSET the feed reads with."""
+        rest = list(params)
+        app_of = {t["id"]: t["app_id"] for t in self.traces}
+        rows: List[Tuple[Any, ...]]
+        if q.startswith("SELECT t.id, t.id, t.app_id, t.created_at"):
+            rows = [(t["id"], t["id"], t["app_id"], t["created_at"]) for t in self.traces]
+        elif q.startswith("SELECT f.trace_id"):
+            return []                      # the sample records no frozen reproductions
+        elif q.startswith("SELECT v.id, v.trace_id, v.verdict, v.created_at"):
+            n = _marks(q, "v.verdict IN (")
+            verdicts = set(rest[:n])
+            rest = rest[n:]
+            rows = [(v["id"], v["trace_id"], v["verdict"], v["created_at"],
+                     app_of.get(v["trace_id"])) for v in self.verifications
+                    if v["verdict"] in verdicts]
+        else:                              # the links source
+            rows = [(lk["id"], lk["trace_id"], lk["status"], lk["updated_at"],
+                     app_of.get(lk["trace_id"])) for lk in self.links]
+        if "created_at >= ?" in q or "updated_at >= ?" in q:
+            bound = _when(rest.pop(0))
+            rows = [r for r in rows if _when(r[3]) >= bound]
+        limit, offset = int(rest[-2]), int(rest[-1])
+        rows.sort(key=lambda r: (_when(r[3]), r[0]))
+        return rows[offset:offset + limit]
+
+    def _new_reads(self, q: str, params: Tuple) -> Optional[List[Tuple]]:
+        """The reads the role pages added (links, events, app names, leadership aggregates).
+        ``None`` means the query is not one of them."""
+        if q.startswith(("SELECT t.id, t.id, t.app_id", "SELECT f.trace_id, f.trace_id",
+                         "SELECT v.id, v.trace_id, v.verdict, v.created_at",
+                         "SELECT l.id, l.trace_id, l.status, l.updated_at")):
+            return self._event_rows(q, params)
+        if q.startswith("SELECT DISTINCT app_id FROM stepstitch_traces"):
+            return [(a,) for a in sorted({t["app_id"] for t in self.traces if t["app_id"]})]
+        if q.startswith("SELECT id, trace_id, kind, label, url, status, created_by, "
+                        "created_at, updated_at FROM stepstitch_trace_links WHERE trace_id = ?"):
+            mine = sorted((lk for lk in self.links if lk["trace_id"] == params[0]),
+                          key=lambda lk: (_when(lk["created_at"]), lk["id"]), reverse=True)
+            return [self._link_tuple(lk) for lk in mine]
+        if q.startswith("SELECT updated_at FROM stepstitch_trace_links WHERE trace_id = ?"):
+            return [(lk["updated_at"],) for lk in self.links if lk["trace_id"] == params[0]]
+        if q.startswith("SELECT trace_metadata FROM stepstitch_traces ORDER BY created_at DESC"):
+            limit = int(q.rsplit("LIMIT", 1)[1])
+            return [(t["trace_metadata"],) for t in self._traces_desc[:limit]]
+        # --- leadership: three aggregates over the whole store, grouped here ---
+        if q.startswith("SELECT fingerprint, app_id, MIN(created_at), MAX(created_at), COUNT(*)"):
+            groups: Dict[Tuple, List[Dict[str, Any]]] = {}
+            for t in self.traces:
+                if t["fingerprint"]:
+                    groups.setdefault((t["fingerprint"], t["app_id"]), []).append(t)
+            return [(fp, app, min((t["created_at"] for t in ts), key=_when),
+                     max((t["created_at"] for t in ts), key=_when), len(ts))
+                    for (fp, app), ts in groups.items()]
+        if q.startswith("SELECT fingerprint, MIN(created_at) FROM stepstitch_verifications"):
+            first: Dict[str, Any] = {}
+            for v in self.verifications:
+                if v["verdict"] == params[0] and v.get("fingerprint") is not None:
+                    fp = v["fingerprint"]
+                    if fp not in first or _when(v["created_at"]) < _when(first[fp]):
+                        first[fp] = v["created_at"]
+            return list(first.items())
+        if q.startswith("SELECT t.fingerprint, MIN(v.created_at) FROM stepstitch_verifications"):
+            first = {}
+            for v in self.verifications:
+                trace = self._by_id.get(v["trace_id"])
+                if (v["verdict"] == params[0] and v.get("fingerprint") is None
+                        and trace and trace["fingerprint"]):
+                    fp = trace["fingerprint"]
+                    if fp not in first or _when(v["created_at"]) < _when(first[fp]):
+                        first[fp] = v["created_at"]
+            return list(first.items())
+        if q.startswith("SELECT MIN(created_at) FROM stepstitch_traces"):
+            return [(min((t["created_at"] for t in self.traces), key=_when, default=None),)]
+        if q.startswith("SELECT DISTINCT t.fingerprint FROM stepstitch_trace_links l"):
+            return [(fp,) for fp in dict.fromkeys(
+                self._by_id[lk["trace_id"]]["fingerprint"] for lk in self.links
+                if lk["status"] == params[0] and lk["trace_id"] in self._by_id
+                and self._by_id[lk["trace_id"]]["fingerprint"])]
+        # --- per-trace aggregates behind the shape annotations ---
+        if q.startswith("SELECT trace_id, MIN(created_at) FROM stepstitch_verifications"):
+            ids = set(params[1:])
+            first = {}
+            for v in self.verifications:
+                if v["verdict"] == params[0] and v["trace_id"] in ids:
+                    t = v["trace_id"]
+                    if t not in first or _when(v["created_at"]) < _when(first[t]):
+                        first[t] = v["created_at"]
+            return list(first.items())
+        if q.startswith("SELECT trace_id, MAX(frozen_at) FROM stepstitch_frozen_repros"):
+            return []                      # the sample records no frozen reproductions
+        if q.startswith("SELECT trace_id, MAX(created_at) FROM stepstitch_verifications "
+                        "WHERE verdict IN ("):
+            n = _marks(q, "verdict IN (")
+            verdicts, ids = set(params[:n]), set(params[n:])
+            last: Dict[str, Any] = {}
+            for v in self.verifications:
+                if v["verdict"] in verdicts and v["trace_id"] in ids:
+                    t = v["trace_id"]
+                    if t not in last or _when(v["created_at"]) > _when(last[t]):
+                        last[t] = v["created_at"]
+            return list(last.items())
+        if q.startswith("SELECT trace_id, kind, label, url, status, updated_at "
+                        "FROM stepstitch_trace_links WHERE trace_id IN"):
+            ids = set(params)
+            return [(lk["trace_id"], lk["kind"], lk["label"], lk["url"], lk["status"],
+                     lk["updated_at"]) for lk in self.links if lk["trace_id"] in ids]
+        return None
+
     async def fetchall(self, query: str, params: Tuple = ()) -> List[Tuple]:
         q = " ".join(query.split())
 
@@ -120,10 +282,11 @@ class _ReadOnlyStore:
                      t["explanation"], t["created_at"]) for t in self._traces_desc[:limit]]
 
         if q.startswith("SELECT id, action, actor, detail, created_at"):
-            limit = int(params[-1]) if params else 50
-            rows = sorted(self.audit, key=lambda a: a["created_at"], reverse=True)
-            return [(a["id"], a["action"], a["actor"], a["detail"], a["created_at"])
-                    for a in rows[:limit]]
+            return self._audit_page(q, params)
+
+        extra = self._new_reads(q, params)
+        if extra is not None:
+            return extra
 
         if q.startswith("SELECT id, app_id FROM stepstitch_traces"):
             limit = int(params[0]) if params else 500
@@ -355,8 +518,21 @@ def build_demo_app(dataset: Optional[Dict[str, Any]] = None) -> FastAPI:
 
     @app.get("/admin/posture")
     async def demo_posture() -> dict:
-        # Only what the fixture store can back; the rest is omitted, not invented.
-        return {"profile": profile.name, "retention_days": 30}
+        # The host's own posture code over the sample's rows: only what the store can back is
+        # present. The sample was recorded at its pinned moment, so the seven-day window is
+        # measured from there. Refusals are counted only if the dataset holds refusal rows;
+        # there is no purge job to report an interval for.
+        has_refusals = any(a["action"] == "stepstitch.scrub_reject" for a in store.audit)
+        return await build_posture(
+            fetchone=store.fetchone, fetchall=store.fetchall, profile=profile.name,
+            retention_days=30, now=_clock(), count_scrub_refusals=has_refusals)
+
+    @app.get("/admin/config/apps")
+    async def demo_app_labels() -> dict:
+        # The recorded app names, validated by the same class the real host reads them with.
+        labels = AppLabels.from_dict(store.app_labels)
+        seen = sorted({t["app_id"] for t in store.traces if t["app_id"]})
+        return {"status": "ok", **labels.as_dict(), "seen": seen}
 
     @app.get("/admin/agents")
     async def demo_agents() -> dict:

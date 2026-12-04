@@ -90,15 +90,21 @@ def test_empty_host_and_invalid_input():
                       json={"apps": {"web": {"name": 5}}}).status_code == 400
 
 
-def test_the_read_only_demo_names_apps_by_their_raw_ids():
+def test_the_read_only_demo_names_its_two_recorded_apps():
     from server.demo import build_demo_app
 
     demo = TestClient(build_demo_app())
     shapes = demo.get("/api/stepstitch/v1/shapes").json()["shapes"]
     assert shapes
+    names = {}
     for shape in shapes:
         assert shape["apps"]
-        assert all(a["name"] == a["id"] and a["count"] >= 1 for a in shape["apps"])
+        assert all(a["count"] >= 1 for a in shape["apps"])
+        names.update({a["id"]: a["name"] for a in shape["apps"]})
+    assert names == {
+        "demo-bank-web": "Online banking",
+        "demo-bank-mobile-web": "Mobile web banking",
+    }
     first = shapes[0]["apps"][0]["id"]
     kept = demo.get("/api/stepstitch/v1/shapes", params={"app": first}).json()["shapes"]
     assert kept and all(any(a["id"] == first for a in s["apps"]) for s in kept)
