@@ -1163,9 +1163,12 @@ def create_stepstitch_router(
         Pass the ``next`` of the last page as ``after`` to continue. ``next`` is null when
         the page is empty: keep the cursor you have."""
         try:
-            return await read_events(fetchall, after=after, limit=limit)
+            page = await read_events(fetchall, after=after, limit=limit)
         except CursorError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
+        await _audit("stepstitch.events_read", _actor_id(admin),
+                     {"after": bool(after), "count": len(page["events"])})
+        return page
 
     @router.get("/session/{trace_id}/status")
     async def get_report_status(
