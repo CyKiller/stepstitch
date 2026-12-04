@@ -10,6 +10,7 @@ plain dicts, so every figure on screen is covered by a test instead of by eyebal
 """
 from __future__ import annotations
 
+import statistics
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Iterable, List, Optional, Sequence
@@ -209,6 +210,39 @@ def _group_of(shape: Dict[str, Any]) -> str:
     return GROUP_WAITING_FIRST_RUN
 
 
+def _later_of(first: Any, other: Any) -> Any:
+    """``other`` unless it is missing or precedes ``first``: nothing waits from before it was
+    reported. Returns the original value, so the caller's time format is kept."""
+    if not other:
+        return first
+    if not first:
+        return other
+    a, b = _as_utc(first), _as_utc(other)
+    if a is None or b is None:
+        return first
+    return other if b >= a else first
+
+
+def _waiting_since(shape: Dict[str, Any], group: str) -> Optional[str]:
+    """When the failure entered its current group, as well as the data says.
+
+    ready_for_fix: when its reproduction was frozen. proof_failed: its newest failed
+    verification. Otherwise, or when that time is not on file, the first report. Never
+    earlier than the first report; None when nothing is on file at all."""
+    first = shape.get("first_seen")
+    since = {GROUP_READY_FOR_FIX: shape.get("frozen_at"),
+             GROUP_PROOF_FAILED: shape.get("failed_proof_at")}.get(group)
+    got = _later_of(first, since)
+    return str(got) if got else None
+
+
+def _newest_link(shape: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    link = shape.get("newest_link")
+    if not isinstance(link, dict):
+        return None
+    return {k: link.get(k) for k in ("kind", "label", "url", "status")}
+
+
 def needs_you(shapes: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """Open failures grouped by their next action, in the fixed order of ``GROUP_ORDER``.
 
@@ -238,6 +272,9 @@ def needs_you(shapes: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
             "held_out_check": shape.get("held_out_check"),
             "proof": _proof_reason(shape),
             "blocker": shape.get("blocker") if isinstance(shape.get("blocker"), dict) else None,
+            "apps": list(shape.get("apps") or []),
+            "waiting_since": _waiting_since(shape, group),
+            "newest_link": _newest_link(shape),
         })
     return [{"group": g, "items": buckets[g]} for g in GROUP_ORDER if buckets[g]]
 
@@ -254,12 +291,15 @@ def _as_utc(value: Any) -> Optional[datetime]:
     return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
 
 
-def headline(shapes: Sequence[Dict[str, Any]], *, now: datetime) -> Dict[str, int]:
-    """The three numbers on the overview's header line.
+def headline(shapes: Sequence[Dict[str, Any]], *, now: datetime) -> Dict[str, Any]:
+    """The numbers on the overview's header line.
 
     ``need_you``    open failures waiting on a person (every item in :func:`needs_you`)
     ``proven_7d``   shapes whose fix was confirmed in the 7 days up to ``now`` (inclusive)
     ``people_open`` people affected by open failures
+    ``claimed_unproven``  open failures with a ``claimed_fixed`` link and no confirmed fix
+    ``median_report_to_proven_hours``  see :func:`_median_hours`; None when no fix was proven
+                    in the same 7 days (never 0)
 
     ``now`` is passed in, never read here, so the router's injectable clock decides it.
     """
@@ -277,11 +317,131 @@ def headline(shapes: Sequence[Dict[str, Any]], *, now: datetime) -> Dict[str, in
         "need_you": sum(len(g["items"]) for g in needs_you(shapes)),
         "proven_7d": proven,
         "people_open": people_affected(opened),
+        "claimed_unproven": claimed_unproven(shapes),
+        "median_report_to_proven_hours": _median_hours(shapes, since, upto),
+    }
+
+
+# ---- Time to a proven fix, claimed versus proven ------------------------------------------
+# The router adds, per shape: ``first_confirmed_at`` (its earliest confirmed verification),
+# ``claimed`` / ``claimed_at`` (a ``claimed_fixed`` link, and when it was last updated),
+# ``frozen_at``, ``failed_proof_at`` and ``newest_link``. ``first_seen`` (the earliest report)
+# and ``last_seen`` come from the clustering. "Proven" is a confirmed_fixed verification; a
+# missing time is "not known" and never counts.
+
+
+def _proven_at(shape: Dict[str, Any]) -> Optional[datetime]:
+    when = shape.get("first_confirmed_at")
+    return _as_utc(when) if when else None
+
+
+def claimed_unproven(shapes: Sequence[Dict[str, Any]]) -> int:
+    """Open failures that someone says are fixed (a ``claimed_fixed`` link) and nothing has
+    proven yet."""
+    return sum(1 for s in open_shapes(shapes)
+               if s.get("claimed") and _proven_at(s) is None)
+
+
+def _hours_to_proven(shape: Dict[str, Any]) -> Optional[float]:
+    """First report to first confirmed verification, in hours; None if either is unknown or
+    the order is impossible."""
+    proven = _proven_at(shape)
+    reported = _as_utc(shape.get("first_seen")) if shape.get("first_seen") else None
+    if proven is None or reported is None or proven < reported:
+        return None
+    return (proven - reported).total_seconds() / 3600
+
+
+def _median_hours(shapes: Sequence[Dict[str, Any]], since: datetime,
+                  upto: datetime) -> Optional[float]:
+    """Median hours from a failure's first report to its first proven fix, over failures
+    first proven in ``since..upto`` (both inclusive), one decimal. None when there are none."""
+    hours = [h for s in shapes
+             for h, at in ((_hours_to_proven(s), _proven_at(s)),)
+             if h is not None and at is not None and since <= at <= upto]
+    return round(statistics.median(hours), 1) if hours else None
+
+
+def _monday(day: datetime) -> datetime:
+    midnight = day.replace(hour=0, minute=0, second=0, microsecond=0)
+    return midnight - timedelta(days=midnight.weekday())
+
+
+def leadership(shapes: Sequence[Dict[str, Any]], *, now: datetime,
+               weeks: int = 8) -> Dict[str, Any]:
+    """What a leader reads: how fast reports become proven fixes, and claimed versus proven.
+
+    ``weeks``: one bucket per week (Monday 00:00 UTC), the last holding ``now``; ``proven``
+    counts failures by the week of their first confirmed verification, ``claimed`` by the
+    week their earliest ``claimed_fixed`` link was last updated (a failure still claimed, whether or
+    not it was proven since). The window is the ``weeks`` x 7 days up to ``now``;
+    ``previous_median_report_to_proven_hours`` is the same length before it. Times in the
+    future of ``now`` count nowhere. ``reports_fixed`` is the reports in failures proven in
+    the window; ``came_back`` the proven failures that were reported again after their first
+    proof (``last_seen`` later than it: the proof held for a time, then a person hit the
+    failure again; this is per failure, unlike :func:`repeat_rate`, which matches shapes to
+    fixes already on file). ``by_app`` counts reports: ``open`` in failures not fixed,
+    ``proven`` in failures proven in the window.
+    """
+    upto = _as_utc(now) or datetime.now(timezone.utc)
+    weeks = max(1, int(weeks))
+    first_start = _monday(upto) - timedelta(days=7 * (weeks - 1))
+    buckets = [{"start": (first_start + timedelta(days=7 * i)).date().isoformat(),
+                "proven": 0, "claimed": 0} for i in range(weeks)]
+
+    def _bucket(when: Optional[datetime]) -> Optional[Dict[str, Any]]:
+        if when is None or when > upto or when < first_start:
+            return None
+        return buckets[min(weeks - 1, (when - first_start).days // 7)]
+
+    since = upto - timedelta(days=7 * weeks)
+    before = since - timedelta(days=7 * weeks)
+    reports_fixed = came_back = 0
+    apps: Dict[str, Dict[str, Any]] = {}
+    for shape in shapes:
+        proven = _proven_at(shape)
+        in_window = proven is not None and since <= proven <= upto
+        hit = _bucket(proven)
+        if hit is not None:
+            hit["proven"] += 1
+        claimed_at = _as_utc(shape.get("claimed_at")) if shape.get("claimed_at") else None
+        hit = _bucket(claimed_at) if shape.get("claimed") else None
+        if hit is not None:
+            hit["claimed"] += 1
+        people = int(shape.get("occurrences") or 0)
+        if in_window:
+            reports_fixed += people
+            last = _as_utc(shape.get("last_seen")) if shape.get("last_seen") else None
+            if last is not None and proven is not None and last > proven:
+                came_back += 1
+        is_open = shape.get("stage") != FIXED
+        for app in shape.get("apps") or ():
+            if not isinstance(app, dict) or not app.get("id"):
+                continue
+            row = apps.setdefault(str(app["id"]), {
+                "id": str(app["id"]), "name": app.get("name") or str(app["id"]),
+                "open": 0, "proven": 0})
+            count = int(app.get("count") or 0)
+            if is_open:
+                row["open"] += count
+            if in_window:
+                row["proven"] += count
+    by_app = sorted((a for a in apps.values() if a["open"] or a["proven"]),
+                    key=lambda a: (-(a["open"] + a["proven"]), a["id"]))
+    return {
+        "weeks": buckets,
+        "median_report_to_proven_hours": _median_hours(shapes, since, upto),
+        "previous_median_report_to_proven_hours": _median_hours(
+            shapes, before, since - timedelta(microseconds=1)),
+        "reports_fixed": reports_fixed,
+        "came_back": came_back,
+        "by_app": by_app,
     }
 
 
 __all__ = [
     "open_shapes", "people_affected", "repeat_rate", "daily_series", "people_series",
     "stage_breakdown", "worst_hit_pages", "summary", "needs_you", "headline",
+    "leadership", "claimed_unproven",
     "GROUP_ORDER", "GROUP_ACTION",
 ]
