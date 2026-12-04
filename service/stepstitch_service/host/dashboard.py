@@ -158,7 +158,7 @@ DASHBOARD_HTML = r"""<!doctype html>
     font:inherit; font-size:13px; border-radius:var(--r); cursor:pointer; text-align:left;
     transition:background-color .12s var(--ease), color .12s var(--ease); }
   .snav:hover { background:var(--tint-2); color:var(--fg); }
-  .snav[aria-current="page"] { background:var(--tint-3); color:var(--fg); font-weight:500; }
+  .snav[aria-current="page"], .snav[aria-pressed="true"] { background:var(--tint-3); color:var(--fg); font-weight:500; }
   .snav .dot { width:7px; height:7px; border-radius:2px; flex:0 0 auto; background:var(--faint); }
   .snav .ct { margin-left:auto; font-size:11.5px; color:var(--faint); font-variant-numeric:tabular-nums; }
   .snav.on .ct { color:var(--muted); }
@@ -668,12 +668,23 @@ DASHBOARD_HTML = r"""<!doctype html>
   .ny-top h1 { margin:0; font-size:26px; font-weight:600; letter-spacing:-.03em; line-height:1.15; }
   .ny-top h1 b { color:var(--accent); font-weight:650; font-variant-numeric:tabular-nums;
     margin-right:1px; }
-  .ny-stats { list-style:none; margin:0; padding:0; display:flex; flex-wrap:wrap; gap:6px 0;
-    color:var(--muted); font-size:13.5px; }
-  .ny-stats li { display:flex; align-items:baseline; gap:6px; }
-  .ny-stats li + li::before { content:""; align-self:center; width:1px; height:13px;
-    background:var(--line-strong); margin:0 16px 0 18px; }
-  .ny-stats b { color:var(--fg); font-weight:600; font-size:15px; font-variant-numeric:tabular-nums; }
+  .ny-sub { flex:1 0 100%; margin:0; color:var(--muted); font-size:13.5px; max-width:72ch; }
+  /* The tiles: one number each, its words under it, a note only when the host can back it. */
+  .ny-stats { list-style:none; margin:0 0 16px; padding:0; display:grid; gap:10px;
+    grid-template-columns:repeat(auto-fit, minmax(170px, 1fr)); }
+  .ny-kpi { background:var(--surface); border:1px solid var(--line); border-radius:12px;
+    padding:12px 14px; box-shadow:var(--card-shadow); }
+  .ny-kpi b { display:block; font-size:24px; font-weight:600; letter-spacing:-.02em; line-height:1.15;
+    color:var(--fg); font-variant-numeric:tabular-nums; }
+  .ny-kpi span { display:block; color:var(--muted); font-size:13px; }
+  .ny-kpi small { display:block; margin-top:3px; color:var(--faint); font-size:12px; }
+  /* The role switch on a page, and the app filter: toggle buttons, the chosen one pressed. */
+  .rolebar { display:none; flex-wrap:wrap; gap:6px; margin-bottom:16px; }
+  .rolebtn, .afchip { border:1px solid var(--line-strong); background:none; color:var(--muted);
+    border-radius:99px; padding:5px 12px; font-size:12.5px; min-height:32px; }
+  .rolebtn[aria-pressed="true"], .afchip[aria-pressed="true"] { background:var(--tint-3);
+    color:var(--fg); font-weight:550; border-color:var(--accent); }
+  .afilter { display:flex; flex-wrap:wrap; gap:6px; margin:0 0 16px; }
   .ny-group { background:var(--surface); border:1px solid var(--line); border-radius:14px;
     margin-bottom:14px; box-shadow:var(--card-shadow); }
   .ny-gh { display:grid; grid-template-columns:auto auto minmax(0,1fr); align-items:center;
@@ -689,7 +700,7 @@ DASHBOARD_HTML = r"""<!doctype html>
     line-height:1.5; }
   .ny-rows { list-style:none; margin:0; padding:0; }
   /* A fixed button column keeps people and age aligned from one group to the next. */
-  .ny-row { display:grid; grid-template-columns:minmax(0,1fr) 76px 84px 152px; align-items:center;
+  .ny-row { display:grid; grid-template-columns:minmax(0,1fr) 200px 84px 152px; align-items:center;
     gap:16px; padding:12px 18px; border-top:1px solid var(--line);
     transition:background-color .12s var(--ease); }
   .ny-row:first-child { border-top:none; }
@@ -703,8 +714,13 @@ DASHBOARD_HTML = r"""<!doctype html>
   .ny-title:hover { background:none; text-decoration:underline; text-underline-offset:3px;
     text-decoration-color:var(--line-strong); }
   .ny-why { font-size:12.5px; color:var(--muted); line-height:1.45; }
-  .ny-people, .ny-age { font-size:12px; color:var(--faint); text-align:right; white-space:nowrap;
+  .ny-meta { font-size:12px; color:var(--faint); }
+  .ny-fix { display:flex; flex-direction:column; align-items:flex-start; gap:4px; min-width:0; }
+  .ny-link { font-size:12px; color:var(--muted); overflow-wrap:anywhere; }
+  .ny-link a { color:var(--accent); text-decoration:underline; text-underline-offset:2px; }
+  .ny-wait { font-size:12.5px; color:var(--fg); text-align:right; white-space:nowrap;
     font-variant-numeric:tabular-nums; }
+  .ny-wait small { display:block; font-size:11px; color:var(--faint); }
   .ny-row > button { border-radius:99px; padding:6px 14px; white-space:nowrap; justify-self:end; }
   .ny-lead { display:flex; align-items:center; gap:18px; margin-bottom:16px; padding:16px 18px;
     border-radius:14px; border:1px solid color-mix(in srgb, var(--accent) 30%, transparent);
@@ -722,14 +738,13 @@ DASHBOARD_HTML = r"""<!doctype html>
     .ny { padding-top:24px; }
     .ny-top { flex-direction:column; align-items:flex-start; gap:10px; padding-bottom:18px; }
     .ny-top h1 { font-size:22px; }
-    .ny-stats { flex-direction:column; gap:3px; }
-    .ny-stats li + li::before { display:none; }
+    .ny-stats { grid-template-columns:repeat(2, minmax(0,1fr)); }
     .ny-gh { padding:13px 14px 12px; }
-    .ny-row { grid-template-columns:auto auto minmax(0,1fr); gap:6px 12px; padding:13px 14px; }
+    .ny-row { grid-template-columns:minmax(0,1fr) auto; gap:8px 12px; padding:13px 14px; }
     .ny-row > button { justify-self:end; }
-    .ny-main { grid-column:1 / -1; }
+    .ny-main, .ny-fix { grid-column:1 / -1; }
     .ny-title { white-space:normal; }
-    .ny-people, .ny-age { text-align:left; }
+    .ny-wait { text-align:left; }
     .ny-lead { flex-direction:column; align-items:flex-start; gap:12px; padding:14px; }
   }
 
@@ -763,6 +778,7 @@ DASHBOARD_HTML = r"""<!doctype html>
   }
 
   @media (max-width: 860px) {
+    .rolebar { display:flex; }
     body { overflow:auto; }
     aside.sidebar { display:none; }
     main.view { height:auto; }
@@ -782,6 +798,7 @@ DASHBOARD_HTML = r"""<!doctype html>
     <span class="env">operator console</span>
   </div>
 
+  <div class="sgroup" id="rolenav" role="group" aria-label="View as"></div>
   <div class="sgroup" id="nav" role="navigation" aria-label="Sections"></div>
   <div class="sgroup" id="stagenav"></div>
 
@@ -849,6 +866,7 @@ DASHBOARD_HTML = r"""<!doctype html>
   var DEMO = __DEMO_MODE__;
   var viewEl = document.getElementById("content");
   var navEl = document.getElementById("nav");
+  var roleNavEl = document.getElementById("rolenav");
   var stageNavEl = document.getElementById("stagenav");
   var crumbsEl = document.getElementById("crumbs");
   // The demo needs no credential; a placeholder keeps the transport code identical.
@@ -881,8 +899,15 @@ DASHBOARD_HTML = r"""<!doctype html>
     try { var v = localStorage.getItem("ss_" + key); return v === null ? fallback : v === "1"; }
     catch (e) { return fallback; }
   }
+  // A switch stores "1" or "0"; a text choice (the role, the app filter) stores its own text.
   function setPref(key, on) {
-    try { localStorage.setItem("ss_" + key, on ? "1" : "0"); } catch (e) { /* private mode */ }
+    try {
+      localStorage.setItem("ss_" + key, typeof on === "string" ? on : (on ? "1" : "0"));
+    } catch (e) { /* private mode */ }
+  }
+  function prefText(key, fallback) {
+    try { var v = localStorage.getItem("ss_" + key); return v === null ? fallback : v; }
+    catch (e) { return fallback; }
   }
   var tech = pref("tech", false);
   var query = "";
@@ -1197,7 +1222,7 @@ DASHBOARD_HTML = r"""<!doctype html>
   // "Needs you" lands: what is waiting on a person comes before how things are trending.
   // Trends is the old overview, charts and all.
   var ROUTES = [
-    { id: "needs", label: "Needs you", render: renderNeedsYou },
+    { id: "needs", label: "Needs you", render: renderFrontPage },
     { id: "board", label: "Failures", render: renderBoard },
     { id: "trends", label: "Trends", render: renderOverview },
     { id: "setup", label: "Setup", render: renderSetup },
@@ -1210,7 +1235,102 @@ DASHBOARD_HTML = r"""<!doctype html>
   var lastOverview = null;     // the `overview` block of the newest /shapes read
   var stageFilter = null;      // null = all stages
 
+  // ---- role views ----------------------------------------------------------------------
+  // A role is a front page, not an access level: every route and every piece of data stays
+  // reachable from every role. The choice (and the app filter) is a preference kept in this
+  // browser, like the technical-detail switch. All four roles share the "needs" route, which
+  // opens the chosen role's page, so an old #/needs link keeps working.
+  var ROLES = ["engineering", "support", "security", "leadership"];
+  var ROLE_LABELS = { engineering: "Engineering", support: "Support", security: "Security",
+                      leadership: "Leadership" };
+  // Each role's page: (overview, shapes) -> a node, or a promise of one. A role with no entry
+  // says so on its own page rather than showing another role's data.
+  var ROLE_PAGES = { engineering: renderEngineering };
+
+  function currentRole() {
+    var r = prefText("role", "engineering");
+    return ROLES.indexOf(r) < 0 ? "engineering" : r;
+  }
+  function setRole(role) {
+    if (ROLES.indexOf(role) < 0) return;
+    setPref("role", role);
+  }
+  // null means every app.
+  function appFilter() {
+    var a = prefText("app", "");
+    return a ? a : null;
+  }
+  function setAppFilter(id) {
+    setPref("app", id ? String(id).slice(0, 200) : "");
+  }
+
+  // Where focus goes after a switch re-renders the page, so a keyboard user keeps their place.
+  var pendingFocus = null;
+  function restoreFocus(scope) {
+    var want = pendingFocus;
+    pendingFocus = null;
+    if (!want) return;
+    var all = scope.querySelectorAll(want.sel);
+    for (var i = 0; i < all.length; i++) {
+      if (all[i].getAttribute("data-key") === want.key) { all[i].focus(); return; }
+    }
+  }
+
+  function chooseRole(role, where) {
+    if (role === currentRole() && current === "needs" && !currentShapeId) return;
+    setRole(role);
+    if (where) pendingFocus = { sel: where, key: role };
+    return go("needs");
+  }
+  // The buttons of the switch: one per role, the chosen one pressed. `cls` is the look: the
+  // sidebar's row, or the pill bar at the top of a page on a narrow screen (where the sidebar
+  // is hidden).
+  function roleSwitch(cls) {
+    var now = currentRole();
+    return ROLES.map(function (role) {
+      return el("button", { class: cls, "data-key": role, "data-role": role,
+                            "aria-pressed": String(role === now), text: ROLE_LABELS[role],
+                            onclick: function () { chooseRole(role, "." + cls); } });
+    });
+  }
+  function renderRoleNav() {
+    if (!roleNavEl.firstChild) {
+      roleNavEl.appendChild(el("p", { class: "slabel", text: "View as" }));
+      roleSwitch("snav").forEach(function (b) { roleNavEl.appendChild(b); });
+    }
+    var now = currentRole();
+    var buttons = roleNavEl.querySelectorAll("button");
+    for (var i = 0; i < buttons.length; i++) {
+      buttons[i].setAttribute("aria-pressed", String(buttons[i].getAttribute("data-role") === now));
+    }
+  }
+  // The same switch at the top of a page, shown only where the sidebar is not.
+  function roleBar() {
+    return el("div", { class: "rolebar", role: "group", "aria-label": "View as" },
+              roleSwitch("rolebtn"));
+  }
+  function routeLabel(route) {
+    return route.id === "needs" && currentRole() !== "engineering"
+      ? ROLE_LABELS[currentRole()] : route.label;
+  }
+  function rolePending(role) {
+    return el("div", { class: "detail ny" }, [
+      roleBar(),
+      el("header", { class: "ny-top" }, [el("h1", { text: ROLE_LABELS[role] }),
+                                         el("div", { class: "guide-slot" })]),
+      el("div", { class: "ny-empty" }, [
+        el("p", { text: "This front page is not part of this build yet. Your choice is kept." }),
+        el("div", { class: "row-actions" }, [
+          el("button", { class: "ghost", text: "Back to Engineering",
+                         onclick: function () { chooseRole("engineering"); } })
+        ])
+      ])
+    ]);
+  }
+  // ---- end of role views ----------------------------------------------------------------
+
   function renderNav() {
+    renderRoleNav();
     clear(navEl);
     navEl.appendChild(el("p", { class: "slabel", text: "Console" }));
     ROUTES.forEach(function (r) {
@@ -1221,10 +1341,10 @@ DASHBOARD_HTML = r"""<!doctype html>
                 ? { id: "setupct", text: lastSetup ? lastSetup.done + " of 4" : "" } : null);
       var b = ct
         ? el("button", { class: "snav", onclick: function () { go(r.id); } }, [
-            el("span", { text: r.label }),
+            el("span", { text: routeLabel(r) }),
             el("span", { class: "ct", id: ct.id, text: ct.text })
           ])
-        : el("button", { class: "snav", text: r.label,
+        : el("button", { class: "snav", text: routeLabel(r),
                          onclick: function () { go(r.id); } });
       if (r.id === current) b.setAttribute("aria-current", "page");
       navEl.appendChild(b);
@@ -1300,7 +1420,7 @@ DASHBOARD_HTML = r"""<!doctype html>
       api("/shapes").then(function (d) { noteOverview(d.overview); }, function () {});
     }
     var route = ROUTES.filter(function (r) { return r.id === id; })[0] || ROUTES[0];
-    renderCrumbs([{ text: route.label }]);
+    renderCrumbs([{ text: routeLabel(route) }]);
     return route.render();
   }
   function mount(node) {
@@ -3599,48 +3719,189 @@ DASHBOARD_HTML = r"""<!doctype html>
     return h && typeof h.need_you === "number" ? String(h.need_you) : "";
   }
 
-  async function renderNeedsYou() {
+  // The "needs" route: the chosen role's front page. It reads /shapes once (for the chosen
+  // app when a filter is on) and hands the overview and the failures to that role's page.
+  var knownApps = {};      // app id -> the name to show, from every read; the filter's chips
+  var frontShapes = [];    // the failures on screen, for a row's button
+  function noteApps(shapes) {
+    (shapes || []).forEach(function (s) {
+      (s.apps || []).forEach(function (a) { if (a && a.id) knownApps[a.id] = appName(a); });
+    });
+  }
+
+  async function renderFrontPage() {
+    var role = currentRole();
+    var build = ROLE_PAGES[role];
+    if (!build) { mount(rolePending(role)); restoreFocus(viewEl); return; }
     mountLoading(skeleton("board"));
-    var data, status;
+    var app = appFilter();
+    var data, status, page;
     try {
-      data = await api("/shapes");
+      data = await api(app ? "/shapes?app=" + encodeURIComponent(app) : "/shapes");
+      if (app && !Object.keys(knownApps).length) {
+        // A remembered filter on a fresh page: the other apps' chips come from the whole list.
+        var all = await api("/shapes").catch(function () { return null; });
+        if (all) noteApps(all.shapes);
+      }
       status = await adminApi("/status").catch(function () { return lastStatus || {}; });
       lastStatus = status;
       if (guideReady) await guideReady;
+      var shapes = data.shapes || [];
+      noteApps(shapes);
+      // The sidebar's counts and the palette describe the whole host, never one app of it.
+      if (!app) { lastShapes = shapes; noteOverview(data.overview); renderStageNav(); }
+      frontShapes = shapes;
+      page = await build(data.overview || {}, shapes);
     } catch (e) { return mount(fail(e)); }
-    if (current !== "needs" || currentShapeId) return;   // the person moved on
-    var shapes = data.shapes || [];
-    lastShapes = shapes;
-    noteOverview(data.overview);
-    renderStageNav();
-    if (!shapes.length) return mount(firstScreen(status));
-    mount(needsPage(data.overview || {}, shapes));
+    if (current !== "needs" || currentShapeId || role !== currentRole() ||
+        app !== appFilter()) return;   // the person moved on
+    mount(page);
+    restoreFocus(viewEl);
   }
 
-  function needsPage(overview, shapes) {
+  // A link is a pointer: its label is text, and its address is a real link only when safeUrl
+  // accepts it. The console never fetches it.
+  var LINK_KIND = { pull_request: "Pull request", ticket: "Ticket", ci_run: "CI run",
+                    other: "Link" };
+  var LINK_STATUS = {
+    open: { text: "Open", tone: "" },
+    claimed_fixed: { text: "Claimed fixed", tone: "warn" },
+    closed: { text: "Closed", tone: "" }
+  };
+  function linkLine(link) {
+    var kind = LINK_KIND[link.kind] || LINK_KIND.other;
+    var label = String(link.label || kind);
+    var anchor = extLink(link.url, label);
+    if (anchor) anchor.setAttribute("aria-label", label + " (opens in a new tab)");
+    return el("span", { class: "ny-link" }, [kind + ": ", anchor || label]);
+  }
+
+  // "40 min", "2 h", "1 day": how long a failure has been waiting. Nothing when the host
+  // holds no time for it.
+  function waitingText(iso, nowMs) {
+    var t = parseWhen(iso);
+    if (t === null) return "";
+    var mins = Math.max(1, Math.floor((nowMs - t) / 60000));
+    if (mins < 60) return mins + " min";
+    var hours = Math.floor(mins / 60);
+    if (hours < 24) return hours + " h";
+    var days = Math.floor(hours / 24);
+    return days + (days === 1 ? " day" : " days");
+  }
+  // A time the host wrote without a zone is UTC, as the host reads it.
+  function parseWhen(iso) {
+    if (!iso) return null;
+    var raw = String(iso).replace(" ", "T");
+    if (!(/(Z|[+-]\d\d:?\d\d)$/i).test(raw)) raw += "Z";
+    var t = Date.parse(raw);
+    return isNaN(t) ? null : t;
+  }
+  // The hosted sample was recorded at one moment, so "2 h ago" would be false there.
+  function sinceText(iso) {
+    var t = parseWhen(iso);
+    return t === null ? "" : "since " + new Date(t).toLocaleDateString(undefined,
+      { day: "numeric", month: "short" });
+  }
+  // The median as a person says it: minutes, hours, or days.
+  function hoursText(h) {
+    function one(x) { return String(Math.round(x * 10) / 10); }
+    function plural(x, unit) { return one(x) + " " + unit + (one(x) === "1" ? "" : "s"); }
+    if (h < 1) return Math.round(h * 60) + " min";
+    if (h < 24) return plural(h, "hour");
+    return plural(h / 24, "day");
+  }
+  // An app shows by the name the host holds for it, and by its id when it holds none.
+  function appName(a) {
+    return (a && (a.name || a.id)) ? String(a.name || a.id) : "";
+  }
+
+  // The tiles under the title. A number the host cannot back is not shown: a missing or null
+  // value hides its tile or note, and is never drawn as 0 or a dash.
+  function engineeringTiles(h, filtered) {
+    var tiles = [];
+    function has(x) { return typeof x === "number" && isFinite(x); }
+    if (has(h.need_you)) tiles.push({ key: "need", value: String(h.need_you), label: "need you",
+                                       note: null });
+    if (has(h.proven_7d)) {
+      tiles.push({ key: "proven", value: String(h.proven_7d), label: "proven fixed this week",
+                   note: has(h.claimed_unproven) && h.claimed_unproven > 0
+                     ? h.claimed_unproven + " more claimed, not proven" : null });
+    }
+    if (has(h.median_report_to_proven_hours)) {
+      var n = h.proven_first_7d;
+      tiles.push({ key: "median", value: hoursText(h.median_report_to_proven_hours),
+                   label: "median report to proven fix",
+                   note: has(n) && n > 0 ? "over " + n + (n === 1 ? " failure" : " failures") +
+                                           " first proven this week" : null });
+    }
+    if (has(h.people_open)) {
+      tiles.push({ key: "reports", value: h.people_open.toLocaleString(),
+                   label: "reports in open failures",
+                   note: filtered ? "Includes reports from other apps" : null });
+    }
+    return tiles;
+  }
+
+  // The app filter: "All apps" and one button per app the host has seen, the chosen one
+  // pressed. It narrows the failures to those with at least one report from that app.
+  function engineeringFilter() {
+    var cur = appFilter();
+    var ids = Object.keys(knownApps);
+    if (cur && ids.indexOf(cur) < 0) ids.push(cur);
+    if (ids.length < 2 && !cur) return null;
+    ids.sort(function (x, y) {
+      var a = knownApps[x] || x, b = knownApps[y] || y;
+      return a < b ? -1 : a > b ? 1 : 0;
+    });
+    function chip(id, label) {
+      return el("button", { class: "afchip", "data-key": id || "", "aria-pressed": String(cur === id),
+                            text: label,
+                            onclick: function () {
+                              if (cur === id) return;
+                              setAppFilter(id);
+                              pendingFocus = { sel: ".afchip", key: id || "" };
+                              go("needs");
+                            } });
+    }
+    return el("div", { class: "afilter", role: "group", "aria-label": "Filter by app" },
+              [chip(null, "All apps")].concat(ids.map(function (id) {
+                return chip(id, knownApps[id] || id);
+              })));
+  }
+
+  // ---- Engineering: the queue ----
+  function renderEngineering(overview, shapes) {
+    var filter = appFilter();
+    if (!shapes.length && !filter) return firstScreen(lastStatus || {});
     var headline = overview.headline || {};
     var groups = overview.needs_you || [];
     var byId = {};
     shapes.forEach(function (s) { byId[s.shape_id] = s; });
-    var n = headline.need_you || 0;
-    var proven = headline.proven_7d || 0;
-    var people = headline.people_open || 0;
+    var n = typeof headline.need_you === "number" ? headline.need_you : 0;
+    var tiles = engineeringTiles(headline, !!filter);
+    var sub = "Grouped by what to do next, with the newest fix attempt beside each one.";
+    if (filter) {
+      sub += " Showing failures with at least one report from " +
+             (knownApps[filter] || filter) + ". Report counts include every app.";
+    }
 
     var root = el("div", { class: "detail ny" }, [
+      roleBar(),
       el("header", { class: "ny-top" }, [
         el("h1", {}, n
-          ? [el("b", { text: String(n) }), document.createTextNode(n === 1 ? " needs you"
-                                                                            : " need you")]
+          ? [el("b", { text: String(n) }), document.createTextNode(n === 1 ? " failure needs you"
+                                                                            : " failures need you")]
           : ["Nothing needs you"]),
         el("div", { class: "guide-slot" }),
-        el("ul", { class: "ny-stats" }, [
-          el("li", {}, [el("b", { text: String(proven) }),
-                        document.createTextNode(" proven fixed this week")]),
-          el("li", {}, [el("b", { text: people.toLocaleString() }),
-                        document.createTextNode((people === 1 ? " person" : " people") +
-                                                " affected by open failures")])
-        ])
-      ])
+        el("p", { class: "ny-sub", text: sub })
+      ]),
+      tiles.length ? el("ul", { class: "ny-stats ny-kpis" }, tiles.map(function (t) {
+        return el("li", { class: "ny-kpi" }, [
+          el("b", { text: t.value }), el("span", { text: t.label }),
+          t.note ? el("small", { text: t.note }) : null
+        ]);
+      })) : null,
+      engineeringFilter()
     ]);
     // The hosted sample console: its proven fix needs nobody, so it is not in a group. Lead
     // with it, so a visitor sees the whole loop before the queue.
@@ -3649,7 +3910,9 @@ DASHBOARD_HTML = r"""<!doctype html>
     if (provenShape) root.appendChild(provenLead(provenShape));
     if (!n) {
       root.appendChild(el("div", { class: "ny-empty" }, [
-        el("p", { text: "No open failure is waiting on a person right now." }),
+        el("p", { text: filter && !shapes.length
+          ? "No failure has a report from this app yet."
+          : "No open failure is waiting on a person right now." }),
         el("div", { class: "row-actions" }, [
           el("button", { class: "ghost", text: "See all failures",
                          onclick: function () { go("board"); } }),
@@ -3696,7 +3959,10 @@ DASHBOARD_HTML = r"""<!doctype html>
     ]);
   }
 
-  // One row: the failure, one short line on why it is here, people, age, one button.
+  // One row: the failure, why it is here and which apps it came from, its newest fix attempt,
+  // how long it has waited, one button.
+  var PROOF_PILL = { held_out_failed: VOCAB.held_out_failed, tests_modified: "Changed the tests",
+                     not_fixed: "Still fails after the fix" };
   function needsRow(g, item, shape) {
     var a = needsAction(item.action);
     var title = shape ? headlineFor(shape) : (item.title || "Untitled failure");
@@ -3704,16 +3970,36 @@ DASHBOARD_HTML = r"""<!doctype html>
     var btn = el("button", { class: g.id === "ready_for_fix" ? "primary" : "ghost",
                              text: a.label });
     btn.onclick = function () { runNeedsAction(item, btn); };
-    var people = item.people || 0;
+    // A kept failure still counts the reports from its other apps; with a filter on, say so.
+    var reports = item.people || 0;
+    var filtered = !!appFilter();
+    var reportsText = filtered
+      ? (reports === 1 ? "1 report in this failure"
+                       : reports.toLocaleString() + " reports in this failure")
+      : (reports === 1 ? "1 report" : reports.toLocaleString() + " reports");
+    var names = (item.apps || []).map(appName).filter(Boolean);
+    var meta = (names.length ? names.join(", ") + " \u00b7 " : "") + reportsText;
+    // The newest fix attempt. A proof that failed is the headline of its group, so it leads.
+    var link = item.newest_link;
+    var pill = g.id === "proof_failed"
+      ? { text: PROOF_PILL[item.proof] || "Failed its proof", tone: "bad" }
+      : link ? (LINK_STATUS[link.status] || { text: "Linked", tone: "" })
+             : { text: "No attempt yet", tone: "" };
+    var waited = item.waiting_since
+      ? (DEMO ? sinceText(item.waiting_since) : waitingText(item.waiting_since, Date.now()))
+      : "";
     return el("li", { class: "ny-row" }, [
       el("div", { class: "ny-main" }, [
         el("button", { class: "ny-title" + (tech ? " mono" : ""), text: title, title: title,
                        onclick: function () { openShape(item.shape_id); } }),
-        why
+        why,
+        el("span", { class: "ny-meta", text: meta })
       ]),
-      el("span", { class: "ny-people",
-                   text: people === 1 ? "1 person" : people.toLocaleString() + " people" }),
-      el("span", { class: "ny-age", text: relativeDay(item.last_seen) || "" }),
+      el("div", { class: "ny-fix" }, [
+        el("span", { class: "pill" + (pill.tone ? " " + pill.tone : ""), text: pill.text }),
+        link ? linkLine(link) : null
+      ]),
+      el("span", { class: "ny-wait" }, waited ? [el("small", { text: "Waiting" }), waited] : []),
       btn
     ]);
   }
@@ -3760,7 +4046,7 @@ DASHBOARD_HTML = r"""<!doctype html>
 
   // A row's button: the failure page's next action for this failure, read fresh.
   async function runNeedsAction(item, button) {
-    var shape = lastShapes.filter(function (s) { return s.shape_id === item.shape_id; })[0];
+    var shape = frontShapes.filter(function (s) { return s.shape_id === item.shape_id; })[0];
     var traceId = shape && shape.representative_trace_id;
     if (button.disabled) return;          // already on its way
     if (!traceId) return openShape(item.shape_id);
