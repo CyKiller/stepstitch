@@ -41,7 +41,7 @@ test.describe("public demo console", () => {
     // The header line's three numbers, and the open failures grouped by the next action.
     await expect(page.locator(".ny-top h1")).toContainText(/need(s)? you/)
     await expect(page.locator(".ny-stats")).toContainText("proven fixed this week")
-    await expect(page.locator(".ny-stats")).toContainText("affected by open failures")
+    await expect(page.locator(".ny-stats")).toContainText("reports in open failures")
     await expect(page.locator(".ny-group").first()).toBeVisible()
     await page.getByRole("button", { name: "Trends", exact: true }).first().click()
     await expect(page).toHaveURL(/#\/trends$/)
