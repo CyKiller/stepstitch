@@ -311,8 +311,141 @@ def test_headline_counts_proven_in_last_7_days_only():
         _red("ready", occurrences=4),
     ]
     h = headline(shapes, now=NOW)
-    assert h == {"need_you": 2, "proven_7d": 4, "people_open": 7}
+    assert {k: h[k] for k in ("need_you", "proven_7d", "people_open")} == {
+        "need_you": 2, "proven_7d": 4, "people_open": 7}
 
 
 def test_headline_on_an_empty_deployment():
-    assert headline([], now=NOW) == {"need_you": 0, "proven_7d": 0, "people_open": 0}
+    assert headline([], now=NOW) == {
+        "need_you": 0, "proven_7d": 0, "people_open": 0,
+        "claimed_unproven": 0, "median_report_to_proven_hours": None}
+
+
+# ---- time to a proven fix, claimed versus proven, counts by app --------------------------
+# The router adds, per shape: first_seen (earliest report), first_confirmed_at (earliest
+# confirmed verification), claimed (a claimed_fixed link), claimed_at, newest_link, apps,
+# frozen_at, failed_proof_at. A report after the proof is last_seen > first_confirmed_at.
+from stepstitch_service.metrics import leadership  # noqa: E402
+
+
+def _p(sid, first, proven=None, *, claimed=False, claimed_at=None, occurrences=1,
+       apps=(), last_seen=None, stage=None):
+    return {"shape_id": sid, "plain_summary": sid, "occurrences": occurrences,
+            "stage": stage or ("fixed" if proven else "reproduced"),
+            "first_seen": first, "last_seen": last_seen or first,
+            "first_confirmed_at": proven,
+            "confirmed_at": proven, "claimed": claimed, "claimed_at": claimed_at,
+            "apps": [{"id": a, "name": a.title(), "count": n} for a, n in apps]}
+
+
+def test_median_report_to_proven_uses_first_report_and_first_confirmation():
+    shapes = [
+        _p("a", "2026-11-28T00:00:00+00:00", "2026-11-28T02:00:00+00:00"),    # 2h
+        _p("b", "2026-11-27T00:00:00+00:00", "2026-11-27T10:00:00+00:00"),    # 10h
+        _p("c", "2026-11-26T00:00:00+00:00", "2026-11-26T05:00:00+00:00"),    # 5h
+        _p("d", "2026-11-25T00:00:00+00:00", "2026-11-25T08:00:00+00:00"),    # 8h
+    ]
+    h = headline(shapes, now=NOW)
+    assert h["median_report_to_proven_hours"] == 6.5
+    assert leadership(shapes, now=NOW)["median_report_to_proven_hours"] == 6.5
+
+
+def test_no_proven_fix_gives_null_not_zero():
+    shapes = [_p("a", "2026-11-28T00:00:00+00:00")]
+    assert headline(shapes, now=NOW)["median_report_to_proven_hours"] is None
+    lead = leadership(shapes, now=NOW)
+    assert lead["median_report_to_proven_hours"] is None
+    assert lead["previous_median_report_to_proven_hours"] is None
+    assert lead["reports_fixed"] == 0
+    assert leadership([], now=NOW)["weeks"][-1]["proven"] == 0
+
+
+def test_claimed_unproven_counts_only_open_failures_with_a_claimed_link():
+    shapes = [
+        _p("claimed", "2026-11-28T00:00:00+00:00", claimed=True),
+        _p("plain", "2026-11-28T00:00:00+00:00"),
+        # Proven: the claim is moot.
+        _p("proved", "2026-11-28T00:00:00+00:00", "2026-11-28T03:00:00+00:00", claimed=True),
+        # Open but a confirmed verification exists (came back): not "claimed, unproven" either.
+        _p("back", "2026-11-20T00:00:00+00:00", "2026-11-21T00:00:00+00:00", claimed=True,
+           stage="reproduced"),
+    ]
+    assert headline(shapes, now=NOW)["claimed_unproven"] == 1
+
+
+def test_weeks_series_buckets_by_the_injected_clock():
+    # NOW is Monday 2026-11-30 12:00 UTC. Weeks start on Monday 00:00 UTC.
+    shapes = [
+        _p("w0", "2026-11-30T01:00:00+00:00", "2026-11-30T09:00:00+00:00"),       # this week
+        _p("w1", "2026-11-24T01:00:00+00:00", "2026-11-25T09:00:00+00:00"),       # 11-23 week
+        _p("w1b", "2026-11-23T00:00:00+00:00", "2026-11-23T00:00:00+00:00",
+           claimed=True, claimed_at="2026-11-23T00:00:00+00:00"),                 # boundary: in
+        _p("old", "2026-09-01T00:00:00+00:00", "2026-09-02T00:00:00+00:00"),      # outside 4w
+        _p("cl", "2026-11-10T00:00:00+00:00", claimed=True,
+           claimed_at="2026-11-12T00:00:00+00:00"),                               # 11-09 week
+    ]
+    lead = leadership(shapes, now=NOW, weeks=4)
+    assert [w["start"] for w in lead["weeks"]] == [
+        "2026-11-09", "2026-11-16", "2026-11-23", "2026-11-30"]
+    assert [(w["proven"], w["claimed"]) for w in lead["weeks"]] == [
+        (0, 1), (0, 0), (2, 1), (1, 0)]
+
+
+def test_by_app_counts_traces_and_uses_app_names():
+    shapes = [
+        _p("a", "2026-11-28T00:00:00+00:00", occurrences=3, apps=[("web", 2), ("mobile", 1)]),
+        _p("b", "2026-11-28T00:00:00+00:00", "2026-11-28T04:00:00+00:00", occurrences=4,
+           apps=[("web", 4)]),
+        _p("none", "2026-11-28T00:00:00+00:00", occurrences=9),
+    ]
+    by_app = leadership(shapes, now=NOW)["by_app"]
+    assert by_app == [{"id": "web", "name": "Web", "open": 2, "proven": 4},
+                      {"id": "mobile", "name": "Mobile", "open": 1, "proven": 0}]
+
+
+def test_waiting_since_never_precedes_the_first_report():
+    first = "2026-11-28T10:00:00+00:00"
+    base = {"first_seen": first}
+    shapes = [
+        {**_red("ready"), **base, "frozen_at": "2026-11-29T00:00:00+00:00"},
+        {**_red("early"), **base, "frozen_at": "2026-11-01T00:00:00+00:00"},
+        {**_n("bad", verdicts=["not_fixed"]), **base,
+         "failed_proof_at": "2026-11-29T05:00:00+00:00"},
+        {**_n("wait"), **base},
+        {**_n("nodata"), "first_seen": None},
+    ]
+    got = {i["shape_id"]: i["waiting_since"] for g in needs_you(shapes) for i in g["items"]}
+    assert got == {"ready": "2026-11-29T00:00:00+00:00", "early": first,
+                   "bad": "2026-11-29T05:00:00+00:00", "wait": first, "nodata": None}
+
+
+def test_previous_window_median_is_null_when_empty():
+    shapes = [_p("a", "2026-11-28T00:00:00+00:00", "2026-11-28T04:00:00+00:00")]
+    lead = leadership(shapes, now=NOW, weeks=2)
+    assert lead["median_report_to_proven_hours"] == 4.0
+    assert lead["previous_median_report_to_proven_hours"] is None
+    shapes.append(_p("p", "2026-11-05T00:00:00+00:00", "2026-11-05T09:00:00+00:00"))
+    lead = leadership(shapes, now=NOW, weeks=2)
+    assert lead["previous_median_report_to_proven_hours"] == 9.0
+    assert lead["median_report_to_proven_hours"] == 4.0
+
+
+def test_reports_fixed_and_came_back_in_the_window():
+    shapes = [
+        _p("a", "2026-11-28T00:00:00+00:00", "2026-11-28T04:00:00+00:00", occurrences=3,
+           last_seen="2026-11-29T00:00:00+00:00"),         # reported again after the proof
+        _p("b", "2026-11-28T00:00:00+00:00", "2026-11-29T04:00:00+00:00", occurrences=2),
+        _p("old", "2026-01-01T00:00:00+00:00", "2026-01-02T04:00:00+00:00", occurrences=7),
+    ]
+    lead = leadership(shapes, now=NOW, weeks=4)
+    assert lead["reports_fixed"] == 5 and lead["came_back"] == 1
+
+
+def test_newest_link_is_passed_through_only_in_the_expected_shape():
+    link = {"kind": "ticket", "label": "T-1", "url": "https://x.example/1", "status": "open"}
+    shapes = [{**_n("a"), "newest_link": link, "apps": [{"id": "web", "name": "Web", "count": 2}]},
+              _n("b")]
+    items = {i["shape_id"]: i for g in needs_you(shapes) for i in g["items"]}
+    assert items["a"]["newest_link"] == link and items["b"]["newest_link"] is None
+    assert items["a"]["apps"] == [{"id": "web", "name": "Web", "count": 2}]
+    assert items["b"]["apps"] == []
