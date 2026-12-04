@@ -38,6 +38,7 @@ from .attestation import (
 from .blockers import explain as explain_blocker
 from .delivery.base import DeliveryError, DeliveryService, RecordWriter
 from .egress import guard_outbound
+from .events import DEFAULT_LIMIT, MAX_LIMIT, CursorError, read_events
 from .evidence import ASSERTED, GRADE_MEANING, MEASURED, SIGNED, TamperError, derive_grade
 from .evidence import verify_bundle as verify_evidence_bundle
 from .fix_memory import fingerprint as fix_fingerprint
@@ -1150,6 +1151,21 @@ def create_stepstitch_router(
             rows = []     # a store that predates the table has no links
         await _audit("stepstitch.links_read", _actor_id(admin), {"trace_id": trace_id})
         return {"links": [_link_row(r) for r in rows or []]}
+
+    @router.get("/events")
+    async def get_events(
+        after: Optional[str] = Query(None, max_length=512),
+        limit: int = Query(DEFAULT_LIMIT, ge=1, le=MAX_LIMIT),
+        admin: Any = Depends(require_admin),
+    ) -> Dict[str, Any]:
+        """What changed, oldest first, for a tool that polls. No report text, ever.
+
+        Pass the ``next`` of the last page as ``after`` to continue. ``next`` is null when
+        the page is empty: keep the cursor you have."""
+        try:
+            return await read_events(fetchall, after=after, limit=limit)
+        except CursorError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
 
     @router.get("/session/{trace_id}/status")
     async def get_report_status(
