@@ -1802,8 +1802,8 @@ def create_stepstitch_router(
     async def _annotate_times_and_links(by_trace: Dict[str, Dict[str, Any]]) -> None:
         """More batched reads for the role pages, by the loaded trace ids, aggregated in SQL:
         each shape's first confirmed verification, when its reproduction was frozen, when a
-        fix last failed its proof, and its links (the newest, and whether any says "claimed
-        fixed"). A read the store cannot answer leaves the defaults (None / False)."""
+        fix last failed its proof, and its newest link. A read the store cannot answer leaves
+        the defaults (None)."""
         ids = list(by_trace)
         if not ids:
             return
@@ -1838,11 +1838,6 @@ def create_stepstitch_router(
             found, when = by_trace.get(row[0]), _iso(row[1])
             if found is not None and when and _later(found["failed_proof_at"], when):
                 found["failed_proof_at"] = when
-        for row in await _read_by_ids(
-                "SELECT DISTINCT trace_id FROM stepstitch_trace_links WHERE status = ? "
-                "AND trace_id", (CLAIMED_STATUS,), ids):
-            if row[0] in by_trace:
-                by_trace[row[0]]["claimed"] = True
         newest: Dict[int, Any] = {}
         for row in await _read_by_ids(
                 "SELECT trace_id, kind, label, url, status, updated_at "
@@ -1869,17 +1864,25 @@ def create_stepstitch_router(
                 "SELECT fingerprint, app_id, MIN(created_at), MAX(created_at), COUNT(*) "
                 "FROM stepstitch_traces WHERE fingerprint IS NOT NULL "
                 "GROUP BY fingerprint, app_id") or []
+            # A proof is read by the verification's OWN stored fingerprint, not through its
+            # trace: retention deletes trace rows and keeps verification rows, so a join would
+            # drop every proof of a purged trace and make a later proof look like the first.
             proofs = await fetchall(
-                "SELECT t.fingerprint, t.app_id, MIN(v.created_at) FROM stepstitch_verifications v "
+                "SELECT fingerprint, MIN(created_at) FROM stepstitch_verifications "
+                "WHERE verdict = ? AND fingerprint IS NOT NULL GROUP BY fingerprint",
+                (VERDICT_CONFIRMED_FIXED,)) or []
+            # Older rows stored no fingerprint: those, and only those, go through the trace.
+            proofs += await fetchall(
+                "SELECT t.fingerprint, MIN(v.created_at) FROM stepstitch_verifications v "
                 "JOIN stepstitch_traces t ON t.id = v.trace_id "
-                "WHERE v.verdict = ? AND t.fingerprint IS NOT NULL "
-                "GROUP BY t.fingerprint, t.app_id", (VERDICT_CONFIRMED_FIXED,)) or []
+                "WHERE v.verdict = ? AND v.fingerprint IS NULL AND t.fingerprint IS NOT NULL "
+                "GROUP BY t.fingerprint", (VERDICT_CONFIRMED_FIXED,)) or []
             oldest = await fetchall("SELECT MIN(created_at) FROM stepstitch_traces") or []
         except Exception as exc:
             if not is_older_schema(exc):
                 raise
             logger.debug("stepstitch: leadership reads unavailable", exc_info=True)
-            return [], None
+            return [], None, None
         labels = await _read_app_labels()
         key_of: Dict[str, Optional[str]] = {}
 
@@ -1916,15 +1919,35 @@ def create_stepstitch_router(
                 f["last_seen"] = last
             f["occurrences"] += int(count)
             f["apps"].append({"id": app_id, "name": labels.name(app_id), "count": int(count)})
-        for fp_text, app_id, first in proofs:
+        # A proof belongs to the failure, whichever app's trace was verified (as on the
+        # board, where the stage is decided per failure): every failure with reports in
+        # scope gets its earliest proof.
+        proven: Dict[str, Any] = {}
+        for fp_text, first in proofs:
             key = _key(fp_text)
-            hit = failures.get(key) if key else None
-            if hit is None or (app is not None and app_id != app) or first is None:
-                continue
-            if _before(first := _iso(first), hit["first_confirmed_at"]):
-                hit["first_confirmed_at"] = first
+            if key is not None and first is not None and _before(
+                    first := _iso(first), proven.get(key)):
+                proven[key] = first
+        for key, first in proven.items():
+            if key in failures:
+                failures[key]["first_confirmed_at"] = first
+        # Failures someone says are fixed (a claimed_fixed link on any of their traces) that
+        # nothing has proven, among those with reports in scope. No links table: unknown.
+        claimed: Optional[int] = None
+        try:
+            claimed = len({
+                k for k in (_key(r[0]) for r in await fetchall(
+                    "SELECT DISTINCT t.fingerprint FROM stepstitch_trace_links l "
+                    "JOIN stepstitch_traces t ON t.id = l.trace_id "
+                    "WHERE l.status = ? AND t.fingerprint IS NOT NULL",
+                    (CLAIMED_STATUS,)) or [])
+                if k is not None and k in failures and k not in proven})
+        except Exception as exc:
+            if not is_older_schema(exc):
+                raise
+            logger.debug("stepstitch: claimed links unavailable", exc_info=True)
         covered = _iso(oldest[0][0]) if oldest and oldest[0] else None
-        return list(failures.values()), covered
+        return list(failures.values()), covered, claimed
 
     async def _annotate_for_needs_you(shapes: List[Dict[str, Any]]) -> None:
         """Add the fields the "Needs you" grouping reads to each shape (additive keys only).
@@ -1944,8 +1967,7 @@ def create_stepstitch_router(
                           "red_verdict": None, "held_out_check": None,
                           "held_out_failed": False, "readiness_blocking": False,
                           "blocker": None, "confirmed_at": None, "first_confirmed_at": None,
-                          "frozen_at": None, "failed_proof_at": None, "claimed": False,
-                          "newest_link": None})
+                          "frozen_at": None, "failed_proof_at": None, "newest_link": None})
         by_trace: Dict[str, Dict[str, Any]] = {}
         for shape in shapes:
             for tid in shape["trace_ids"]:
@@ -2071,7 +2093,7 @@ def create_stepstitch_router(
             # the board and the overview so every number on the page agrees with the list.
             shapes = [s for s in shapes if any(a["id"] == app for a in s["apps"])]
         await _annotate_for_needs_you(shapes)
-        failures, covered_since = await _leadership_inputs(app)
+        failures, covered_since, claimed = await _leadership_inputs(app)
         await _audit("stepstitch.shapes", _actor_id(admin), {"shapes": len(shapes)})
         return {"status": "ok", "stages": list(STAGE_ORDER), "shapes": shapes,
                 "board": shape_board(shapes),
@@ -2085,7 +2107,8 @@ def create_stepstitch_router(
                     # three numbers. `now` comes from the same injectable clock as the axis.
                     "needs_you": overview_needs_you(shapes),
                     "headline": overview_headline(
-                        shapes, now=_now(), failures=failures, covered_since=covered_since),
+                        shapes, now=_now(), failures=failures, covered_since=covered_since,
+                        claimed_unproven=claimed),
                     # Additive: time to a proven fix, claimed versus proven, counts by app.
                     "leadership": overview_leadership(
                         failures, now=_now(), weeks=weeks, covered_since=covered_since,
