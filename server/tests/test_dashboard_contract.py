@@ -424,7 +424,7 @@ def test_default_route_is_needs_you():
     # The sidebar, in the approved order: Needs you lands, Trends keeps the charts.
     assert re.findall(r'\{ id: "(\w+)"', routes) == [
         "needs", "board", "trends", "setup", "agents", "governance"]
-    assert '{ id: "needs", label: "Needs you", render: renderNeedsYou }' in routes
+    assert '{ id: "needs", label: "Needs you", render: renderFrontPage }' in routes
     # It is where the console opens, and where an empty or unknown fragment falls back to.
     assert 'var current = "needs"' in html
     assert 'go(known ? known.id : "needs"' in html
@@ -433,14 +433,16 @@ def test_default_route_is_needs_you():
     assert 'id: "needsct"' in nav
 
     section = _needs_section()
-    assert "async function renderNeedsYou(" in section
+    assert "async function renderFrontPage(" in section
     # The groups and the header line come from the server (metrics.py, where they are
     # tested), never re-derived here.
     assert "overview.needs_you" in section
     for number in ("need_you", "proven_7d", "people_open"):
-        assert f"headline.{number}" in section, f"header line never shows {number}"
-    for words in ('" need you"', '" needs you"', '" proven fixed this week"',
-                  '" affected by open failures"'):
+        assert f"h.{number}" in section, f"header line never shows {number}"
+    # Counts are reports, never people: one identity reports for many users.
+    assert "people affected" not in section and "affected by open failures" not in section
+    for words in ('" failures need you"', '" failure needs you"', '"proven fixed this week"',
+                  '"reports in open failures"'):
         assert words in section, f"header line copy missing: {words}"
     # Four groups in the fixed order, with the approved headings and lines.
     groups = [
@@ -668,8 +670,9 @@ def test_the_proof_check_names_the_demo_policy_by_its_full_path():
 
 
 def test_needs_page_declares_proven_once():
-    page = _fn("needsPage", "function provenLead(")
-    assert page.count("var proven ") == 1
+    page = _fn("renderEngineering", "function provenLead(")
+    assert page.count("var proven ") == 0, "the page reads its tiles from engineeringTiles"
+    assert page.count("engineeringTiles(") == 1
     assert "var provenShape" in page
 
 
@@ -722,3 +725,217 @@ def test_an_unread_failure_state_runs_as_retry_only(tmp_path):
     assert got["unread"] == ["retry", "Retry"]
     assert got["opened"] == [["s1", {"fromHash": True, "refresh": True}]]
     assert got["empty"] == "freeze"
+
+
+# --- 0.15.0: role front pages, starting with Engineering -----------------------------------
+
+_ROLE_NODE_PRELUDE = """
+var store = {};
+var localStorage = {
+  getItem: function (k) {
+    return Object.prototype.hasOwnProperty.call(store, k) ? store[k] : null;
+  },
+  setItem: function (k, v) { store[k] = String(v); }
+};
+function Node(tag) {
+  this.tag = tag; this.attrs = {}; this.kids = []; this.className = ""; this._t = "";
+}
+Node.prototype.setAttribute = function (k, v) { this.attrs[k] = v; };
+Node.prototype.appendChild = function (c) { this.kids.push(c); return c; };
+Object.defineProperty(Node.prototype, "textContent", {
+  set: function (v) { this._t = v; },
+  get: function () {
+    return this._t + this.kids.map(function (k) { return k.textContent; }).join("");
+  }
+});
+var document = {
+  createElement: function (t) { return new Node(t); },
+  createTextNode: function (t) { var n = new Node("#text"); n._t = t; return n; }
+};
+function anchors(n, out) {
+  out = out || [];
+  if (n.tag === "a") out.push(n);
+  n.kids.forEach(function (k) { anchors(k, out); });
+  return out;
+}
+"""
+
+
+def _run_node(tmp_path, body: str) -> dict:
+    import json
+    import shutil
+    import subprocess
+
+    import pytest
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not on PATH")
+    harness = tmp_path / "role_views.js"
+    harness.write_text(_ROLE_NODE_PRELUDE + body, encoding="utf-8")
+    run = subprocess.run([node, str(harness)], capture_output=True, text=True, timeout=60,
+                         shell=False, check=False)
+    assert run.returncode == 0, run.stderr
+    return json.loads(run.stdout)
+
+
+def _between(start: str, end: str) -> str:
+    at = DASHBOARD_HTML.index(start)
+    return DASHBOARD_HTML[at:DASHBOARD_HTML.index(end, at)]
+
+
+def _role_section() -> str:
+    return _between("// ---- role views", "// ---- end of role views")
+
+
+def test_four_roles_and_engineering_is_the_default(tmp_path):
+    section = _role_section()
+    assert 'var ROLES = ["engineering", "support", "security", "leadership"];' in section
+    # The sidebar group is named for what it does, and each role is a toggle button.
+    assert '"View as"' in DASHBOARD_HTML
+    assert 'id="rolenav"' in DASHBOARD_HTML
+    assert '"aria-pressed"' in _fn("roleSwitch", "// ---- end of role views")
+    # Roles are front pages, not access levels: the switch goes to the "needs" route, which
+    # every role shares, and no route is added, removed or hidden by role.
+    assert re.findall(r'\{ id: "(\w+)"', _routes()) == [
+        "needs", "board", "trends", "setup", "agents", "governance"]
+    assert 'go("needs")' in _fn("chooseRole", "// ---- end of role views")
+    assert "ROLE_PAGES" in section and "engineering: renderEngineering" in section
+    # Executed: nothing stored means Engineering.
+    got = _run_node(tmp_path, _between("  function pref(", "  var tech = pref")
+                    + "function renderEngineering() {}; " + section + """
+console.log(JSON.stringify({ role: currentRole(), roles: ROLES }));""")
+    assert got["role"] == "engineering"
+    assert got["roles"] == ["engineering", "support", "security", "leadership"]
+
+
+def test_role_and_app_choice_are_remembered(tmp_path):
+    section = _role_section()
+    assert 'setPref("role", role)' in section and 'setPref("app", ' in section
+    got = _run_node(tmp_path, _between("  function pref(", "  var tech = pref")
+                    + "function renderEngineering() {}; " + section + """
+var out = {};
+setRole("security");
+out.role = currentRole();
+store.ss_role = "root";                  // a value nobody set through the console
+out.bad_role = currentRole();
+setAppFilter("accounts");
+out.app = appFilter();
+setAppFilter(null);
+out.cleared = appFilter();
+setPref("tech", true);
+out.tech = pref("tech", false);
+console.log(JSON.stringify(out));""")
+    assert got == {"role": "security", "bad_role": "engineering", "app": "accounts",
+                   "cleared": None, "tech": True}
+    # The switch is a button group: pressed state is announced, nothing relies on colour.
+    switch = _fn("roleSwitch", "// ---- end of role views")
+    assert "aria-pressed" in switch and "onclick" in switch
+
+
+def test_engineering_rows_show_the_newest_link_and_waiting_time(tmp_path):
+    page = _between("function renderEngineering(", "function provenLead(")
+    row = _between("function needsRow(", "// The row's one-line reason")
+    assert "item.newest_link" in row and "item.waiting_since" in row and "item.apps" in row
+    assert "linkLine(" in row and "waitingText(" in row
+    assert "claimed_fixed" in DASHBOARD_HTML[DASHBOARD_HTML.index("var LINK_STATUS"):]
+    # The failure still counts reports from every app: the row says so when a filter is on.
+    assert '" reports in this failure"' in row
+    # One filter reads and one stores; the page reads the failures for that app only.
+    assert '"/shapes?app=" + encodeURIComponent(app)' in DASHBOARD_HTML
+    assert "ROLE_PAGES[role]" in _between("async function renderFrontPage(", "function linkLine(")
+    assert "headline" in page
+    got = _run_node(tmp_path, _between("  function waitingText(", "  function appName(")
+                    + """
+var now = Date.parse("2026-12-03T12:00:00Z");
+console.log(JSON.stringify([
+  waitingText("2026-12-03T11:20:00Z", now), waitingText("2026-12-03T10:00:00+00:00", now),
+  waitingText("2026-12-02T09:00:00Z", now), waitingText("2026-11-29 12:00:00", now),
+  waitingText(null, now), waitingText("not a time", now)]));""")
+    assert got == ["40 min", "2 h", "1 day", "4 days", "", ""]
+
+
+def test_link_urls_render_only_through_safe_url(tmp_path):
+    line = _fn("linkLine", "function waitingText(")
+    assert "extLink(" in line
+    assert "safeUrl(rawUrl)" in _fn("extLink", "// ---- fingerprint glyph")
+    assert "innerHTML" not in line and "fetch(" not in line
+    prelude = (_between("  function el(", "  function svg(")
+               + _between("  function clear(", "  // ---- fingerprint glyph")
+               + _between("  var LINK_KIND = ", "  function waitingText("))
+    got = _run_node(tmp_path, prelude + """
+function view(link) {
+  var node = linkLine(link), a = anchors(node);
+  return { text: node.textContent,
+           links: a.map(function (x) { return [x.attrs.href, x.attrs.rel, x.attrs.target]; }) };
+}
+console.log(JSON.stringify([
+  view({ kind: "pull_request", label: "PR 412", url: "https://git.example.com/pr/412" }),
+  view({ kind: "ticket", label: "TKT-9", url: "javascript:alert(1)" }),
+  view({ kind: "ticket", label: "TKT-9", url: "data:text/html,x" }),
+  view({ kind: "other", label: "<img src=x onerror=alert(1)>", url: null }),
+  view({ kind: "ci_run", label: "Run 7", url: "HTTP://ci.example.com/7" })]));""")
+    ok, js, data, markup, upper = got
+    assert ok["links"] == [["https://git.example.com/pr/412", "noopener noreferrer", "_blank"]]
+    assert ok["text"] == "Pull request: PR 412"
+    for refused in (js, data, markup):
+        assert refused["links"] == [], "an unsafe or missing URL must stay plain text"
+    assert js["text"] == "Ticket: TKT-9" and "javascript" not in js["text"]
+    assert markup["text"] == "Link: <img src=x onerror=alert(1)>"   # text, never markup
+    assert upper["links"][0][0] == "HTTP://ci.example.com/7"
+
+
+def test_headline_omits_the_median_when_null(tmp_path):
+    section = _between("  function hoursText(", "  function appName(")
+    tiles = _between("  function engineeringTiles(", "  function renderEngineering(") \
+        if "  function renderEngineering(" in DASHBOARD_HTML else ""
+    assert tiles, "engineeringTiles must sit before renderEngineering"
+    got = _run_node(tmp_path, section + tiles + """
+function keys(h, f) {
+  return engineeringTiles(h, f).map(function (t) { return t.key + ":" + t.value; });
+}
+var base = { need_you: 4, proven_7d: 6, people_open: 31 };
+console.log(JSON.stringify({
+  none: keys(base, false),
+  null_median: keys(Object.assign({}, base, { median_report_to_proven_hours: null,
+                    claimed_unproven: null, proven_first_7d: null }), false),
+  median: keys(Object.assign({}, base, { median_report_to_proven_hours: 33.6,
+                    proven_first_7d: 5 }), false),
+  zero_median: keys(Object.assign({}, base, { median_report_to_proven_hours: 0 }), false),
+  notes: engineeringTiles(Object.assign({}, base, { claimed_unproven: 2 }), false)
+           .map(function (t) { return t.note; }),
+  gone: engineeringTiles({}, false).length,
+  filtered: engineeringTiles(base, true).map(function (t) { return t.label + "|" + t.note; }),
+  hours: [hoursText(0.5), hoursText(1), hoursText(5.25), hoursText(33.6), hoursText(24),
+          hoursText(100)]
+}));""")
+    assert got["none"] == ["need:4", "proven:6", "reports:31"]
+    assert got["null_median"] == ["need:4", "proven:6", "reports:31"]
+    assert got["median"] == ["need:4", "proven:6", "median:1.4 days", "reports:31"]
+    # A measured 0 is a value (reports closed at once): it shows, as a time.
+    assert "median:30 min" not in got["zero_median"] and any(
+        k.startswith("median:") for k in got["zero_median"])
+    assert got["notes"] == [None, "2 more claimed, not proven", None]
+    assert got["gone"] == 0, "no headline, no tiles: never a 0"
+    # With an app filter the report count still spans every app of a kept failure.
+    reports = [x for x in got["filtered"] if x.startswith("reports")][0]
+    assert "other apps" in reports
+    assert got["hours"] == ["30 min", "1 hour", "5.3 hours", "1.4 days", "1 day", "4.2 days"]
+
+
+def test_app_filter_shows_raw_ids_when_no_names_are_set(tmp_path):
+    names = _between("  function appName(", "  function engineeringTiles(")
+    got = _run_node(tmp_path, names + """
+console.log(JSON.stringify([
+  appName({ id: "checkout", name: "checkout", count: 3 }),
+  appName({ id: "acc-7", name: "Accounts", count: 1 }),
+  appName({ id: "orphan" }), appName({ id: "blank", name: "" })]));""")
+    assert got == ["checkout", "Accounts", "orphan", "blank"]
+    section = _between("function engineeringFilter(", "function renderEngineering(") \
+        if "function engineeringFilter(" in DASHBOARD_HTML else ""
+    assert section, "the app filter row must be built by engineeringFilter"
+    assert '"aria-pressed"' in section and '"All apps"' in section
+    assert "setAppFilter(" in section and "textContent" not in section.replace("text:", "")
+    # The chips are the apps the host has seen, so they come from the unfiltered read too.
+    assert "knownApps" in DASHBOARD_HTML
+    assert 'api("/shapes")' in _between("async function renderFrontPage(", "function linkLine(")
