@@ -3,8 +3,8 @@ import { GITHUB_URL } from "@/lib/links";
 
 const numbers = [
   {
-    value: `${REFEREE_RUNS} of ${REFEREE_RUNS}`,
-    body: "runs must fail before a test counts. A dead app never counts as a bug.",
+    value: `At least ${REFEREE_RUNS}`,
+    body: "runs, and every one must fail. A dead app never counts as a bug.",
   },
   {
     value: BENCHMARK.scriptTime.stepstitch,
@@ -43,7 +43,7 @@ export function ProofStrip() {
               <dd className="text-[14.5px] leading-relaxed text-muted">
                 {n.body}
                 {n.compare ? (
-                  <span className="mt-2 block text-[13px] text-muted/90">{n.compare}</span>
+                  <span className="mt-2 block text-[13px] text-muted">{n.compare}</span>
                 ) : null}
               </dd>
             </div>

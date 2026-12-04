@@ -24,7 +24,7 @@ export function ReviewerCard() {
             One page that answers the questions a regulated team asks before a pilot, each
             with the file or test that proves it.
           </p>
-          <ul className="grid gap-2.5 pl-5 text-[15px] leading-relaxed text-muted marker:text-fg/30 [list-style:disc]">
+          <ul className="grid gap-2.5 pl-5 text-[15px] leading-relaxed text-muted marker:text-muted [list-style:disc]">
             {points.map(([lead, rest]) => (
               <li key={lead}>
                 <span className="font-medium text-fg">{lead}</span> {rest}

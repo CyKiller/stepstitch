@@ -164,7 +164,7 @@ export function ConsolePicture({ runId }: { runId: number }) {
 
         <div className="overflow-hidden rounded-xl border border-line bg-surface-2">
           <p className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 border-b border-line px-3.5 py-2 text-[11.5px] text-muted">
-            <span className="font-mono text-fg/80">{FIX.file}</span>
+            <span className="font-mono text-fg">{FIX.file}</span>
             <span>{FIX.message}</span>
           </p>
           <pre className="overflow-x-auto px-3.5 py-2.5 font-mono text-[11.5px] leading-[1.7] sm:text-[12px]">

@@ -34,7 +34,8 @@ export function AgentsSection() {
           <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
             <CopyTextButton text={AGENT_PROMPT} label="Copy this prompt for your agent" />
             <p className="text-[13.5px] text-muted">
-              Agent tokens can read evidence. They can never record a verdict.
+              The token connect gives an agent can read evidence. It can never record a
+              verdict.
             </p>
           </div>
         </div>

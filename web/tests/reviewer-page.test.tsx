@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
@@ -8,6 +8,7 @@ import {
   COMPLIANCE_MAP,
   DATA_FLOW,
   NEVER_CAPTURED,
+  NOT_IN_CROSSWALK,
   PILOT_CHECKLIST,
   REVIEWER_BLOCKS,
   REVIEWER_DOCS,
@@ -95,6 +96,30 @@ describe("the security reviewer page", () => {
       expect(row, rule).toBeDefined();
       expect(row!.evidence.length, rule).toBeGreaterThan(0);
     }
+  });
+
+  it("says which rows the compliance crosswalk does not cover, and that stays true", () => {
+    const crosswalk = readFileSync(join(REPO, "COMPLIANCE-EVIDENCE.md"), "utf8");
+    const outside = COMPLIANCE_MAP.filter((c) => c.outsideCrosswalk).map((c) => c.rule);
+    expect(outside.some((r) => r.startsWith("DORA"))).toBe(true);
+    expect(outside.some((r) => r.startsWith("PCI DSS"))).toBe(true);
+    // The note is only honest while the crosswalk really leaves these out.
+    expect(crosswalk).not.toMatch(/\bDORA\b/);
+    expect(crosswalk).not.toContain("6.4.3");
+    const { container } = render(<SecurityPage />);
+    const notes = container.querySelectorAll("[data-outside-crosswalk]");
+    expect(notes).toHaveLength(outside.length);
+    for (const n of notes) expect(n.textContent).toBe(NOT_IN_CROSSWALK);
+  });
+
+  it("gives the section chips and every file link a visible keyboard focus", () => {
+    const { container } = render(<SecurityPage />);
+    const links = [
+      ...container.querySelectorAll('nav[aria-label="On this page"] a'),
+      ...container.querySelectorAll("[data-evidence]"),
+    ];
+    expect(links.length).toBeGreaterThan(20);
+    for (const a of links) expect(a.className).toContain("focus-visible:outline-2");
   });
 
   it("ties every never-captured item to an enforcing test file", () => {

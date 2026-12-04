@@ -102,7 +102,7 @@ export const DATA_FLOW: { place: string; does: string; evidence: Evidence[] }[] 
   {
     place: "Your server",
     does:
-      "The host scrubs every report again before storing it, never trusting the browser, and keeps it in your own database. Every read is admin-only and audited.",
+      "The host scrubs every report again before storing it, never trusting the browser, and keeps it in your own database. Every read needs an admin or a scoped agent token, and is audited.",
     evidence: [
       { path: "service/stepstitch_service/scrubber.py" },
       { path: "service/stepstitch_service/router.py" },
@@ -153,9 +153,20 @@ export const AGENT_BOUNDARY: { title: string; body: string; evidence: Evidence[]
 ];
 
 /** Block 4: the compliance map. Each row says what StepStitch does, never that you comply. */
-export const COMPLIANCE_MAP: { rule: string; what: string; evidence: Evidence[] }[] = [
+/** Said on rows the repository's compliance crosswalk does not cover. */
+export const NOT_IN_CROSSWALK =
+  "Not in the repository's compliance crosswalk (COMPLIANCE-EVIDENCE.md). This row states facts about StepStitch only.";
+
+export const COMPLIANCE_MAP: {
+  rule: string;
+  what: string;
+  evidence: Evidence[];
+  /** True when COMPLIANCE-EVIDENCE.md does not map this rule. */
+  outsideCrosswalk?: boolean;
+}[] = [
   {
     rule: "PCI DSS 4.0, requirement 6.4.3 (scripts on payment pages)",
+    outsideCrosswalk: true,
     what:
       "The SDK is one script with no runtime dependencies, so your inventory has one entry, and it skips card-number and password fields entirely. Authorizing it and pinning its integrity stay with you.",
     evidence: [
@@ -176,6 +187,7 @@ export const COMPLIANCE_MAP: { rule: string; what: string; evidence: Evidence[] 
   },
   {
     rule: "DORA (ICT third-party risk and exit planning)",
+    outsideCrosswalk: true,
     what:
       "StepStitch is self-hosted under Apache-2.0 and its evidence sits in your own database, so there is no StepStitch service to depend on or to exit.",
     evidence: [{ path: "LICENSE" }, { path: "docker-compose.yml" }],

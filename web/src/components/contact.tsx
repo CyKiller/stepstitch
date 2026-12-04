@@ -7,10 +7,10 @@ import { ArrowRight, CheckCircle } from "@phosphor-icons/react";
 type State = "idle" | "submitting" | "done" | "error" | "not_delivered";
 
 export function Contact({
-  title = "Book a pilot",
-  body = "Self-host the open-source core today, or talk to us about a managed pilot with white-glove integration and a compliance packet for your reviewers.",
-  question = "What are you trying to reproduce?",
-  submit = "Book a pilot",
+  title = "Questions before a pilot",
+  body = "Ask what the docs and the reviewer page do not answer. You can also self-host the open-source core today without asking anyone.",
+  question = "What does your reviewer need to know?",
+  submit = "Send the question",
 }: {
   title?: string;
   body?: string;

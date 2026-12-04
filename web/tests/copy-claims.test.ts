@@ -16,7 +16,23 @@ const PAGES = [
   "agents/page.tsx",
   "quickstart/page.tsx",
   "who-its-for/page.tsx",
+  "page.tsx",
+  "security/page.tsx",
 ].map((p) => join(APP, p));
+
+// What the home page and the reviewer page actually render: their components and the
+// data modules their sentences live in. The page files alone hold almost no copy.
+const SHIPPED_COPY = [
+  "src/components/hero.tsx",
+  "src/components/console-picture.tsx",
+  "src/components/proof-strip.tsx",
+  "src/components/how-steps.tsx",
+  "src/components/agents-section.tsx",
+  "src/components/reviewer-card.tsx",
+  "src/lib/console-sample.ts",
+  "src/lib/reviewer.ts",
+  "src/lib/proof.ts",
+].map((p) => join(process.cwd(), p));
 
 // A capture verb immediately followed by a sensitive object.
 const CAPTURE_RE =
@@ -35,8 +51,8 @@ function offendingClaims(text: string): string[] {
 }
 
 describe("buyer-facing copy never claims screen/input/raw capture", () => {
-  for (const page of PAGES) {
-    it(`${page.split("/app/")[1]} makes no affirmative capture claim`, () => {
+  for (const page of [...PAGES, ...SHIPPED_COPY]) {
+    it(`${page.split("/src/")[1]} makes no affirmative capture claim`, () => {
       const text = readFileSync(page, "utf8");
       expect(offendingClaims(text)).toEqual([]);
     });
@@ -93,6 +109,8 @@ function walk(dir: string): string[] {
 const ALL_COPY = [
   ...walk(join(process.cwd(), "src", "app")),
   ...walk(join(process.cwd(), "src", "components")),
+  // Data modules whose strings render as page copy.
+  ...SHIPPED_COPY.filter((f) => f.includes(`${sep}lib${sep}`) || f.includes("/lib/")),
 ];
 
 /**
@@ -158,11 +176,14 @@ describe("buyer copy uses direct punctuation", () => {
 describe("'live' claims are conditional, never ambient", () => {
   const COMPONENTS = join(process.cwd(), "src", "components");
 
-  it("the homepage demo section makes no unconditional live-service claim", () => {
-    // The LiveDemo panel can silently fall back to the bundled sample, so the static copy
-    // around it must not assert liveness — the in-panel disclosure carries that per-source.
-    const text = readFileSync(join(COMPONENTS, "demo-section.tsx"), "utf8");
-    expect(text).not.toMatch(/live from a running/i);
+  it("the home page claims nothing is live", () => {
+    // The console on the home page is a picture of the demo, not a running service, so
+    // none of the copy that renders there may call it live.
+    // The reviewer data is excluded: "the live scrub boundary" there is the running host.
+    for (const file of SHIPPED_COPY.filter((f) => !f.endsWith("reviewer.ts"))) {
+      const copy = renderedCopy(readFileSync(file, "utf8")).replace(/aria-live/g, "");
+      expect(copy, file).not.toMatch(/\blive\b/i);
+    }
   });
 
   it("the demo panel discloses both provenance states", () => {

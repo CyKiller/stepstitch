@@ -40,7 +40,15 @@ const steps: { title: string; body: string; artifact: ReactNode }[] = [
   {
     title: "Get a test that fails the same way",
     body: `StepStitch writes a Playwright test from those steps and runs it ${REFEREE_RUNS} times in a real browser. Every run has to fail.`,
-    artifact: <Code label="From the demo's test">{SPEC}</Code>,
+    artifact: (
+      <div className="grid min-w-0 gap-2">
+        <Code label="From the demo's test">{SPEC}</Code>
+        <p className="text-[13px] leading-relaxed text-muted">
+          25.005 is a test value the demo sets in its own settings. What the customer typed
+          was never captured.
+        </p>
+      </div>
+    ),
   },
   {
     title: "Hand it to a developer or an agent",
@@ -64,7 +72,7 @@ function Code({ label, children }: { label: string; children: ReactNode }) {
   return (
     <pre
       aria-label={label}
-      className="overflow-x-auto rounded-xl border border-line bg-surface-2 px-3.5 py-3 font-mono text-[11.5px] leading-[1.7] text-fg/90"
+      className="overflow-x-auto rounded-xl border border-line bg-surface-2 px-3.5 py-3 font-mono text-[11.5px] leading-[1.7] text-fg"
     >
       <code>{children}</code>
     </pre>
@@ -85,11 +93,11 @@ export function HowSteps() {
             check.
           </p>
         </div>
-        <ol className="mt-12 grid gap-4 md:grid-cols-2">
+        <ol className="mt-12 grid grid-cols-1 gap-4 md:grid-cols-2">
           {steps.map((s, i) => (
             <li
               key={s.title}
-              className="grid content-start gap-4 rounded-2xl border border-line bg-surface p-6"
+              className="grid min-w-0 grid-cols-1 content-start gap-4 rounded-2xl border border-line bg-surface p-5 sm:p-6"
             >
               <div className="flex items-start gap-3">
                 <span
