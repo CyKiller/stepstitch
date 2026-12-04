@@ -156,9 +156,12 @@ def test_a_store_made_before_links_gains_the_table(tmp_path):
     conn.close()
 
 
-def test_the_hosted_sample_lists_empty_and_refuses_writes():
+def test_the_hosted_sample_lists_its_recorded_links_and_refuses_writes():
     client = TestClient(build_demo_app())
-    tid = client.get(f"{_PFX}/sessions").json()["sessions"][0]["trace_id"]
-    assert client.get(f"{_PFX}/session/{tid}/links").json() == {"links": []}
+    claimed = client.get(f"{_PFX}/session/trc_demo_statement_reproduced/links").json()["links"]
+    assert [(link["kind"], link["status"]) for link in claimed] == [
+        ("pull_request", "claimed_fixed")]
+    assert client.get(f"{_PFX}/session/trc_demo_card_untriaged/links").json() == {"links": []}
+    tid = "trc_demo_statement_reproduced"
     assert client.post(f"{_PFX}/session/{tid}/links", json=LINK).status_code == 403
     assert client.put(f"{_PFX}/links/x", json={"status": "closed"}).status_code == 403

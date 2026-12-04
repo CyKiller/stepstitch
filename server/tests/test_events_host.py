@@ -88,11 +88,19 @@ def test_a_bad_cursor_is_a_400_for_an_agent_too(tmp_path):
     conn.close()
 
 
-def test_the_hosted_sample_answers_with_an_empty_feed(tmp_path):
+def test_the_hosted_sample_feed_is_recorded_events_with_ids_and_times_only(tmp_path):
     client = TestClient(build_demo_app())
     r = client.get(f"{_PFX}/events")
     assert r.status_code == 200, r.text
-    assert r.json() == {"events": [], "next": None}
+    events = r.json()["events"]
+    assert events
+    kinds = {e["type"] for e in events}
+    assert {"report.received", "fix.claimed", "fix.verified", "link.updated"} <= kinds
+    assert "test.written" not in kinds
+    allowed = {"id", "type", "at", "trace_id", "app_id", "stage", "status", "link_id"}
+    for event in events:
+        assert set(event) <= allowed, sorted(set(event) - allowed)
+        assert event["trace_id"].startswith("trc_demo_")
 
 
 def test_an_agent_read_of_the_feed_is_audited_under_the_agent(tmp_path):
