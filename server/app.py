@@ -167,6 +167,7 @@ def create_app_from_env():
         ingest_token=ingest_token,
         sign_blob=sign_blob,
         base_url=base_url,
+        purge_interval_hours=(purge_interval / 3600 if purge_interval > 0 else None),
     )
 
     # The public, credential-free demo console. Opt-in: a self-hosted deployment has no
