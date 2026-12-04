@@ -297,15 +297,20 @@ def parse_time(value: Any) -> Optional[datetime]:
     return _as_utc(value) if value not in (None, "") else None
 
 
+_FROM_SHAPES: Any = object()
+
+
 def headline(shapes: Sequence[Dict[str, Any]], *, now: datetime,
              failures: Optional[Sequence[Dict[str, Any]]] = None,
-             covered_since: Any = None) -> Dict[str, Any]:
+             covered_since: Any = None, claimed_unproven: Any = _FROM_SHAPES) -> Dict[str, Any]:
     """The numbers on the overview's header line.
 
     ``need_you``    open failures waiting on a person (every item in :func:`needs_you`)
     ``proven_7d``   shapes whose newest confirmed fix is in the 7 days up to ``now`` (inclusive)
     ``people_open`` people affected by open failures
-    ``claimed_unproven``  open failures with a ``claimed_fixed`` link and no confirmed fix
+    ``claimed_unproven``  failures with a ``claimed_fixed`` link and no confirmed fix: the
+                    caller's whole-store count when given (None = it cannot be known),
+                    else counted over ``shapes``
     ``proven_first_7d``  failures whose FIRST confirmed fix is in those 7 days
     ``median_report_to_proven_hours``  the median over exactly that set (see
                     :func:`_median_hours`); None when the set is empty
@@ -336,7 +341,8 @@ def headline(shapes: Sequence[Dict[str, Any]], *, now: datetime,
         "need_you": sum(len(g["items"]) for g in needs_you(shapes)),
         "proven_7d": proven,
         "people_open": people_affected(opened),
-        "claimed_unproven": claimed_unproven(shapes),
+        "claimed_unproven": (_claimed_unproven(shapes) if claimed_unproven is _FROM_SHAPES
+                             else claimed_unproven),
         "proven_first_7d": first_count,
         "median_report_to_proven_hours": median,
     }
@@ -361,7 +367,7 @@ def _effective_start(start: datetime, covered_since: Any) -> Optional[datetime]:
     return None if oldest is None else max(start, oldest)
 
 
-def claimed_unproven(shapes: Sequence[Dict[str, Any]]) -> int:
+def _claimed_unproven(shapes: Sequence[Dict[str, Any]]) -> int:
     """Open failures that someone says are fixed (a ``claimed_fixed`` link) and nothing has
     proven yet."""
     return sum(1 for s in open_shapes(shapes)
@@ -494,6 +500,6 @@ def leadership(failures: Sequence[Dict[str, Any]], *, now: datetime, weeks: int 
 __all__ = [
     "open_shapes", "people_affected", "repeat_rate", "daily_series", "people_series",
     "stage_breakdown", "worst_hit_pages", "summary", "needs_you", "headline",
-    "leadership", "claimed_unproven", "parse_time",
+    "leadership", "parse_time",
     "GROUP_ORDER", "GROUP_ACTION",
 ]
