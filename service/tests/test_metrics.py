@@ -551,3 +551,10 @@ def test_newest_link_is_passed_through_only_in_the_expected_shape():
     assert items["b"]["newest_link"] is None
     assert items["a"]["apps"] == [{"id": "web", "name": "Web", "count": 2}]
     assert items["b"]["apps"] == []
+
+
+def test_headline_takes_a_whole_store_claimed_count_over_the_pages():
+    shapes = [_p("claimed", "2026-11-28T00:00:00+00:00", claimed=True)]
+    assert headline(shapes, now=NOW)["claimed_unproven"] == 1            # the page, when alone
+    assert headline(shapes, now=NOW, claimed_unproven=5)["claimed_unproven"] == 5
+    assert headline(shapes, now=NOW, claimed_unproven=None)["claimed_unproven"] is None

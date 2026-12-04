@@ -99,13 +99,29 @@ class _DB:
                 if t["fingerprint"] is not None:
                     groups.setdefault((t["fingerprint"], t["app_id"]), []).append(t["created_at"])
             return [(fp, app, min(c), max(c), len(c)) for (fp, app), c in groups.items()]
-        if q.startswith("SELECT t.fingerprint, t.app_id, MIN(v.created_at) FROM"):
+        if q.startswith("SELECT fingerprint, MIN(created_at) FROM stepstitch_verifications "
+                        "WHERE verdict = ? AND fingerprint IS NOT NULL GROUP BY fingerprint"):
+            groups = {}
+            for v in self.verifications:
+                if v["verdict"] == params[0] and v["fingerprint"] is not None:
+                    groups.setdefault(v["fingerprint"], []).append(v["created_at"])
+            return [(fp, min(c)) for fp, c in groups.items()]
+        if q.startswith("SELECT t.fingerprint, MIN(v.created_at) FROM stepstitch_verifications "
+                        "v JOIN stepstitch_traces t ON t.id = v.trace_id WHERE v.verdict = ? "
+                        "AND v.fingerprint IS NULL"):
             groups = {}
             for v in self.verifications:
                 t = self.traces.get(v["trace_id"])
-                if t and t["fingerprint"] is not None and v["verdict"] == params[0]:
-                    groups.setdefault((t["fingerprint"], t["app_id"]), []).append(v["created_at"])
-            return [(fp, app, min(c)) for (fp, app), c in groups.items()]
+                if (t and t["fingerprint"] is not None and v["verdict"] == params[0]
+                        and v["fingerprint"] is None):
+                    groups.setdefault(t["fingerprint"], []).append(v["created_at"])
+            return [(fp, min(c)) for fp, c in groups.items()]
+        if q.startswith("SELECT DISTINCT t.fingerprint FROM stepstitch_trace_links l JOIN "
+                        "stepstitch_traces t ON t.id = l.trace_id WHERE l.status = ? AND "
+                        "t.fingerprint IS NOT NULL"):
+            return [(fp,) for fp in {self.traces[r[0]]["fingerprint"] for r in self.links
+                                     if r[4] == params[0] and r[0] in self.traces
+                                     and self.traces[r[0]]["fingerprint"] is not None}]
         if q.startswith("SELECT MIN(created_at) FROM stepstitch_traces"):
             times = [t["created_at"] for t in self.traces.values()]
             return [(min(times) if times else None,)]
@@ -128,10 +144,6 @@ class _DB:
         if q.startswith("SELECT trace_id, MAX(frozen_at) FROM stepstitch_frozen_repros "
                         "WHERE trace_id IN"):
             return [(t, w) for t, w in self.frozen_at.items() if t in params]
-        if q.startswith("SELECT DISTINCT trace_id FROM stepstitch_trace_links "
-                        "WHERE status = ? AND trace_id IN"):
-            return [(t,) for t in {r[0] for r in self.links if r[4] == params[0]}
-                    if t in params[1:]]
         if q.startswith("SELECT trace_id, kind, label, url, status, updated_at FROM "
                         "stepstitch_trace_links WHERE trace_id IN"):
             return [r for r in self.links if r[0] in params]
@@ -636,7 +648,9 @@ def test_leadership_for_one_app_counts_only_that_apps_reports():
     assert everyone["app"] is None and everyone["reports_fixed"] == 2
     only_web = _overview(client, app="web")["leadership"]
     assert only_web["app"] == "web" and only_web["reports_fixed"] is not None
-    assert only_web["reports_fixed"] == 0 and only_web["median_report_to_proven_hours"] is None
+    # The failure is proven (on the mobile trace), so web's one report counts as fixed; the
+    # proof precedes web's first report, so there is no web duration to put in the median.
+    assert only_web["reports_fixed"] == 1 and only_web["median_report_to_proven_hours"] is None
     assert [a["id"] for a in only_web["by_app"]] == ["web"]
     only_mobile = _overview(client, app="mobile")["leadership"]
     assert only_mobile["reports_fixed"] == 1
@@ -737,5 +751,82 @@ def test_a_store_without_links_or_freeze_times_still_serves_the_overview():
     client, _ = _build_reading(wrap)
     _ingest(client)
     ov = _overview(client)
-    assert ov["headline"]["claimed_unproven"] == 0
+    assert ov["headline"]["claimed_unproven"] is None     # no links table: not a number it can back
     assert ov["needs_you"][0]["items"][0]["newest_link"] is None
+
+
+# --- first proofs survive retention; claimed counts cover the whole store --------------------
+
+def _purge(db, tid):
+    """Retention deletes the trace row and keeps the verification row."""
+    del db.traces[tid]
+    db.order.remove(tid)
+
+
+def test_a_first_proof_made_before_the_oldest_stored_report_is_still_the_first_proof():
+    client, db = _build(clock=lambda: NOW)
+    old = _ingest(client)
+    _at(db, old, "2026-10-21T00:00:00+00:00")                  # day -40
+    _prove(client, db, old, "2026-10-26T00:00:00+00:00")       # day -35
+    _purge(db, old)                                            # its trace is gone, its proof stays
+    again = _ingest(client)                                    # the same failure, reported again
+    _at(db, again, "2026-11-10T00:00:00+00:00")                # day -20
+    _prove(client, db, again, "2026-11-27T00:00:00+00:00")     # proven again
+    fine = _ingest(client, route="/other", status=422, selector="[data-testid=other]")
+    _at(db, fine, "2026-11-25T00:00:00+00:00")
+    _prove(client, db, fine, "2026-11-26T00:00:00+00:00")
+    ov = _overview(client)
+    lead = ov["leadership"]
+    assert lead["covered_since"] == "2026-11-10T00:00:00+00:00"
+    # Only the other failure was first proven in the window.
+    assert lead["median_report_to_proven_hours"] == 24.0
+    assert lead["reports_fixed"] == 1 and ov["headline"]["proven_first_7d"] == 1
+    assert [a["proven"] for a in lead["by_app"]] == [1]
+    assert sum(w["proven"] or 0 for w in lead["weeks"]) == 1
+
+
+def test_a_verification_without_its_own_fingerprint_falls_back_to_its_trace():
+    client, db = _build(clock=lambda: NOW)
+    tid = _ingest(client)
+    _at(db, tid, "2026-11-25T00:00:00+00:00")
+    _prove(client, db, tid, "2026-11-26T00:00:00+00:00")
+    db.verifications[-1]["fingerprint"] = None                 # a row from before it was stored
+    assert _overview(client)["leadership"]["median_report_to_proven_hours"] == 24.0
+    # Neither a stored fingerprint nor a trace to join: nothing to attribute it to.
+    _purge(db, tid)
+    _at(db, _ingest(client, route="/x", status=422, selector="[data-testid=x]"),
+        "2026-11-01T00:00:00+00:00")
+    assert _overview(client)["leadership"]["reports_fixed"] == 0
+
+
+def test_a_proof_belongs_to_the_failure_not_the_app_of_the_verified_trace():
+    client, db = _build(clock=lambda: NOW)
+    base = _ingest(client, route="/old", app_id="x")
+    _at(db, base, OLD)
+    in_x = _ingest(client, app_id="x")
+    in_y = _ingest(client, app_id="y")
+    _at(db, in_x, "2026-11-27T00:00:00+00:00")
+    _at(db, in_y, "2026-11-27T06:00:00+00:00")
+    _prove(client, db, in_y, "2026-11-28T00:00:00+00:00")      # proven on the Y trace
+    lead = _overview(client, app="x")["leadership"]
+    assert lead["reports_fixed"] == 1                          # X's one report
+    assert lead["median_report_to_proven_hours"] == 24.0       # from X's first report
+    assert {a["id"]: a["proven"] for a in lead["by_app"]} == {"x": 1}
+    assert _overview(client, app="y")["leadership"]["reports_fixed"] == 1
+
+
+def test_claimed_unproven_covers_the_whole_store_not_the_newest_page():
+    client, db = _build(clock=lambda: NOW)
+    tids = [_ingest(client, app_id="web" if i < 2 else "mobile", **kw)
+            for i, kw in enumerate(_routes(3))]
+    db.links = [(t, "ticket", "T", "https://t.example/1", "claimed_fixed",
+                 "2026-11-20T00:00:00+00:00") for t in tids]
+    body = client.get(f"{_PFX}/shapes", params={"limit": 1}).json()
+    assert len(body["shapes"]) == 1
+    assert body["overview"]["headline"]["claimed_unproven"] == 3
+    _prove(client, db, tids[0], "2026-11-28T00:00:00+00:00")
+    assert _overview(client)["headline"]["claimed_unproven"] == 2
+    assert _overview(client, app="web")["headline"]["claimed_unproven"] == 1
+    assert _overview(client, app="mobile")["headline"]["claimed_unproven"] == 1
+    # A failure with reports in this app counts, wherever the claimed trace was.
+    assert _overview(client, app="nope")["headline"]["claimed_unproven"] == 0
