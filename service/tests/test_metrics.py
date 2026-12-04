@@ -443,28 +443,38 @@ def test_by_app_counts_reports_and_uses_app_names():
         {"id": "mobile", "name": "Mobile", "open": 1, "proven": 0}]
 
 
-def test_figures_before_the_oldest_stored_report_are_null_not_zero():
-    # Data starts 2026-11-20 (Friday): weeks starting before it are unbacked.
+def test_a_store_that_starts_mid_window_measures_from_where_its_data_starts():
+    # Data starts 2026-11-20 (Friday); the requested window starts Monday 2026-11-09.
+    cover = "2026-11-20T00:00:00+00:00"
     failures = [_f("2026-11-21T00:00:00+00:00", "2026-11-22T00:00:00+00:00", occurrences=2,
                    apps=[("web", 2)]),
-                _f("2026-11-27T00:00:00+00:00", "2026-11-28T00:00:00+00:00")]
-    lead = leadership(failures, now=NOW, weeks=4, covered_since="2026-11-20T00:00:00+00:00")
-    assert lead["covered_since"] == "2026-11-20T00:00:00+00:00"
-    assert [w["proven"] for w in lead["weeks"]] == [None, None, 1, 0]
-    assert lead["median_report_to_proven_hours"] is None
+                _f("2026-11-27T00:00:00+00:00", "2026-11-28T00:00:00+00:00"),
+                # Proven before the data starts (its trace was purged): outside the window.
+                _f("2026-11-10T00:00:00+00:00", "2026-11-11T00:00:00+00:00", occurrences=9)]
+    lead = leadership(failures, now=NOW, weeks=4, covered_since=cover)
+    assert lead["covered_since"] == cover and lead["window_start"] == cover
+    # A week that ends at or before the data has none; the week holding its start is real.
+    assert [w["proven"] for w in lead["weeks"]] == [None, 1, 1, 0]
+    assert lead["median_report_to_proven_hours"] == 24.0
+    assert lead["reports_fixed"] == 3 and lead["came_back"] == 0
+    assert lead["by_app"] == [{"id": "web", "name": "Web", "open": 0, "proven": 2}]
     assert lead["previous_median_report_to_proven_hours"] is None
-    assert lead["reports_fixed"] is None and lead["came_back"] is None
-    assert lead["by_app"] == [{"id": "web", "name": "Web", "open": 0, "proven": None}]
-    # The headline's 7-day window starts 2026-11-23, after the data does: backed.
-    h = headline([], now=NOW, failures=failures, covered_since="2026-11-20T00:00:00+00:00")
+    # A fully covered window behaves as before: requested and effective starts agree.
+    full = leadership(failures, now=NOW, weeks=4, covered_since=COVER)
+    assert full["window_start"] == "2026-11-09T00:00:00+00:00"
+    assert [w["proven"] for w in full["weeks"]] == [1, 1, 1, 0]
+    # The headline's 7 days run from the data when it starts later than they do.
+    h = headline([], now=NOW, failures=failures, covered_since=cover)
     assert h["proven_first_7d"] == 1 and h["median_report_to_proven_hours"] == 24.0
-    # ... but not when the store only starts mid-window.
-    h = headline([], now=NOW, failures=failures, covered_since="2026-11-25T00:00:00+00:00")
-    assert h["proven_first_7d"] is None and h["median_report_to_proven_hours"] is None
-    # No stored reports at all: nothing is backed.
+    h = headline([], now=NOW, failures=failures, covered_since="2026-11-29T00:00:00+00:00")
+    assert h["proven_first_7d"] == 0 and h["median_report_to_proven_hours"] is None
+    # No stored reports at all: nothing is known.
     empty = leadership([], now=NOW, covered_since=None)
-    assert empty["covered_since"] is None and empty["by_app"] == []
+    assert empty["covered_since"] is None and empty["window_start"] is None
+    assert empty["by_app"] == [] and empty["reports_fixed"] is None
+    assert empty["came_back"] is None and empty["median_report_to_proven_hours"] is None
     assert all(w["proven"] is None for w in empty["weeks"])
+    assert headline([], now=NOW, failures=[], covered_since=None)["proven_first_7d"] is None
 
 
 def test_previous_window_median_is_null_when_empty_or_unbacked():
