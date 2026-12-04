@@ -113,3 +113,128 @@ async def storage_roundtrip(execute, fetchone, fetchall) -> None:
         (now,),
     )
     assert [r[0] for r in expired] == [tid3]
+
+
+async def storage_new_sql(execute, fetchone, fetchall) -> None:
+    """The SQL the role views added, run through the real host app on this store.
+
+    The app is driven in-process over ASGI on the caller's event loop, so a Postgres pool
+    (bound to that loop) works the same as the SQLite connection. Cases: the /audit keyset
+    paging, the agents' last-used read, the posture's 7-day refusal count, the links
+    insert/update/list, the events feed over same-instant rows, and the leadership
+    aggregates behind /shapes. The caller starts from empty tables.
+    """
+    import httpx
+    from stepstitch_service.events import REPORT_RECEIVED
+    from stepstitch_service.host.audit import make_db_audit
+    from stepstitch_service.host.auth import build_auth
+    from stepstitch_service.host.host import build_app
+
+    admin, ingest = "storage-admin", "storage-ingest"
+    get_user_id, require_admin = build_auth(admin, ingest)
+    app = build_app(
+        get_user_id=get_user_id, require_admin=require_admin, execute=execute,
+        fetchone=fetchone, fetchall=fetchall, audit=make_db_audit(execute),
+        admin_token=admin, ingest_token=ingest)
+    pfx = "/api/stepstitch/v1"
+    now = datetime.now(timezone.utc).replace(microsecond=0)
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(
+            transport=transport, base_url="http://t",
+            headers={"Authorization": f"Bearer {admin}"}) as http:
+
+        async def trace(tid, when, fingerprint=None, user="u1", app_id="demo"):
+            await execute(
+                "INSERT INTO stepstitch_traces (id, app_id, project_id, user_id, explanation, "
+                "footsteps, trace_metadata, consent_version, retention_expires_at, "
+                "created_at, fingerprint) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (tid, app_id, None, user, None, "[]", "{}", None, None, when, fingerprint))
+
+        async def audit_row(rid, action, when, detail="{}"):
+            await execute(
+                "INSERT INTO stepstitch_audit (id, action, actor, detail, created_at) "
+                "VALUES (?, ?, ?, ?, ?)", (rid, action, "a", detail, when))
+
+        # (a) /audit keyset paging: runs of same-instant rows straddle every page boundary.
+        seeded = [(f"pg{n:02d}", now - timedelta(minutes=n // 3)) for n in range(11)]
+        for rid, when in seeded:
+            await audit_row(rid, "storage.page", when)
+        expected = [r for r, _ in sorted(seeded, key=lambda p: (p[1], p[0]), reverse=True)]
+        seen, cursor = [], None
+        for _ in range(10):
+            url = f"{pfx}/audit?action=storage.page&limit=4" + (
+                f"&before={cursor}" if cursor else "")
+            body = (await http.get(url)).json()
+            seen += [e["id"] for e in body["entries"]]
+            cursor = body["next"]
+            if cursor is None:
+                break
+        assert seen == expected, (seen, expected)
+
+        # (b) last_used: newest agent_access for the agent, null for one never seen.
+        for aid in ("agt-used", "agt-idle"):
+            await execute(
+                "INSERT INTO stepstitch_agents (id, name, token_hash, scope, revoked, "
+                "created_at, created_by) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (aid, aid, "h-" + aid, "repros", False, now, "admin"))
+        for rid, when in (("acc1", now - timedelta(days=2)), ("acc2", now - timedelta(hours=1))):
+            await audit_row(rid, "stepstitch.agent_access", when,
+                            json.dumps({"agent_id": "agt-used"}))
+        agents = {a["id"]: a for a in (await http.get("/admin/agents")).json()["agents"]}
+        assert agents["agt-used"]["last_used"].startswith((now - timedelta(hours=1))
+                                                          .isoformat()[:19])
+        assert agents["agt-idle"]["last_used"] is None
+
+        # (c) posture's 7-day scrub refusal count and distinct users.
+        await audit_row("rej1", "stepstitch.scrub_reject", now - timedelta(days=1))
+        await audit_row("rej2", "stepstitch.scrub_reject", now - timedelta(days=8))
+        await trace("ptr1", now - timedelta(hours=2), user="shared")
+        await trace("ptr2", now - timedelta(hours=1), user="shared")
+        posture = (await http.get("/admin/posture")).json()
+        assert posture["scrub_refusals_7d"] == 1
+        assert posture["distinct_users"] == 1
+        assert posture["last_report_at"].startswith((now - timedelta(hours=1))
+                                                    .isoformat()[:19])
+
+        # (d) links: insert, update, list.
+        made = (await http.post(f"{pfx}/session/ptr1/links", json={
+            "kind": "pull_request", "label": "Fix it",
+            "url": "https://git.example.com/acme/app/pull/1"})).json()["link"]
+        changed = await http.put(f"{pfx}/links/{made['id']}", json={"status": "closed"})
+        assert changed.status_code == 200, changed.text
+        listed = (await http.get(f"{pfx}/session/ptr1/links")).json()["links"]
+        assert [(x["id"], x["status"]) for x in listed] == [(made["id"], "closed")]
+
+        # (e) events feed: five reports share one instant; pages of two lose none, repeat none.
+        stamp = now - timedelta(days=3)
+        for i in range(5):
+            await trace(f"ev{i}", stamp)
+        got, after = [], None
+        for _ in range(30):
+            body = (await http.get(
+                f"{pfx}/events?limit=2" + (f"&after={after}" if after else ""))).json()
+            if not body["events"]:
+                break
+            got += [e["id"] for e in body["events"]]
+            after = body["next"]
+        assert len(got) == len(set(got))
+        assert {f"{REPORT_RECEIVED}:ev{i}" for i in range(5)} <= set(got), got
+
+        # (f) leadership aggregates: MIN/MAX/COUNT per fingerprint on traces, MIN on proofs,
+        # and the oldest stored report, read through /shapes.
+        fp = json.dumps({"route": "/leader", "diagnostic_type": "api_error",
+                         "failing_status": 500, "exception_type": None,
+                         "diagnostic_endpoint": None, "terminal_selector": None})
+        await trace("ld1", now - timedelta(days=5), fingerprint=fp)
+        await trace("ld2", now - timedelta(days=4), fingerprint=fp)
+        await execute(
+            "INSERT INTO stepstitch_verifications (id, trace_id, pre_passed, post_passed, "
+            "verdict, fix_ref, run_url, fingerprint, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            ("ldv1", "ld1", False, True, "confirmed_fixed", None, None, fp,
+             now - timedelta(days=2)))
+        shapes = (await http.get(f"{pfx}/shapes")).json()
+        leadership = shapes["overview"]["leadership"]
+        assert leadership["covered_since"] is not None
+        assert leadership["covered_since"].startswith((now - timedelta(days=5))
+                                                      .isoformat()[:10])
