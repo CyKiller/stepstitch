@@ -90,6 +90,8 @@ _RULES: Tuple[Tuple[str, str, frozenset], ...] = (
     # (they name the work in flight on a reproduced failure). Writing is 'verify' only, and
     # the route narrows it further to traces that credential itself verified.
     ("GET", rf"^{_PFX}/session/[^/]+/links$", _from_tier("repros")),
+    # The events feed names traces, apps and stages, never report text; repro-tier like links.
+    ("GET", rf"^{_PFX}/events$", _from_tier("repros")),
     ("POST", rf"^{_PFX}/session/[^/]+/links$", frozenset({"verify"})),
     ("PUT", rf"^{_PFX}/links/[^/]+$", frozenset({"verify"})),
 )
