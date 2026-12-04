@@ -138,7 +138,7 @@ python -m stepstitch_service.mcp_cli`}
               Read the full docs
             </Button>
             <Button href="/security#contact" variant="secondary" trailingIcon={null}>
-              Talk to us about a managed pilot
+              Ask a question before you self-host
             </Button>
           </div>
         </Reveal>

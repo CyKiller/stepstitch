@@ -5,6 +5,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import Home from "@/app/page";
 import { ConsolePicture } from "@/components/console-picture";
 import { AGENT_PROMPT } from "@/components/agents-section";
+import { COPY_FAILED } from "@/components/command-line";
 import { AGENT_CONNECT, DEMO_PREREQS, DEMO_START } from "@/lib/quickstart-commands";
 import { BENCHMARK, REFEREE_RUNS, REFEREE_SOURCE } from "@/lib/proof";
 import {
@@ -73,6 +74,39 @@ describe("the hero leads with the README's demo command", () => {
     expect(quickstart).toContain("${DEMO_PREREQS}");
   });
 
+  it("claims a few minutes, not a number the console's own estimate contradicts", () => {
+    render(<Home />);
+    const line = screen.getByTestId("demo-prereqs").textContent ?? "";
+    expect(line).toContain("A few minutes on your machine");
+    expect(line).not.toMatch(/\b(five|5) minutes\b/i);
+  });
+
+  it("says the copy failed, to the eye and to a screen reader, when the clipboard refuses", async () => {
+    const writeText = vi.fn().mockRejectedValue(new Error("denied"));
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    render(<Home />);
+    const hero = document.getElementById("top")!;
+    await act(async () => {
+      fireEvent.click(within(hero).getByRole("button", { name: `Copy command: ${DEMO_START}` }));
+    });
+    expect(within(hero).getByRole("button", { name: COPY_FAILED })).toBeTruthy();
+    expect(within(hero).getByText(COPY_FAILED, { selector: "[aria-live]" })).toBeTruthy();
+  });
+
+  it("hides Watch the demo run under reduced motion, since the picture is already complete", () => {
+    render(<Home />);
+    expect(screen.getByRole("button", { name: "Watch the demo run" }).className).toContain(
+      "motion-reduce:hidden",
+    );
+  });
+
+  it("says the typed amount in the demo's test is a test value, not a captured one", () => {
+    render(<Home />);
+    expect(screen.getByText(/25\.005 is a test value the demo sets/)).toBeTruthy();
+    const demo = read("service/stepstitch_service/host/demo_mode.py");
+    expect(demo).toContain('"input_values": {"by_type": {"number": "25.005"}}');
+  });
+
   it("has a keyboard-reachable Watch the demo run button and a How it works link", () => {
     render(<Home />);
     expect(screen.getByRole("button", { name: "Watch the demo run" })).toBeTruthy();
@@ -116,7 +150,9 @@ describe("the proof numbers equal docs/benchmark-sdk-overhead.md", () => {
     render(<Home />);
     const numbers = screen.getAllByTestId("proof-number").map((n) => n.textContent ?? "");
     expect(numbers).toHaveLength(4);
-    expect(numbers[0]).toContain(`${REFEREE_RUNS} of ${REFEREE_RUNS}`);
+    expect(numbers[0]).toContain(`At least ${REFEREE_RUNS}`);
+    expect(numbers[0]).toContain("every one must fail");
+    expect(numbers[0]).toContain("A dead app never counts as a bug.");
     expect(numbers[1]).toContain(BENCHMARK.scriptTime.stepstitch);
     expect(numbers[1]).toContain(BENCHMARK.scriptTime.rrweb);
     expect(numbers[2]).toContain(BENCHMARK.capture.stepstitch);
@@ -238,7 +274,9 @@ describe("the agents section", () => {
     expect(AGENT_PROMPT).toContain("Do not edit the test.");
     expect(screen.getByRole("button", { name: "Copy this prompt for your agent" })).toBeTruthy();
     expect(
-      screen.getByText("Agent tokens can read evidence. They can never record a verdict."),
+      screen.getByText(
+        "The token connect gives an agent can read evidence. It can never record a verdict.",
+      ),
     ).toBeTruthy();
   });
 

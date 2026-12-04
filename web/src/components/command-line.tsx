@@ -4,6 +4,9 @@ import { useEffect, useRef, useState } from "react";
 
 type CopyState = "idle" | "copied" | "failed";
 
+/** What a blocked clipboard says, to the eye and to a screen reader. */
+export const COPY_FAILED = "Copy failed. Select the command and copy it.";
+
 /** Copy text to the clipboard and say what happened, in the button's own words. */
 export function useCopy(text: string) {
   const [state, setState] = useState<CopyState>("idle");
@@ -62,13 +65,19 @@ export function CommandLine({
         type="button"
         onClick={copy}
         data-analytics-event={event}
-        aria-label={state === "copied" ? "Copied" : `Copy command: ${command}`}
+        aria-label={
+          state === "copied"
+            ? "Copied"
+            : state === "failed"
+              ? COPY_FAILED
+              : `Copy command: ${command}`
+        }
         className="min-h-10 shrink-0 rounded-full bg-accent-solid px-4 text-[13px] font-semibold text-accent-fg transition-transform duration-200 ease-[var(--ease-spring)] active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
       >
-        {state === "copied" ? "Copied" : state === "failed" ? "Select and copy" : "Copy"}
+        {state === "copied" ? "Copied" : state === "failed" ? "Copy failed" : "Copy"}
       </button>
       <span className="sr-only" aria-live="polite">
-        {state === "copied" ? "Command copied" : ""}
+        {state === "copied" ? "Command copied" : state === "failed" ? COPY_FAILED : ""}
       </span>
     </div>
   );
@@ -84,7 +93,11 @@ export function CopyTextButton({ text, label }: { text: string; label: string })
       className="min-h-10 rounded-full border border-fg/20 px-4 text-sm font-medium text-fg transition-colors hover:border-fg/40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
     >
       <span aria-live="polite">
-        {state === "copied" ? "Copied" : state === "failed" ? "Select the text and copy it" : label}
+        {state === "copied"
+          ? "Copied"
+          : state === "failed"
+            ? "Copy failed. Select the prompt and copy it."
+            : label}
       </span>
     </button>
   );

@@ -16,7 +16,7 @@ nothing. The full CI gate is re-run as the release gate before any artifact is p
 | Service (compiler, router, privacy, connectors) | **1333** (4 skipped) | `PYTHONPATH=service pytest service/tests/` |
 | Host (auth, dashboard, real Postgres) | **414** (1 skipped) | `PYTHONPATH=service pytest server/tests/` |
 | SDK (type-check + redaction proof) | **41** | `npx vitest run` |
-| Web (marketing site + copy claims) | **294** | `cd web && npx vitest run` |
+| Web (marketing site + copy claims) | **317** | `cd web && npx vitest run` |
 
 Counts are the number pytest/vitest **collect**, and every row is enforced: each suite
 verifies its own row — `test_status_ledger.py` (Service), `test_status_ledger_host.py`

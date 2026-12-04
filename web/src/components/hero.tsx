@@ -7,7 +7,8 @@ import { DEMO_PREREQS, DEMO_START } from "@/lib/quickstart-commands";
 
 /**
  * The first screen: the one command to run, what it needs, and the console it opens.
- * "Watch the demo run" replays the console picture; it is the page's only motion.
+ * "Watch the demo run" replays the console picture; it is the page's only motion, so
+ * under reduced motion the button is hidden and the picture stays on the finished page.
  */
 export function Hero() {
   const [runId, setRunId] = useState(0);
@@ -27,7 +28,7 @@ export function Hero() {
 
           <CommandLine command={DEMO_START} event="hero_copy_demo" className="mt-8 max-w-xl" />
           <p data-testid="demo-prereqs" className="mt-3 text-[13.5px] text-muted">
-            {DEMO_PREREQS} Nothing leaves your machine.
+            A few minutes on your machine, and nothing leaves it. {DEMO_PREREQS}
           </p>
 
           <div className="mt-8 flex flex-wrap items-center gap-x-6 gap-y-3">
@@ -35,7 +36,7 @@ export function Hero() {
               type="button"
               onClick={() => setRunId((n) => n + 1)}
               data-analytics-event="hero_watch_demo"
-              className="min-h-11 rounded-full border border-fg/20 px-5 text-sm font-medium text-fg transition-colors hover:border-fg/45 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+              className="min-h-11 rounded-full border border-fg/20 px-5 motion-reduce:hidden text-sm font-medium text-fg transition-colors hover:border-fg/45 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
             >
               {runId === 0 ? "Watch the demo run" : "Watch it again"}
             </button>

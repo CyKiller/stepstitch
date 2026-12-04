@@ -13,6 +13,7 @@ import {
   COMPLIANCE_MAP,
   DATA_FLOW,
   NEVER_CAPTURED,
+  NOT_IN_CROSSWALK,
   PILOT_CHECKLIST,
   RECORDED,
   REVIEWER_BLOCKS,
@@ -49,7 +50,7 @@ function Files({ evidence }: { evidence: Evidence[] }) {
           target="_blank"
           rel="noreferrer"
           data-evidence={e.path}
-          className="font-mono text-[12px] text-accent underline-offset-4 [overflow-wrap:anywhere] hover:underline"
+          className="font-mono text-[12px] text-accent underline-offset-4 [overflow-wrap:anywhere] hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
         >
           {e.path}
           {e.note ? <span className="text-muted"> ({e.note})</span> : null}
@@ -108,7 +109,7 @@ export default function SecurityPage() {
               <li key={b.id}>
                 <a
                   href={`#${b.id}`}
-                  className="inline-flex min-h-9 items-center rounded-full border border-line bg-surface px-3.5 text-[13.5px] text-muted transition-colors hover:border-fg/30 hover:text-fg"
+                  className="inline-flex min-h-9 items-center rounded-full border border-line bg-surface px-3.5 text-[13.5px] text-muted transition-colors hover:border-fg/30 hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
                 >
                   {b.title}
                 </a>
@@ -122,7 +123,7 @@ export default function SecurityPage() {
             <div className="grid gap-6">
               <div className="rounded-2xl border border-line bg-surface p-5 sm:p-6">
                 <h3 className="text-[15px] font-semibold text-fg">What it records</h3>
-                <ul className="mt-3 grid gap-2 pl-5 text-[15px] leading-relaxed text-muted [list-style:disc] marker:text-fg/30">
+                <ul className="mt-3 grid gap-2 pl-5 text-[15px] leading-relaxed text-muted [list-style:disc] marker:text-muted">
                   {RECORDED.map((r) => (
                     <li key={r}>{r}</li>
                   ))}
@@ -229,6 +230,14 @@ export default function SecurityPage() {
                     <dt className="text-[14.5px] font-semibold text-fg">{c.rule}</dt>
                     <dd className="grid gap-2">
                       <span className="text-[14px] leading-relaxed text-muted">{c.what}</span>
+                      {c.outsideCrosswalk ? (
+                        <span
+                          data-outside-crosswalk
+                          className="text-[13px] leading-relaxed text-muted"
+                        >
+                          {NOT_IN_CROSSWALK}
+                        </span>
+                      ) : null}
                       <Files evidence={c.evidence} />
                     </dd>
                   </div>
@@ -246,7 +255,7 @@ export default function SecurityPage() {
                     target="_blank"
                     rel="noreferrer"
                     data-evidence={d.path}
-                    className="group block h-full rounded-2xl border border-line bg-surface p-4 transition-colors hover:border-accent/40"
+                    className="group block h-full rounded-2xl border border-line bg-surface p-4 transition-colors hover:border-accent/40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
                   >
                     <span className="font-mono text-[13px] text-fg group-hover:text-accent">
                       {d.path}
@@ -321,12 +330,7 @@ export default function SecurityPage() {
       </Section>
 
       <div className="border-t border-line">
-        <Contact
-          title="Questions before a pilot"
-          body="If your reviewer has a question this page does not answer, ask it here. You can also self-host the open-source core today without asking anyone."
-          question="What does your reviewer need to know?"
-          submit="Send the question"
-        />
+        <Contact />
       </div>
     </main>
   );
