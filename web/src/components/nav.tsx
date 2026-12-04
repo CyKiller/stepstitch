@@ -10,20 +10,22 @@ import { GITHUB_URL, DOCS_URL } from "@/lib/links";
 // The demo is the primary CTA, so it is not repeated as another desktop link.
 const desktopLinks = [
   { href: "/#how", label: "How it works" },
-  { href: "/who-its-for", label: "Who it's for" },
-  { href: "/agents", label: "Agents" },
-  { href: "/security", label: "Security" },
+  { href: "/agents", label: "For agents" },
+  { href: "/security", label: "Security reviewers" },
   { href: DOCS_URL, label: "Docs", external: true },
+  { href: GITHUB_URL, label: "GitHub", external: true },
 ];
 
+// Everything the desktop bar has, plus the pages it leaves out.
 const mobileLinks = [
   { href: "/#how", label: "How it works" },
+  { href: "/agents", label: "For agents" },
+  { href: "/security", label: "Security reviewers" },
   { href: "/dashboard", label: "Console preview" },
   { href: "/quickstart", label: "Quickstart" },
   { href: "/who-its-for", label: "Who it's for" },
-  { href: "/agents", label: "Agents" },
-  { href: "/security", label: "Security" },
   { href: "/self-host", label: "Self-host" },
+  { href: "/verify", label: "Verify it yourself" },
   { href: DOCS_URL, label: "Docs", external: true },
 ];
 
@@ -57,7 +59,7 @@ export function Nav() {
               target="_blank"
               rel="noreferrer"
               aria-label="StepStitch on GitHub"
-              className="hidden size-11 place-items-center rounded-full border border-line text-muted transition-colors hover:border-fg/30 hover:text-fg sm:grid"
+              className="hidden size-11 place-items-center rounded-full border border-line text-muted transition-colors hover:border-fg/30 hover:text-fg sm:grid lg:hidden"
             >
               <GithubLogo size={17} weight="bold" />
             </a>

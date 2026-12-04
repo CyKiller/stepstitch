@@ -49,8 +49,10 @@ async function renderPage() {
 // (the env var is read at module scope), and that re-evaluation of the icon/motion
 // graph can exceed the default 5s under full-suite worker contention. A timeout mid-
 // mount also leaks the render past cleanup(), cascading duplicate-DOM failures into
-// the next test — so the budget is the fix, not looser assertions.
-describe("/dashboard", { timeout: 20_000 }, () => {
+// the next test — so the budget is the fix, not looser assertions. 20s was measured at
+// 19.2s for the first import on an unchanged tree on a loaded Windows laptop, so the
+// budget is 60s.
+describe("/dashboard", { timeout: 60_000 }, () => {
   it("links to the console when the demo host is configured", async () => {
     process.env.STEPSTITCH_DEMO_HOST = "http://127.0.0.1:8020";
     await renderPage();

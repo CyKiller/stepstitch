@@ -1,88 +1,55 @@
-import { GithubLogo } from "@phosphor-icons/react/dist/ssr";
-import { Reveal } from "./reveal";
-import { Aurora } from "./aurora";
-import { Button } from "./button";
-import { Bezel } from "./bezel";
-import { SAMPLE_TRACE } from "@/lib/stepstitch";
+"use client";
 
-const heroCode = SAMPLE_TRACE.playwright_code.slice(
-  SAMPLE_TRACE.playwright_code.indexOf("test('StepStitch"),
-);
+import { useState } from "react";
+import { CommandLine } from "./command-line";
+import { ConsolePicture } from "./console-picture";
+import { DEMO_PREREQS, DEMO_START } from "@/lib/quickstart-commands";
 
+/**
+ * The first screen: the one command to run, what it needs, and the console it opens.
+ * "Watch the demo run" replays the console picture; it is the page's only motion, so
+ * under reduced motion the button is hidden and the picture stays on the finished page.
+ */
 export function Hero() {
+  const [runId, setRunId] = useState(0);
+
   return (
-    <section
-      id="top"
-      className="relative isolate overflow-hidden border-b border-line"
-    >
-      <Aurora />
-      <div className="mx-auto grid max-w-7xl grid-cols-1 items-center gap-10 px-4 pb-16 pt-12 sm:px-6 md:grid-cols-12 md:pb-20 md:pt-16">
-        <div className="md:col-span-7">
-          <Reveal>
-            <span className="inline-flex w-fit items-center gap-2 rounded-full border border-line bg-surface px-3 py-1 text-xs font-medium text-muted">
-              Open source, Apache-2.0
-            </span>
-          </Reveal>
+    <section id="top" className="border-b border-line">
+      <div className="mx-auto grid max-w-7xl grid-cols-1 items-center gap-12 px-4 pb-14 pt-10 sm:px-6 md:pb-20 md:pt-20 lg:grid-cols-[minmax(0,0.92fr)_minmax(0,1.08fr)] lg:gap-14">
+        <div>
+          <h1 className="max-w-[16ch] text-balance text-[2.5rem] font-semibold leading-[1.04] tracking-[-0.035em] text-fg sm:text-5xl lg:text-[3.5rem]">
+            Turn a bug report into a test that proves the fix.
+          </h1>
+          <p className="mt-6 max-w-[54ch] text-pretty text-[17px] leading-relaxed text-muted">
+            StepStitch writes a Playwright test from what a customer did, watches it fail,
+            and only calls a fix done when the same test passes. It never records screens or
+            what people type.
+          </p>
 
-          <Reveal delay={0.05}>
-            <h1 className="mt-5 text-balance text-4xl font-semibold leading-[1.05] tracking-tight text-fg md:text-5xl lg:text-6xl">
-              Turn a user-reported bug into a{" "}
-              <span className="brand-gradient-text animate-shimmer">
-                regression test
-              </span>
-              .
-            </h1>
-          </Reveal>
+          <CommandLine command={DEMO_START} event="hero_copy_demo" className="mt-8 max-w-xl" />
+          <p data-testid="demo-prereqs" className="mt-3 text-[13.5px] text-muted">
+            A few minutes on your machine, and nothing leaves it. {DEMO_PREREQS}
+          </p>
 
-          <Reveal delay={0.1}>
-            <p className="mt-5 max-w-[58ch] text-lg leading-relaxed text-muted">
-              Capture structural evidence, generate a Playwright reproduction,
-              and verify the fix without recording screens, input values, or
-              page text.
-            </p>
-          </Reveal>
-
-          <Reveal delay={0.15}>
-            <div className="mt-8 flex flex-wrap items-center gap-3">
-              <Button href="/demo" event="hero_demo">
-                See the demo
-              </Button>
-              <Button
-                href="/self-host"
-                variant="secondary"
-                leadingIcon={GithubLogo}
-                trailingIcon={null}
-                event="hero_self_host"
-              >
-                Self-host
-              </Button>
-            </div>
-          </Reveal>
+          <div className="mt-8 flex flex-wrap items-center gap-x-6 gap-y-3">
+            <button
+              type="button"
+              onClick={() => setRunId((n) => n + 1)}
+              data-analytics-event="hero_watch_demo"
+              className="min-h-11 rounded-full border border-fg/20 px-5 motion-reduce:hidden text-sm font-medium text-fg transition-colors hover:border-fg/45 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+            >
+              {runId === 0 ? "Watch the demo run" : "Watch it again"}
+            </button>
+            <a
+              href="#how"
+              className="text-sm font-medium text-accent underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+            >
+              How it works
+            </a>
+          </div>
         </div>
 
-        {/* Real product output: the actual generated Playwright repro + grade. */}
-        <div className="md:col-span-5">
-          <Reveal delay={0.2}>
-            <Bezel innerClassName="brand-gradient-border">
-              <figure>
-                <div className="flex items-center justify-between border-b border-line px-4 py-3">
-                  <span className="font-mono text-xs text-muted">
-                    generated-repro.spec.ts
-                  </span>
-                  <span className="inline-flex items-center gap-1.5 rounded-full bg-ok/12 px-2.5 py-1 text-xs font-semibold text-ok">
-                    Replayability {SAMPLE_TRACE.replayability.grade}
-                  </span>
-                </div>
-                <pre className="max-h-[22rem] overflow-auto px-4 py-4 font-mono text-[12px] leading-relaxed text-fg/90 [mask-image:linear-gradient(to_right,#000_calc(100%-2.5rem),transparent)]">
-                  <code>{heroCode}</code>
-                </pre>
-                <figcaption className="border-t border-line px-4 py-2.5 font-mono text-[11px] text-muted">
-                  Real output from the committed synthetic trace.
-                </figcaption>
-              </figure>
-            </Bezel>
-          </Reveal>
-        </div>
+        <ConsolePicture runId={runId} />
       </div>
     </section>
   );

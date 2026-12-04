@@ -12,7 +12,7 @@ export function CodeBlock({
       <div className="absolute right-2 top-2 z-10">
         <CopyButton text={code} />
       </div>
-      <pre className="overflow-x-auto p-4 pr-20 font-mono text-[12.5px] leading-relaxed text-fg/90">
+      <pre className="overflow-x-auto p-4 pr-20 font-mono text-[12.5px] leading-relaxed text-fg">
         <code>{code}</code>
       </pre>
       {caption ? (
