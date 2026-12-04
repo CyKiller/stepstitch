@@ -40,12 +40,16 @@ class _DB:
         self.frozen = []
         self.held_out_failed = []  # trace ids whose hidden check failed
         self.config = {}          # stepstitch_config rows: key -> JSON text
+        self.frozen_at = {}       # trace id -> frozen_at
+        # (trace_id, kind, label, url, status, updated_at)
+        self.links = []
 
     async def execute(self, query, params=()):
         q = " ".join(query.split())
         if q.startswith("INSERT INTO stepstitch_traces"):
             self.traces[params[0]] = {
-                "id": params[0], "app_id": params[1], "project_id": params[2], "footsteps": params[5],
+                "id": params[0], "app_id": params[1], "project_id": params[2],
+                "footsteps": params[5],
                 "trace_metadata": params[6], "created_at": params[9], "fingerprint": params[10],
             }
             self.order.append(params[0])
@@ -86,6 +90,15 @@ class _DB:
             return [tuple(r) + (None,) * (5 - len(r)) for r in self.frozen]
         if q.startswith("SELECT trace_id FROM stepstitch_verifications WHERE held_out_result"):
             return [(t,) for t in self.held_out_failed]
+        if q.startswith("SELECT trace_id, frozen_at FROM stepstitch_frozen_repros"):
+            return [(t, w) for t, w in self.frozen_at.items()]
+        if q.startswith("SELECT trace_id, created_at FROM stepstitch_verifications "
+                        "WHERE verdict IN"):
+            return [(v["trace_id"], v["created_at"]) for v in reversed(self.verifications)
+                    if v["verdict"] in params]
+        if q.startswith("SELECT trace_id, kind, label, url, status, updated_at FROM "
+                        "stepstitch_trace_links"):
+            return list(self.links)
         if q.startswith("SELECT trace_id, created_at FROM stepstitch_verifications"):
             return [(v["trace_id"], v["created_at"]) for v in reversed(self.verifications)
                     if v["verdict"] == params[0]]
@@ -288,7 +301,8 @@ def test_overview_gains_needs_you_and_headline_without_changing_existing_keys():
                 "new_shapes_series", "stages", "pages", "total"):
         assert key in ov
     assert ov["open"] == 1 and ov["people_affected"] == 3
-    assert ov["headline"] == {"need_you": 1, "proven_7d": 0, "people_open": 3}
+    assert {k: ov["headline"][k] for k in ("need_you", "proven_7d", "people_open")} == {
+        "need_you": 1, "proven_7d": 0, "people_open": 3}
     [group] = ov["needs_you"]
     assert group["group"] == "waiting_first_run"
     assert group["items"][0]["people"] == 3 and group["items"][0]["action"] == "run_test"
@@ -492,3 +506,111 @@ def test_corrupt_labels_and_a_store_without_the_app_read_do_not_break_shapes():
     client, db = _two_apps()
     db.config["app_labels"] = "{not json"
     assert len(client.get(f"{_PFX}/shapes").json()["shapes"]) == 2
+
+
+# --- role-page metrics: time to a proven fix, claimed versus proven, counts by app -----------
+
+def _at(db, tid, iso):
+    db.traces[tid]["created_at"] = iso
+
+
+def _prove(client, db, tid, iso):
+    client.post(f"{_PFX}/session/{tid}/verify", json={
+        "pre_passed": False, "post_passed": True, **_refereed(client, tid)})
+    db.verifications[-1]["created_at"] = iso
+
+
+def _overview(client):
+    return client.get(f"{_PFX}/shapes").json()["overview"]
+
+
+def test_overview_gains_leadership_and_headline_numbers_additively():
+    now = datetime(2026, 11, 30, 12, 0, tzinfo=timezone.utc)
+    client, db = _build(clock=lambda: now)
+    tid = _ingest(client, app_id="web")
+    _at(db, tid, "2026-11-28T00:00:00+00:00")
+    _prove(client, db, tid, "2026-11-28T06:00:00+00:00")
+    ov = _overview(client)
+    assert ov["headline"]["median_report_to_proven_hours"] == 6.0
+    assert ov["headline"]["claimed_unproven"] == 0
+    lead = ov["leadership"]
+    assert len(lead["weeks"]) == 8 and lead["weeks"][-1]["start"] == "2026-11-30"
+    assert lead["weeks"][-2] == {"start": "2026-11-23", "proven": 1, "claimed": 0}
+    assert lead["median_report_to_proven_hours"] == 6.0
+    assert lead["previous_median_report_to_proven_hours"] is None
+    assert lead["reports_fixed"] == 1 and lead["came_back"] == 0
+    assert lead["by_app"] == [{"id": "web", "name": "web", "open": 0, "proven": 1}]
+
+
+def test_weeks_query_selects_the_window_and_is_bounded():
+    client, _ = _build()
+    assert len(client.get(f"{_PFX}/shapes", params={"weeks": 3}).json()
+               ["overview"]["leadership"]["weeks"]) == 3
+    assert client.get(f"{_PFX}/shapes", params={"weeks": 0}).status_code == 422
+    assert client.get(f"{_PFX}/shapes", params={"weeks": 27}).status_code == 422
+
+
+def test_an_empty_store_gives_nulls_and_empties_not_zeros():
+    ov = _overview(_build()[0])
+    assert ov["headline"]["median_report_to_proven_hours"] is None
+    assert ov["leadership"]["by_app"] == [] and ov["leadership"]["reports_fixed"] == 0
+    assert ov["leadership"]["median_report_to_proven_hours"] is None
+
+
+def test_claimed_link_counts_until_proven_and_newest_link_is_reported():
+    now = datetime(2026, 11, 30, 12, 0, tzinfo=timezone.utc)
+    client, db = _build(clock=lambda: now)
+    claimed = _ingest(client)
+    plain = _ingest(client, route="/checkout", status=422, selector="[data-testid=apply-promo]")
+    db.links = [
+        (claimed, "pull_request", "Fix PR", "https://git.example/pr/1", "claimed_fixed",
+         "2026-11-29T00:00:00+00:00"),
+        (claimed, "ticket", "T-9", "https://tix.example/9", "open", "2026-11-28T00:00:00+00:00"),
+    ]
+    ov = _overview(client)
+    assert ov["headline"]["claimed_unproven"] == 1
+    items = {i["shape_id"]: i for g in ov["needs_you"] for i in g["items"]}
+    shapes = {s["representative_trace_id"]: s["shape_id"]
+              for s in client.get(f"{_PFX}/shapes").json()["shapes"]}
+    assert items[shapes[claimed]]["newest_link"] == {
+        "kind": "pull_request", "label": "Fix PR", "url": "https://git.example/pr/1",
+        "status": "claimed_fixed"}
+    assert items[shapes[plain]]["newest_link"] is None
+    assert items[shapes[claimed]]["apps"] == [{"id": "a", "name": "a", "count": 1}]
+    assert ov["leadership"]["weeks"][-2]["claimed"] == 1
+    _prove(client, db, claimed, "2026-11-30T00:00:00+00:00")
+    assert _overview(client)["headline"]["claimed_unproven"] == 0
+
+
+def test_waiting_since_comes_from_the_freeze_the_failed_proof_or_the_first_report():
+    client, db = _build()
+    ready = _ingest(client)
+    bad = _ingest(client, route="/checkout", status=422, selector="[data-testid=apply-promo]")
+    wait = _ingest(client, route="/login", status=401, selector="[data-testid=sign-in]")
+    for tid in (ready, bad, wait):
+        _at(db, tid, "2026-11-20T00:00:00+00:00")
+    db.frozen = [(ready, "reproduced", 5, 5)]
+    db.frozen_at = {ready: "2026-11-25T00:00:00+00:00"}
+    client.post(f"{_PFX}/session/{bad}/verify", json={
+        "pre_passed": False, "post_passed": False, **_refereed(client, bad)})
+    db.verifications[-1]["created_at"] = "2026-11-27T00:00:00+00:00"
+    groups, _ = _groups(client)
+    assert groups["ready_for_fix"][0]["waiting_since"] == "2026-11-25T00:00:00+00:00"
+    assert groups["proof_failed"][0]["waiting_since"] == "2026-11-27T00:00:00+00:00"
+    assert groups["waiting_first_run"][0]["waiting_since"] == "2026-11-20T00:00:00+00:00"
+
+
+def test_a_store_without_links_or_freeze_times_still_serves_the_overview():
+    def wrap(real):
+        async def older(query, params=()):
+            q = " ".join(query.split())
+            if "stepstitch_trace_links" in q or "SELECT trace_id, frozen_at" in q:
+                raise RuntimeError("no such table: stepstitch_trace_links")
+            return await real(query, params)
+        return older
+
+    client, _ = _build_reading(wrap)
+    _ingest(client)
+    ov = _overview(client)
+    assert ov["headline"]["claimed_unproven"] == 0
+    assert ov["needs_you"][0]["items"][0]["newest_link"] is None

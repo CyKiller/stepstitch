@@ -38,7 +38,7 @@ from .attestation import (
 from .blockers import explain as explain_blocker
 from .delivery.base import DeliveryError, DeliveryService, RecordWriter
 from .egress import guard_outbound
-from .events import DEFAULT_LIMIT, MAX_LIMIT, CursorError, read_events
+from .events import CLAIMED_STATUS, DEFAULT_LIMIT, MAX_LIMIT, CursorError, read_events
 from .evidence import ASSERTED, GRADE_MEANING, MEASURED, SIGNED, TamperError, derive_grade
 from .evidence import verify_bundle as verify_evidence_bundle
 from .fix_memory import fingerprint as fix_fingerprint
@@ -47,7 +47,9 @@ from .fragility import compute_fragility_map, minimal_repro
 from .github_bridge.content import branch_name, regression_test_path
 from .integrations.base import DraftAdapter, build_trace_summary, export_preview
 from .links import LinkError, validate_link
+from .metrics import PROOF_FAILED_ORDER
 from .metrics import headline as overview_headline
+from .metrics import leadership as overview_leadership
 from .metrics import needs_you as overview_needs_you
 from .metrics import summary as overview_summary
 from .replayability import score_trace
@@ -1778,6 +1780,55 @@ def create_stepstitch_router(
         today = _now().date()
         return [(today - timedelta(days=n)).isoformat() for n in range(span - 1, -1, -1)]
 
+    async def _annotate_times_and_links(by_trace: Dict[str, Dict[str, Any]]) -> None:
+        """Three more batched reads for the role pages, each optional on an older store: when
+        each reproduction was frozen, when a fix last failed its proof, and the links (the
+        newest per failure, and whether any says "claimed fixed" and since when). A read that
+        cannot be answered leaves its keys as the defaults (None / False)."""
+        def _iso(value: Any) -> Any:
+            return value.isoformat() if hasattr(value, "isoformat") else value
+
+        async def _read(query: str, params: tuple) -> List[Any]:
+            try:
+                return await fetchall(query, params) or []
+            except Exception as exc:
+                if not is_older_schema(exc):
+                    raise
+                logger.debug("stepstitch: optional read unavailable", exc_info=True)
+                return []
+
+        for row in await _read(
+                "SELECT trace_id, frozen_at FROM stepstitch_frozen_repros "
+                "ORDER BY frozen_at DESC LIMIT ?", (5000,)):
+            found, when = by_trace.get(row[0]), _iso(row[1])
+            # The newest freeze: the reproduction a person can act on now.
+            if found is not None and when and (
+                    found["frozen_at"] is None or str(when) > str(found["frozen_at"])):
+                found["frozen_at"] = when
+        failed = tuple(PROOF_FAILED_ORDER)
+        for row in await _read(
+                "SELECT trace_id, created_at FROM stepstitch_verifications WHERE verdict IN ("
+                + ",".join("?" for _ in failed) + ") ORDER BY created_at DESC LIMIT ?",
+                failed + (5000,)):
+            found, when = by_trace.get(row[0]), _iso(row[1])
+            if found is not None and when and (
+                    found["failed_proof_at"] is None
+                    or str(when) > str(found["failed_proof_at"])):
+                found["failed_proof_at"] = when
+        for row in await _read(
+                "SELECT trace_id, kind, label, url, status, updated_at "
+                "FROM stepstitch_trace_links ORDER BY updated_at DESC LIMIT ?", (5000,)):
+            found, when = by_trace.get(row[0]), _iso(row[5])
+            if found is None:
+                continue
+            if found["newest_link"] is None:      # newest first: the first one seen wins
+                found["newest_link"] = {"kind": row[1], "label": row[2], "url": row[3],
+                                        "status": row[4]}
+            if row[4] == CLAIMED_STATUS:
+                found["claimed"] = True
+                if when and (found["claimed_at"] is None or str(when) < str(found["claimed_at"])):
+                    found["claimed_at"] = when
+
     async def _annotate_for_needs_you(shapes: List[Dict[str, Any]]) -> None:
         """Add the fields the "Needs you" grouping reads to each shape (additive keys only).
 
@@ -1795,7 +1846,9 @@ def create_stepstitch_router(
             shape.update({"frozen": False, "red_runs": None, "red_failures": None,
                           "red_verdict": None, "held_out_check": None,
                           "held_out_failed": False, "readiness_blocking": False,
-                          "blocker": None, "confirmed_at": None})
+                          "blocker": None, "confirmed_at": None, "first_confirmed_at": None,
+                          "frozen_at": None, "failed_proof_at": None, "claimed": False,
+                          "claimed_at": None, "newest_link": None})
         by_trace: Dict[str, Dict[str, Any]] = {}
         for shape in shapes:
             for tid in shape["trace_ids"]:
@@ -1864,10 +1917,16 @@ def create_stepstitch_router(
                 if found is not None and when and (
                         found["confirmed_at"] is None or str(when) > str(found["confirmed_at"])):
                     found["confirmed_at"] = when
+                if found is not None and when and (
+                        found["first_confirmed_at"] is None
+                        or str(when) < str(found["first_confirmed_at"])):
+                    found["first_confirmed_at"] = when
         except Exception as exc:
             if not is_older_schema(exc):
                 raise
             logger.debug("stepstitch: confirmation times unavailable", exc_info=True)
+
+        await _annotate_times_and_links(by_trace)
 
         # Readiness: only a shape with nothing frozen can be waiting on a setting.
         pending = [s for s in shapes if s["stage"] != "fixed" and not s["frozen"]]
@@ -1909,6 +1968,7 @@ def create_stepstitch_router(
         admin: Any = Depends(require_admin),
         limit: int = Query(200, ge=1, le=1000),
         app: Optional[str] = Query(None, max_length=200),
+        weeks: int = Query(8, ge=1, le=26),
     ) -> Dict[str, Any]:
         # Failure Shapes: traces grouped by what actually broke, arranged into the pipeline
         # columns derived from the verdict state machine. Forty reports of one bug is one shape.
@@ -1931,6 +1991,8 @@ def create_stepstitch_router(
                     # three numbers. `now` comes from the same injectable clock as the axis.
                     "needs_you": overview_needs_you(shapes),
                     "headline": overview_headline(shapes, now=_now()),
+                    # Additive: time to a proven fix, claimed versus proven, counts by app.
+                    "leadership": overview_leadership(shapes, now=_now(), weeks=weeks),
                 }}
 
     @router.get("/shapes/{shape_id}")
