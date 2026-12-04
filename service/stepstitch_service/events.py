@@ -169,6 +169,9 @@ async def _read_source(fetchall: FetchAll, source: Tuple[Any, ...], after: Optio
     # strictly later than everything it supplies, whatever order the database breaks ties in.
     # (Otherwise a deferred row could sort before an event already returned and be skipped
     # by every later page.)
+    # A call's read is therefore bounded by the largest run of rows sharing one instant, not
+    # by ``limit``. That is acceptable because timestamps are written with microseconds, so
+    # a run is a handful of rows, not thousands.
     run_end: Optional[Order] = None
     done = False
     while not done:

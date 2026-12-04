@@ -59,8 +59,7 @@ def test_repros_agent_can_read_events_and_none_can_write(tmp_path):
     got = client.get(f"{_PFX}/events", headers=_bearer(token))
     assert got.status_code == 200, got.text
     body = got.json()
-    assert [e["type"] for e in body["events"]] == ["report.received", "link.updated"] or \
-        {e["type"] for e in body["events"]} == {"report.received", "link.updated"}
+    assert [e["type"] for e in body["events"]] == ["report.received", "link.updated"]
     assert body["next"]
     # What the agent sees names no report text, label or URL, and passes the outbound guard.
     assert "jane.doe" not in json.dumps(body) and "git.example.com" not in json.dumps(body)
@@ -94,3 +93,16 @@ def test_the_hosted_sample_answers_with_an_empty_feed(tmp_path):
     r = client.get(f"{_PFX}/events")
     assert r.status_code == 200, r.text
     assert r.json() == {"events": [], "next": None}
+
+
+def test_an_agent_read_of_the_feed_is_audited_under_the_agent(tmp_path):
+    client, conn = _stack(tmp_path)
+    client.post(f"{_PFX}/session", json=_PAYLOAD, headers=_bearer(INGEST))
+    token = _agent(client, "reader", "repros")
+    assert client.get(f"{_PFX}/events", headers=_bearer(token)).status_code == 200
+    rows = conn.execute(
+        "SELECT actor, detail FROM stepstitch_audit WHERE action = 'stepstitch.events_read'"
+    ).fetchall()
+    assert [(r[0], json.loads(r[1])) for r in rows] == [
+        ("agent:reader", {"after": False, "count": 1})]
+    conn.close()
