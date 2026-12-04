@@ -609,17 +609,18 @@ def test_leadership_comes_from_the_whole_store_not_the_page_of_newest_traces():
     assert lead["median_report_to_proven_hours"] == 4.0
 
 
-def test_a_store_that_starts_mid_window_says_so_with_nulls():
+def test_a_store_that_starts_mid_window_measures_from_where_its_data_starts():
     client, db = _build(clock=lambda: NOW)
     tid = _ingest(client)
     _at(db, tid, "2026-11-20T00:00:00+00:00")
     _prove(client, db, tid, "2026-11-28T00:00:00+00:00")
     lead = _overview(client, weeks=4)["leadership"]
     assert lead["covered_since"] == "2026-11-20T00:00:00+00:00"
-    assert [w["proven"] for w in lead["weeks"]] == [None, None, 1, 0]
-    assert lead["median_report_to_proven_hours"] is None
+    assert lead["window_start"] == "2026-11-20T00:00:00+00:00"
+    assert [w["proven"] for w in lead["weeks"]] == [None, 0, 1, 0]
+    assert lead["median_report_to_proven_hours"] == 192.0
     assert lead["previous_median_report_to_proven_hours"] is None
-    assert lead["reports_fixed"] is None and lead["came_back"] is None
+    assert lead["reports_fixed"] == 1 and lead["came_back"] == 0
 
 
 def test_leadership_for_one_app_counts_only_that_apps_reports():
