@@ -1,4 +1,16 @@
 {
+  "app_labels": {
+    "apps": {
+      "demo-bank-mobile-web": {
+        "name": "Mobile web banking",
+        "owner": "Mobile team"
+      },
+      "demo-bank-web": {
+        "name": "Online banking",
+        "owner": "Web team"
+      }
+    }
+  },
   "audit": [
     {
       "action": "stepstitch.ingest",
@@ -69,6 +81,27 @@
       "created_at": "2026-07-20T07:12:00+00:00",
       "detail": "{\"trace_id\": \"trc_demo_card_untriaged\", \"scrub_status\": \"clean\"}",
       "id": "aud_trc_demo_card_untriaged"
+    },
+    {
+      "action": "stepstitch.link_created",
+      "actor": "demo-operator",
+      "created_at": "2026-07-20T09:36:00+00:00",
+      "detail": "{\"link_id\": \"lnk_demo_ticket_closed\", \"trace_id\": \"trc_demo_transfer_fixed\", \"kind\": \"ticket\"}",
+      "id": "aud_lnk_demo_ticket_closed"
+    },
+    {
+      "action": "stepstitch.link_created",
+      "actor": "ci@demo-bank",
+      "created_at": "2026-07-19T07:12:00+00:00",
+      "detail": "{\"link_id\": \"lnk_demo_pr_claimed\", \"trace_id\": \"trc_demo_statement_reproduced\", \"kind\": \"pull_request\"}",
+      "id": "aud_lnk_demo_pr_claimed"
+    },
+    {
+      "action": "stepstitch.link_created",
+      "actor": "demo-operator",
+      "created_at": "2026-07-17T14:24:00+00:00",
+      "detail": "{\"link_id\": \"lnk_demo_ticket_open\", \"trace_id\": \"trc_demo_payee_fix_failed\", \"kind\": \"ticket\"}",
+      "id": "aud_lnk_demo_ticket_open"
     }
   ],
   "generated_from": "scripts/build_demo_dataset.py",
@@ -76,6 +109,41 @@
   "now": "2026-07-20T12:00:00+00:00",
   "profile": "financial-services-enterprise",
   "schema": "stepstitch.demo_dataset/v1",
+  "trace_links": [
+    {
+      "created_at": "2026-07-20T09:36:00+00:00",
+      "created_by": "demo-operator",
+      "id": "lnk_demo_ticket_closed",
+      "kind": "ticket",
+      "label": "DEMO-212 Transfer settlement error",
+      "status": "closed",
+      "trace_id": "trc_demo_transfer_fixed",
+      "updated_at": "2026-07-20T10:48:00+00:00",
+      "url": "https://tracker.example.test/browse/DEMO-212"
+    },
+    {
+      "created_at": "2026-07-19T07:12:00+00:00",
+      "created_by": "ci@demo-bank",
+      "id": "lnk_demo_pr_claimed",
+      "kind": "pull_request",
+      "label": "PR #490 Stream the statement export",
+      "status": "claimed_fixed",
+      "trace_id": "trc_demo_statement_reproduced",
+      "updated_at": "2026-07-19T16:48:00+00:00",
+      "url": "https://github.com/example/bank/pull/490"
+    },
+    {
+      "created_at": "2026-07-17T14:24:00+00:00",
+      "created_by": "demo-operator",
+      "id": "lnk_demo_ticket_open",
+      "kind": "ticket",
+      "label": "DEMO-198 Payee save error",
+      "status": "open",
+      "trace_id": "trc_demo_payee_fix_failed",
+      "updated_at": "2026-07-17T14:24:00+00:00",
+      "url": "https://tracker.example.test/browse/DEMO-198"
+    }
+  ],
   "traces": [
     {
       "app_id": "demo-bank-web",
@@ -90,7 +158,7 @@
       "user_id": "demo-user-1"
     },
     {
-      "app_id": "demo-bank-web",
+      "app_id": "demo-bank-mobile-web",
       "consent_version": "demo-v1",
       "created_at": "2026-07-20T02:24:00+00:00",
       "explanation": "Transfer failed again this morning. Card [redacted:number].",
@@ -126,7 +194,7 @@
       "user_id": "demo-user-4"
     },
     {
-      "app_id": "demo-bank-web",
+      "app_id": "demo-bank-mobile-web",
       "consent_version": "demo-v1",
       "created_at": "2026-07-15T21:36:00+00:00",
       "explanation": "Search was down for a minute earlier.",
@@ -138,7 +206,7 @@
       "user_id": "demo-user-5"
     },
     {
-      "app_id": "demo-bank-web",
+      "app_id": "demo-bank-mobile-web",
       "consent_version": "demo-v1",
       "created_at": "2026-07-20T07:12:00+00:00",
       "explanation": "Freeze card button does nothing.",

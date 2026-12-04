@@ -275,3 +275,129 @@ def test_hosted_needs_you_shows_the_proven_fix_and_the_failed_one(client):
     for items in groups.values():
         for item in items:
             assert "—" not in item["title"], item["title"]
+
+
+# --- the role pages in the hosted sample --------------------------------------------------------
+
+def _all_events(client, limit):
+    pages, cursor = [], None
+    while True:
+        url = f"{_API}/events?limit={limit}" + (f"&after={cursor}" if cursor else "")
+        page = client.get(url).json()
+        if not page["events"]:
+            return pages
+        pages.append(page["events"])
+        cursor = page["next"]
+
+
+def test_sample_overview_has_two_apps_and_a_claimed_fix(client):
+    overview = client.get(f"{_API}/shapes").json()["overview"]
+    lead = overview["leadership"]
+    # Real numbers, computed from the dataset rows by the host's own code path.
+    assert lead["covered_since"] and lead["window_start"]
+    assert lead["median_report_to_proven_hours"] == 2.0
+    assert lead["reports_fixed"] == 1 and lead["came_back"] == 0
+    assert sum(w["proven"] or 0 for w in lead["weeks"]) == 1
+    by_app = {a["id"]: a for a in lead["by_app"]}
+    assert set(by_app) == {"demo-bank-web", "demo-bank-mobile-web"}
+    assert by_app["demo-bank-web"]["name"] == "Online banking"
+    assert by_app["demo-bank-mobile-web"]["name"] == "Mobile web banking"
+    head = overview["headline"]
+    assert head["claimed_unproven"] == 1
+    assert head["proven_first_7d"] == 1
+    assert head["median_report_to_proven_hours"] == 2.0
+    # The app filter narrows the shapes, and the names come from the dataset.
+    mobile = client.get(f"{_API}/shapes?app=demo-bank-mobile-web").json()
+    assert mobile["shapes"]
+    assert all(any(a["id"] == "demo-bank-mobile-web" for a in s["apps"])
+               for s in mobile["shapes"])
+    apps = client.get("/admin/config/apps").json()
+    assert apps["apps"]["demo-bank-web"]["name"] == "Online banking"
+    assert apps["seen"] == ["demo-bank-mobile-web", "demo-bank-web"]
+    # A needs-you row carries when it started waiting and its newest link.
+    items = [i for g in overview["needs_you"] for i in g["items"]]
+    assert all(i["waiting_since"] for i in items)
+    claimed = [i for i in items if (i["newest_link"] or {}).get("status") == "claimed_fixed"]
+    assert len(claimed) == 1
+
+
+def test_sample_links_are_served_from_the_dataset(client):
+    fixed = client.get(f"{_API}/session/trc_demo_transfer_fixed/links").json()["links"]
+    assert [lk["status"] for lk in fixed] == ["closed"]
+    statuses = {}
+    for trace in load_dataset()["traces"]:
+        for lk in client.get(f"{_API}/session/{trace['id']}/links").json()["links"]:
+            statuses[lk["status"]] = statuses.get(lk["status"], 0) + 1
+    assert statuses == {"open": 1, "claimed_fixed": 1, "closed": 1}
+
+
+def test_sample_events_feed_pages(client):
+    whole = _all_events(client, 200)
+    assert len(whole) == 1
+    everything = whole[0]
+    kinds = {e["type"] for e in everything}
+    assert {"report.received", "fix.verified", "fix.failed_proof", "fix.claimed",
+            "link.updated"} <= kinds
+    # Paging by a small limit gives the same events in the same order, none twice.
+    paged = [e for page in _all_events(client, 3) for e in page]
+    assert [e["id"] for e in paged] == [e["id"] for e in everything]
+    assert len({e["id"] for e in paged}) == len(paged)
+    # An event never carries report text, labels or URLs.
+    for e in everything:
+        assert set(e) <= {"id", "type", "at", "trace_id", "app_id", "stage",
+                          "link_id", "status"}
+    assert client.get(f"{_API}/events?after=bad").status_code == 400
+
+
+def test_sample_status_route_reports_fixed_for_the_proven_example(client):
+    def status(trace_id):
+        r = client.get(f"{_API}/session/{trace_id}/status")
+        assert r.status_code == 200
+        assert set(r.json()) == {"trace_id", "status", "updated_at"}
+        return r.json()["status"]
+    assert status("trc_demo_transfer_fixed") == "fixed"
+    assert status("trc_demo_card_untriaged") == "received"
+    assert status("trc_demo_payee_fix_failed") == "in_progress"
+    assert client.get(f"{_API}/session/nope/status").status_code == 404
+
+
+def test_sample_refuses_link_and_config_writes(client):
+    body = {"label": "x", "url": "https://example.test/x", "kind": "ticket"}
+    for method, path in [
+        ("POST", f"{_API}/session/trc_demo_transfer_fixed/links"),
+        ("PUT", f"{_API}/links/lnk_demo_ticket_closed"),
+        ("PUT", "/admin/config/apps"),
+        ("DELETE", f"{_API}/session/by-user/demo-user-1"),
+        ("DELETE", "/admin/agents/agt_demo_ci"),
+        ("POST", "/admin/agents"),
+    ]:
+        r = client.request(method, path, json=body)
+        assert r.status_code == 403 and "read-only" in r.text, (method, path)
+    links = client.get(f"{_API}/session/trc_demo_transfer_fixed/links").json()["links"]
+    assert [lk["status"] for lk in links] == ["closed"]
+
+
+def test_sample_posture_facts_come_from_the_dataset_or_the_package(client):
+    dataset = load_dataset()
+    posture = client.get("/admin/posture").json()
+    assert posture["profile"] == "financial-services-enterprise"
+    assert posture["retention_days"] == 30
+    assert posture["distinct_users"] == len({t["user_id"] for t in dataset["traces"]})
+    assert posture["last_report_at"] == max(t["created_at"] for t in dataset["traces"])
+    assert posture["sdk_version"] == "0.8.0"
+    # No fact without a source: the sample has no refusal rows and no purge job.
+    assert not any(a["action"] == "stepstitch.scrub_reject" for a in dataset["audit"])
+    assert "scrub_refusals_7d" not in posture
+    assert "purge_interval_hours" not in posture
+
+
+def test_sample_audit_pages_by_cursor(client):
+    first = client.get(f"{_API}/audit?limit=4").json()
+    assert len(first["entries"]) == 4 and first["next"]
+    seen = [e["id"] for e in first["entries"]]
+    cursor = first["next"]
+    while cursor:
+        page = client.get(f"{_API}/audit?limit=4&before={cursor}").json()
+        seen += [e["id"] for e in page["entries"]]
+        cursor = page["next"]
+    assert len(seen) == len(set(seen)) == len(load_dataset()["audit"])
