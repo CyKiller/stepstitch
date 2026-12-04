@@ -311,8 +311,8 @@ def headline(shapes: Sequence[Dict[str, Any]], *, now: datetime,
                     :func:`_median_hours`); None when the set is empty
 
     The last two read ``failures`` (the whole store, see :func:`leadership`), not the page of
-    shapes; with none given, or when the 7 days start before ``covered_since`` (the oldest
-    stored report), they are None: not a number the store can back.
+    shapes, over the 7 days or, when the store holds less, from ``covered_since`` (the oldest
+    stored report) on. With no failures given or nothing stored they are None.
 
     ``now`` is passed in, never read here, so the router's injectable clock decides it.
     """
@@ -328,9 +328,10 @@ def headline(shapes: Sequence[Dict[str, Any]], *, now: datetime,
     opened = open_shapes(shapes)
     first_count: Optional[int] = None
     median: Optional[float] = None
-    if failures is not None and _backed(since, covered_since):
-        first_count = len(_proven_between(failures, since, upto))
-        median = _median_hours(failures, since, upto)
+    start = _effective_start(since, covered_since)
+    if failures is not None and start is not None:
+        first_count = len(_proven_between(failures, start, upto))
+        median = _median_hours(failures, start, upto)
     return {
         "need_you": sum(len(g["items"]) for g in needs_you(shapes)),
         "proven_7d": proven,
@@ -353,12 +354,11 @@ def _proven_at(shape: Dict[str, Any]) -> Optional[datetime]:
     return parse_time(shape.get("first_confirmed_at"))
 
 
-def _backed(start: datetime, covered_since: Any) -> bool:
-    """Whether the store holds reports from ``start`` on, so a figure over a span beginning
-    there is complete. Traces are purged by retention: nothing is known before the oldest
-    stored report, and with no stored report nothing is known at all."""
+def _effective_start(start: datetime, covered_since: Any) -> Optional[datetime]:
+    """``start``, or the oldest stored report when that is later. Retention purges old
+    traces, so nothing is known before it; with no stored report, nothing is known (None)."""
     oldest = parse_time(covered_since)
-    return oldest is not None and start >= oldest
+    return None if oldest is None else max(start, oldest)
 
 
 def claimed_unproven(shapes: Sequence[Dict[str, Any]]) -> int:
@@ -405,32 +405,43 @@ def leadership(failures: Sequence[Dict[str, Any]], *, now: datetime, weeks: int 
 
     ``failures`` are read over the WHOLE store, never the console's page of newest reports:
     ``{first_seen, last_seen, occurrences, first_confirmed_at, apps: [{id, name, count}]}``
-    (earliest and latest report, how many reports, earliest confirmed verification). With
-    ``app`` they are already that app's alone.
+    (earliest and latest STORED report, how many stored reports, earliest confirmed
+    verification). With ``app`` they are already that app's alone.
 
-    ONE window serves every figure: from Monday 00:00 UTC of the first of ``weeks`` week
-    buckets (the last holding ``now``) up to ``now``, inclusive; the previous window is the
-    same length, ending just before it. ``weeks`` has one ``{start, proven}`` bucket each:
-    ``proven`` counts failures by the week of their first confirmed verification.
+    Durations run from the failure's first STORED report: retention purges old traces
+    (30 days by default), so a failure first reported before ``covered_since`` is timed from
+    the oldest report still held. The page should label it so.
 
-    Retention purges old traces, so ``covered_since`` (the oldest stored report) bounds what
-    can be known: a bucket, median, count or window starting before it is None, never a
-    number that undercounts. ``reports_fixed`` is the reports in failures first proven in the
-    window. ``came_back`` is the failures first proven in the window that received a report
-    after that proof: "reported again after a proven fix", not a claim that the fix regressed
-    (a report can have other causes). ``by_app`` counts reports: ``open`` in failures not
-    proven or reported again since, ``proven`` in failures first proven in the window.
+    The requested window is the ``weeks`` week buckets (Monday 00:00 UTC, the last holding
+    ``now``) up to ``now``, inclusive. The EFFECTIVE window, ``window_start`` to ``now``, starts
+    at the later of its first Monday and ``covered_since`` (the oldest stored report); every
+    figure below is measured over it, so a store younger than the window still gives real
+    numbers, from where its data starts. Both are returned.
+
+    ``weeks`` has one ``{start, proven}`` bucket each: ``proven`` counts failures by the week
+    of their first confirmed verification, and is None for a bucket that ends at or before
+    ``covered_since`` (no data, not zero). ``previous_median_report_to_proven_hours`` is the
+    same measure over the window of equal length before the requested one, None unless that
+    whole window lies at or after ``covered_since``, or it holds no proven fix.
+    ``reports_fixed`` is the stored reports in failures first proven in the window.
+    ``came_back`` is the failures first proven in the window that received a report after
+    that proof: "reported again after a proven fix", not a claim that the fix regressed (a
+    report can have other causes). ``by_app`` counts reports: ``open`` in failures not proven
+    or reported again since, ``proven`` in failures first proven in the window. With no stored
+    report at all, ``covered_since`` and every figure are None.
     """
     upto = _as_utc(now) or datetime.now(timezone.utc)
     weeks = max(1, int(weeks))
     first_start = _monday(upto) - timedelta(days=7 * (weeks - 1))
-    window_ok = _backed(first_start, covered_since)
+    oldest = parse_time(covered_since)
+    window_start = _effective_start(first_start, covered_since)
     buckets: List[Dict[str, Any]] = []
     for i in range(weeks):
         start = first_start + timedelta(days=7 * i)
-        buckets.append({"start": start.date().isoformat(),
-                        "proven": 0 if _backed(start, covered_since) else None})
-    in_window = _proven_between(failures, first_start, upto)
+        has_data = oldest is not None and start + timedelta(days=7) > oldest
+        buckets.append({"start": start.date().isoformat(), "proven": 0 if has_data else None})
+    in_window = (_proven_between(failures, window_start, upto)
+                 if window_start is not None else [])
     for f in in_window:
         at = _proven_at(f)
         assert at is not None
@@ -440,7 +451,7 @@ def leadership(failures: Sequence[Dict[str, Any]], *, now: datetime, weeks: int 
     window_ids = {id(f) for f in in_window}
     reports_fixed: Optional[int] = None
     came_back: Optional[int] = None
-    if window_ok:
+    if window_start is not None:
         reports_fixed = sum(int(f.get("occurrences") or 0) for f in in_window)
         came_back = sum(1 for f in in_window
                         if (last := parse_time(f.get("last_seen"))) is not None
@@ -455,24 +466,24 @@ def leadership(failures: Sequence[Dict[str, Any]], *, now: datetime, weeks: int 
                 continue
             row = apps.setdefault(str(entry["id"]), {
                 "id": str(entry["id"]), "name": entry.get("name") or str(entry["id"]),
-                "open": 0, "proven": 0 if window_ok else None})
+                "open": 0, "proven": 0 if window_start is not None else None})
             count = int(entry.get("count") or 0)
             if is_open:
                 row["open"] += count
-            if window_ok and id(f) in window_ids:
+            if id(f) in window_ids:
                 row["proven"] += count
     by_app = sorted((a for a in apps.values() if a["open"] or a["proven"] != 0),
                     key=lambda a: (-(int(a["open"]) + int(a["proven"] or 0)), str(a["id"])))
     before = first_start - timedelta(days=7 * weeks)
     previous = (_median_hours(failures, before, first_start - timedelta(microseconds=1))
-                if _backed(before, covered_since) else None)
-    oldest = parse_time(covered_since)
+                if oldest is not None and before >= oldest else None)
     return {
         "weeks": buckets,
         "covered_since": oldest.isoformat() if oldest else None,
+        "window_start": window_start.isoformat() if window_start else None,
         "app": app,
         "median_report_to_proven_hours": (
-            _median_hours(failures, first_start, upto) if window_ok else None),
+            _median_hours(failures, window_start, upto) if window_start is not None else None),
         "previous_median_report_to_proven_hours": previous,
         "reports_fixed": reports_fixed,
         "came_back": came_back,
