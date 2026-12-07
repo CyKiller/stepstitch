@@ -19,12 +19,12 @@ Automation prepares everything; publication requires two deliberate human acts:
 3. **Cut the release (human act #1).** Dispatch **`release-cut.yml`** with the version.
    It refuses a version that doesn't match `main`, creates the `vX.Y.Z` tag + GitHub
    Release from the CHANGELOG, records who cut it in the run summary, and labels the
-   release PR `autorelease: tagged` so release-please can open the next one.
-4. **Approve publication (human act #2).** Dispatch **`.github/workflows/release.yml`**
-   (`gh workflow run release.yml --ref main -f version=X.Y.Z`). Its publish jobs sit
-   behind the protected **`release` environment** and park until CyKiller approves the
-   run in the GitHub UI — no matter how the workflow was triggered. Once approved it
-   runs all gates, then:
+   release PR `autorelease: tagged` so release-please can open the next one. Its
+   `publish` job then calls **`.github/workflows/release.yml`** with the tag it just
+   cut — no second dispatch to remember.
+4. **Approve publication (human act #2).** The publish jobs sit behind the protected
+   **`release` environment** and park until CyKiller approves the run in the GitHub UI —
+   no matter how the workflow was triggered. Once approved it runs all gates, then:
    - `npm publish --provenance` (`@stepstitch/tracker`),
    - `python -m build` + PyPI publish (`stepstitch-service`),
    - multi-arch Docker build + push to GHCR (`stepstitch-api`, `stepstitch-mcp`),
@@ -33,9 +33,17 @@ Automation prepares everything; publication requires two deliberate human acts:
 A stray tag pushed by hand still parks at the environment approval — nothing can reach
 npm, PyPI, or GHCR without an explicit approval by CyKiller.
 
-**Required repository secrets** (publish steps skip cleanly if absent):
-`NPM_TOKEN`, `PYPI_API_TOKEN`. GHCR uses the built-in `GITHUB_TOKEN`. Optional:
-`RAILWAY_TOKEN` for staging/preview deploys.
+**Registry credentials: none.** npm and PyPI are reached with **trusted publishing
+(OIDC)** — the run mints a short-lived identity token, each registry verifies it against
+a publisher configured once in its own UI, and nothing is stored in GitHub. `NPM_TOKEN`
+and `PYPI_API_TOKEN` are no longer read. The one-time setup (owner, repo,
+`release.yml`, environment `release`, once per npm package) is written out above the
+`npm` job in `.github/workflows/release.yml`. GHCR uses the built-in `GITHUB_TOKEN`.
+Optional secret: `RAILWAY_TOKEN` for staging/preview deploys.
+
+A publish without its trusted publisher configured now **fails**. That is on purpose:
+the token-gated steps it replaces skipped cleanly when a secret was absent, which is how
+v0.13.0 and v0.14.0 reported green while reaching no registry at all.
 
 The manual runbook below remains valid as a fallback / for the regulated vendor sign-off.
 

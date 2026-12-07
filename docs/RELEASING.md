@@ -25,13 +25,18 @@ process is not careful, which is exactly the opposite of what this project claim
    moves the release PR from `autorelease: pending` to `autorelease: tagged`. release-please
    won't open another release PR while a merged one is still `pending`, and its run stays
    green while it refuses, so check that label if a release PR doesn't appear.
-4. **Dispatch `release.yml`.** On the tag: `gh workflow run release.yml --ref vX.Y.Z`. If
-   the release workflow itself was just fixed, dispatch on `main` and name the version
-   instead: `gh workflow run release.yml --ref main -f version=X.Y.Z` — a tag dispatch
-   runs the workflow *as of that tag*, which is wrong when the fix is to the workflow.
-   The publish jobs park on the protected `release` environment until CyKiller approves
-   the run (Actions → the run → "Review deployments" → approve `release`).
-4. **Verify as a stranger, from the registries:**
+4. **Approve the publish.** The cut run keeps going on its own: its `publish` job calls
+   `release.yml` with the tag it just made, so there is nothing to dispatch. The publish
+   jobs park on the protected `release` environment until CyKiller approves the run
+   (Actions → the run → "Review deployments" → approve `release`). npm and PyPI are
+   reached with trusted publishing (OIDC) — no tokens, and a missing publisher fails the
+   job rather than skipping it.
+
+   To re-run a publish on its own (say the workflow itself was just fixed):
+   `gh workflow run release.yml --ref main -f version=X.Y.Z`. Dispatch on `main`, not on
+   the tag — a tag dispatch runs the workflow *as of that tag*, which is wrong when the
+   fix is to the workflow. Either way the source built is the tag's commit.
+5. **Verify as a stranger, from the registries:**
 
    ```bash
    scripts/verify-published-release.sh X.Y.Z
@@ -39,9 +44,9 @@ process is not careful, which is exactly the opposite of what this project claim
 
    The release pipeline runs the same checks in its `installable` job. Run the script too
    when you want an independent answer.
-5. **Only then** say the release is good.
+6. **Only then** say the release is good.
 
-## Why step 4 is not optional
+## Why step 5 is not optional
 
 Green CI has said a release was fine when it was not, twice, in one afternoon:
 
