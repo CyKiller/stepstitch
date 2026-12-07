@@ -1,13 +1,26 @@
 name: release (publish on tag)
 
-# Runs for a version tag (cut manually via release-cut.yml — release-please no longer
-# tags) or a manual dispatch. The `verify` job runs the FULL CI gate set by calling
+# Runs for a version tag (cut via release-cut.yml — release-please no longer tags), as a
+# reusable workflow called BY release-cut.yml the moment it cuts that tag, or as a manual
+# dispatch. The `verify` job runs the FULL CI gate set by calling
 # .github/workflows/ci.yml as a reusable workflow (same jobs as a PR — sdk/web/service/
 # host/e2e-proof/compliance), so a release can never publish past a gate that CI would
 # fail. The publish jobs additionally sit behind the protected `release` environment:
 # nothing reaches npm/PyPI/GHCR until CyKiller approves the parked run, no matter how
-# the workflow was triggered. Token-gated steps skip cleanly when their secret is not
-# configured, so a tag never hard-fails a half-configured project.
+# the workflow was triggered.
+#
+# Cutting a tag now reaches publication on its own. Before this, the cut and the publish
+# were two separate dispatches and the second one was simply forgotten: v0.13.0 and
+# v0.14.0 were tagged and never published. The human decision did not move — it is the
+# `release` environment approval, which is where it belongs — but the human ERRAND did.
+#
+# Publishing to npm and PyPI uses trusted publishing (OIDC): the runner mints a
+# short-lived identity token and the registries verify it against a publisher they were
+# configured with. No NPM_TOKEN, no PYPI_API_TOKEN, nothing to leak or rotate. See the
+# OWNER SETUP block above the `npm` job for the one-time registry configuration. A
+# missing publisher now FAILS the job instead of skipping it: the old token-gated steps
+# skipped cleanly when a secret was absent, which is precisely how a release reports
+# green while publishing nothing.
 #
 # Identity invariant (guarded by service/tests/test_release_workflow_identity.py):
 # requested version -> peeled tag commit -> version manifests -> release CI source ->
@@ -22,8 +35,22 @@ name: release (publish on tag)
 # fix to this file must apply to the run shipping it); the source tested and built is
 # pinned to the tag.
 on:
+  # A tag pushed by a human (or any credential that is not GITHUB_TOKEN) still starts a
+  # release here on its own. Tags minted by release-cut.yml do NOT arrive this way —
+  # GitHub suppresses workflow-to-workflow triggers — which is why that workflow calls
+  # this one directly through `workflow_call` below rather than hoping for this event.
   push:
     tags: [ "v*.*.*" ]
+  workflow_call:
+    inputs:
+      tag:
+        description: >-
+          The tag just cut, e.g. v0.15.0 (a bare 0.15.0 is accepted too). Passed
+          explicitly because a called workflow's `github.ref` is the CALLER's ref —
+          main — and resolving the release from that is the exact
+          publish-main's-HEAD-under-a-tag's-name bug the identity job exists to prevent.
+        required: true
+        type: string
   workflow_dispatch:
     inputs:
       version:
@@ -35,9 +62,12 @@ on:
         required: false
         type: string
 
+# A called workflow cannot raise what the caller granted, so release-cut.yml's `publish`
+# job repeats this set verbatim — the two must stay in step or an OIDC publish reached
+# through the cut fails where the same publish reached by tag push succeeds.
 permissions:
   contents: write      # upload release assets
-  id-token: write      # npm provenance / PyPI trusted publishing (OIDC)
+  id-token: write      # npm + PyPI trusted publishing and provenance (OIDC)
   packages: write      # push images to GHCR
 
 jobs:
@@ -69,7 +99,12 @@ jobs:
       - name: Resolve the version to the tag's commit and hold it to its manifests
         id: pin
         run: |
-          RAW="${{ inputs.version || github.ref_name }}"
+          # Three ways in, one answer: `inputs.tag` (workflow_call from release-cut),
+          # `inputs.version` (manual dispatch), the tag ref (a hand-pushed tag). The
+          # `inputs` context only carries the triggering event's inputs, so the other
+          # names are empty strings and fall through. Whichever won is still only a
+          # REQUEST — the peel below is what makes it a commit.
+          RAW="${{ inputs.tag || inputs.version || github.ref_name }}"
           VERSION="${RAW#v}"
           # Peel (^{commit}): the tag's TARGET commit, whether the tag is lightweight or
           # annotated — never the tag object itself, and never whatever HEAD happens to be.
@@ -100,6 +135,39 @@ jobs:
             echo "- All publish jobs build exactly this commit."
           } >> "$GITHUB_STEP_SUMMARY"
 
+  # ──────────────────────────────────────────────────────────────────────────────────
+  # OWNER SETUP — one time, before the next tag. Until this is done the two publish
+  # jobs below FAIL (deliberately loudly; see the header). Nothing here is a secret:
+  # trusted publishing replaces stored tokens with a per-run OIDC identity, so there is
+  # nothing to paste into GitHub and nothing to rotate.
+  #
+  # npm — Settings → "Trusted publisher" on EACH of the two published packages
+  #       (https://www.npmjs.com/package/<pkg>/access):
+  #         • @stepstitch/tracker
+  #         • stepstitch            ← the launcher shim; it is a separate package and
+  #                                   needs its own publisher entry
+  #       Publisher:          GitHub Actions
+  #       Organization/user:  CyKiller
+  #       Repository:         stepstitch
+  #       Workflow filename:  release.yml      ← this file, not release-cut.yml
+  #       Environment:        release
+  #
+  # PyPI — https://pypi.org/manage/project/stepstitch-service/settings/publishing/
+  #       ("Add a new publisher" → GitHub):
+  #       Owner:              CyKiller
+  #       Repository name:    stepstitch
+  #       Workflow name:      release.yml      ← this file, not release-cut.yml
+  #       Environment name:   release
+  #
+  # Both registries match on the OIDC token's `job_workflow_ref` claim, which names the
+  # workflow that owns the JOB — this file — whether it was reached by a tag push, a
+  # dispatch, or release-cut.yml's workflow_call. The caller's filename never appears,
+  # so one publisher entry per package covers all three routes.
+  #
+  # After the first green OIDC publish, the NPM_TOKEN and PYPI_API_TOKEN repository
+  # secrets are dead weight: nothing reads them any more. Deleting them is the owner's
+  # call, not a workflow's.
+  # ──────────────────────────────────────────────────────────────────────────────────
   npm:
     name: publish npm + release assets
     needs: [verify, identity]
@@ -119,6 +187,10 @@ jobs:
           node-version: "20"
           cache: "npm"
           registry-url: "https://registry.npmjs.org"
+      # Trusted publishing is an npm-CLI feature, and Node 20 ships npm 10. Without this
+      # the publish below would fall back to looking for a token that no longer exists.
+      - name: npm new enough to publish with OIDC
+        run: npm install -g "npm@^11.5.1"
       - run: npm ci
       - name: Build + stamp + SBOM
         run: npm run release
@@ -127,11 +199,11 @@ jobs:
           SRI="sha384-$(cat dist/index.js | openssl dgst -sha384 -binary | openssl base64 -A)"
           echo "$SRI" > dist/index.js.sri
           echo "SRI=$SRI" >> "$GITHUB_ENV"
-      - name: Has NPM token?
-        id: tok
-        run: echo "has=${{ secrets.NPM_TOKEN != '' }}" >> "$GITHUB_OUTPUT"
-      - name: Publish to npm (provenance)
-        if: steps.tok.outputs.has == 'true'
+      - name: Publish to npm (trusted publishing, provenance)
+        # No NODE_AUTH_TOKEN: `id-token: write` lets npm exchange this run's OIDC
+        # identity for a short-lived publish credential, and provenance is attested
+        # from the same identity.
+        #
         # Idempotent: skip cleanly if this version is already on npm so a re-run
         # of an existing tag does not hard-fail with E403 "cannot publish over".
         run: |
@@ -142,15 +214,13 @@ jobs:
           else
             npm publish --provenance --access public
           fi
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-      - name: Publish the launcher shim to npm (provenance)
-        if: steps.tok.outputs.has == 'true'
+      - name: Publish the launcher shim to npm (trusted publishing, provenance)
         # The package `npx stepstitch start` actually installs. It sat unpublished
         # through 0.9.0's first dispatch — the first-run CI gate exercises a local
         # `npm pack` of it, so nothing ever noticed the registry 404 until a
         # stranger-verification ran against the real registry. Same idempotent
-        # guard as the tracker: re-running a tag must not hard-fail.
+        # guard as the tracker: re-running a tag must not hard-fail. This package needs
+        # its OWN trusted-publisher entry on npm — they are configured per package.
         working-directory: packages/cli-shim
         run: |
           VERSION="${{ needs.identity.outputs.version }}"
@@ -160,8 +230,6 @@ jobs:
           else
             npm publish --provenance --access public
           fi
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
       - name: Attach SBOM + SRI to the GitHub release
         run: |
@@ -187,14 +255,13 @@ jobs:
         with: { python-version: "3.11" }
       - run: pip install build
       - run: python -m build ./service --outdir dist
-      - name: Has PyPI token?
-        id: tok
-        run: echo "has=${{ secrets.PYPI_API_TOKEN != '' }}" >> "$GITHUB_OUTPUT"
-      - name: Publish to PyPI
-        if: steps.tok.outputs.has == 'true'
+      - name: Publish to PyPI (trusted publishing)
+        # No `password:`. With `id-token: write` the action mints an OIDC token and
+        # trades it with PyPI for a short-lived, project-scoped upload token; PyPI
+        # checks it against the publisher configured in the OWNER SETUP block above.
+        # skip-existing keeps a re-run of an already-published tag green.
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
-          password: ${{ secrets.PYPI_API_TOKEN }}
           packages-dir: dist
           skip-existing: true
 
