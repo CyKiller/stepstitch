@@ -3,13 +3,16 @@ name: release-cut (manual tag + GitHub release)
 # The ONLY way a StepStitch release tag comes into existence. release-please
 # maintains the version PR but never tags (skip-github-release); a human runs this
 # workflow to mint the tag + GitHub release, and the run summary records who.
-# Publication is still a second, separately-approved step: release.yml's publish
-# jobs sit behind the protected `release` environment, so even this tag cannot
-# ship artifacts until the environment approval is granted.
+# Publication is still separately approved: release.yml's publish jobs sit behind
+# the protected `release` environment, so even this tag cannot ship artifacts until
+# the environment approval is granted.
 #
-# Note the tag created here uses GITHUB_TOKEN, so it deliberately does NOT
-# auto-trigger release.yml (GitHub suppresses workflow-to-workflow triggers).
-# Publishing is always an explicit dispatch of release.yml with the version input.
+# The tag created here uses GITHUB_TOKEN, so it does NOT fire release.yml's `push:
+# tags` trigger (GitHub suppresses workflow-to-workflow triggers). That used to mean
+# publishing was a SECOND dispatch somebody had to remember — and v0.13.0 and v0.14.0
+# are what forgetting looks like: tagged, green, never published. The `publish` job
+# below closes that by calling release.yml directly as a reusable workflow, handing it
+# the tag it just cut. The approval survives; the errand does not.
 on:
   workflow_dispatch:
     inputs:
@@ -26,11 +29,16 @@ permissions:
 jobs:
   cut:
     runs-on: ubuntu-latest
+    outputs:
+      # The normalised version (no leading v), published for the `publish` job below.
+      # Taken from the step that VALIDATED it against main, not from the raw input.
+      version: ${{ steps.verify.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: main
       - name: The requested version must be what main already says it is
+        id: verify
         run: |
           VERSION="${{ inputs.version }}"
           VERSION="${VERSION#v}"
@@ -50,6 +58,7 @@ jobs:
             echo "::error::tag v${VERSION} already exists"; exit 1
           fi
           echo "VERSION=${VERSION}" >> "$GITHUB_ENV"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
       - name: Create tag + GitHub release (notes from CHANGELOG)
         run: |
           SHA="$(git rev-parse HEAD)"
@@ -67,8 +76,9 @@ jobs:
             echo "- **Version:** v${VERSION}"
             echo "- **Commit:** ${SHA}"
             echo "- **Cut by:** @${GITHUB_ACTOR}"
-            echo "- **Next step:** dispatch \`release (publish on tag)\` with version ${VERSION};"
-            echo "  publication waits for approval on the \`release\` environment."
+            echo "- **Next step:** none to run — the \`publish\` job in THIS run calls"
+            echo "  \`release (publish on tag)\` with v${VERSION}. It waits for your approval"
+            echo "  on the \`release\` environment, then ships npm, PyPI and GHCR."
           } >> "$GITHUB_STEP_SUMMARY"
         env:
           GH_TOKEN: ${{ github.token }}
@@ -102,3 +112,28 @@ jobs:
         run: gh workflow run release-please.yml --repo "$GITHUB_REPOSITORY" --ref main
         env:
           GH_TOKEN: ${{ github.token }}
+
+  # Cutting a tag now reaches the registries by itself. `needs: cut` is the whole
+  # safety argument: this cannot start until the tag exists and main's manifests were
+  # proven to agree with it, and release.yml then re-derives everything from the tag
+  # itself (peel -> manifests -> CI -> every artifact) rather than trusting the string
+  # handed over here. Nothing is published yet — the publish jobs park on the protected
+  # `release` environment exactly as they did under the old second dispatch.
+  #
+  # The version is passed as the TAG (`v` prefix) because that is what release.yml's
+  # workflow_call input is: the thing that was cut, not a bare number floating free of
+  # any ref.
+  publish:
+    needs: cut
+    uses: ./.github/workflows/release.yml
+    with:
+      tag: v${{ needs.cut.outputs.version }}
+    # A called workflow gets the CALLER job's token permissions, so release.yml's own
+    # top-level block is a ceiling it cannot raise. These three must be granted here or
+    # the publish jobs lose the thing they run on: `id-token` is the OIDC identity that
+    # trusted publishing to npm and PyPI IS (no token exists to fall back on),
+    # `contents` uploads the SBOM/SRI release assets, `packages` pushes to GHCR.
+    permissions:
+      contents: write
+      id-token: write
+      packages: write

@@ -203,3 +203,111 @@ def test_no_verification_path_derives_its_source_from_a_free_floating_ref():
                 f"ci.yml job {name!r} reads {floating}: a release-gate job must know its "
                 "source only through the pinned checkout"
             )
+
+
+# --- cutting a tag must reach the registries without a second human errand ----------------
+#
+# Third finding, same family. The identity invariant above makes a release publish the
+# right commit; it says nothing about whether a release publishes AT ALL. Cutting and
+# publishing were two separate dispatches, and v0.13.0 and v0.14.0 show what happens to
+# the second one: both tagged, both green, neither on npm or PyPI. release-cut.yml now
+# calls release.yml through workflow_call with the tag it just minted, and the registries
+# are reached with trusted publishing (OIDC) rather than a stored token whose absence used
+# to make the publish steps skip — silently, successfully, publishing nothing.
+#
+# The human decision is unchanged and deliberately so: the publish jobs still park on the
+# protected `release` environment. What was removed is the errand, not the approval.
+
+RELEASE_CUT = REPO / ".github" / "workflows" / "release-cut.yml"
+
+
+def _cut_doc() -> dict:
+    return yaml.safe_load(RELEASE_CUT.read_text(encoding="utf-8"))
+
+
+def _on(doc: dict) -> dict:
+    # PyYAML 1.1 parses a bare `on:` key as the boolean True.
+    return doc.get("on") or doc.get(True) or {}
+
+
+def test_release_is_callable_and_takes_the_tag_as_an_input():
+    inputs = (_on(_doc()).get("workflow_call") or {}).get("inputs") or {}
+    spec = inputs.get("tag")
+    assert spec is not None, (
+        "release.yml declares no `tag` workflow_call input, so release-cut.yml cannot "
+        "hand it the tag it just cut and publication falls back to a human remembering "
+        "a second dispatch"
+    )
+    assert spec.get("type") == "string" and spec.get("required") is True, (
+        "the tag input must be a required string: a called release with no tag would "
+        "resolve against the CALLER's ref (main), which is the publish-main's-HEAD bug"
+    )
+
+
+def test_identity_resolves_the_called_tag_and_still_peels_it():
+    scripts = " ".join(s.get("run", "") for s in _job("identity").get("steps", []))
+    assert "inputs.tag" in scripts, (
+        "identity ignores the workflow_call tag input: a release-cut-triggered run would "
+        "resolve its version from main's ref instead of the tag that was cut"
+    )
+    # Re-stated here on purpose: the tag arrives as an untrusted STRING over
+    # workflow_call, and the peel is what turns it back into a commit.
+    assert "^{commit}" in scripts
+
+
+def test_cutting_a_tag_calls_the_release_workflow_with_that_tag():
+    publish = _cut_doc()["jobs"].get("publish")
+    assert publish is not None, (
+        "release-cut.yml has no job that publishes: cutting a tag leaves the "
+        "release-published gate open until somebody runs release.yml by hand, which is "
+        "exactly how v0.13.0 and v0.14.0 were never published"
+    )
+    assert publish.get("uses") == "./.github/workflows/release.yml", (
+        f"release-cut's publish job uses {publish.get('uses')!r}; it must call release.yml "
+        "through workflow_call so one run carries the cut all the way to the registries"
+    )
+    needs = publish.get("needs", [])
+    needs = [needs] if isinstance(needs, str) else list(needs)
+    assert "cut" in needs, (
+        "publish does not depend on cut: it could run before the tag exists, and "
+        "release.yml would fail to resolve a tag that was being created beside it"
+    )
+    tag = str((publish.get("with") or {}).get("tag", ""))
+    assert "needs.cut.outputs.version" in tag, (
+        f"publish passes tag {tag!r}: the tag must come from the cut job's VALIDATED "
+        "version output, not from the raw dispatch input main was never checked against"
+    )
+
+
+def test_the_calling_job_grants_the_oidc_identity_publishing_now_depends_on():
+    """A called workflow cannot raise the caller job's token permissions.
+
+    With trusted publishing there is no token to fall back on, so a missing
+    `id-token: write` here does not degrade the release — it breaks it.
+    """
+    perms = _cut_doc()["jobs"]["publish"].get("permissions") or {}
+    for scope, why in (
+        ("id-token", "the OIDC identity that npm and PyPI trusted publishing IS"),
+        ("contents", "uploading the SBOM and SRI release assets"),
+        ("packages", "pushing the images to GHCR"),
+    ):
+        assert perms.get(scope) == "write", (
+            f"release-cut's publish job does not grant {scope}: write, needed for {why}"
+        )
+
+
+def test_publishing_reads_no_stored_registry_token():
+    """Trusted publishing, or nothing. A `secrets.*` reference in a publish job means a
+    long-lived credential is back — and the token-gated `if:` that came with it is how a
+    half-configured release reported success while publishing nothing."""
+    doc = _doc()
+    assert doc["permissions"].get("id-token") == "write", (
+        "release.yml must request id-token: write or no OIDC token can be minted"
+    )
+    for name in ("npm", "pypi"):
+        rendered = yaml.safe_dump(_job(name))
+        for token in ("NPM_TOKEN", "PYPI_API_TOKEN"):
+            assert token not in rendered, (
+                f"{name} still references {token}: publication must use trusted "
+                "publishing (OIDC), with no stored token to leak, rotate or forget"
+            )
