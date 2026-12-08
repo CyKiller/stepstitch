@@ -130,6 +130,17 @@ pip install ./service
 npm run demo   # writes demo/evidence-bundle.json — deterministic, re-runs identical
 ```
 
+## The console front pages
+
+The console opens on one of four front pages. Use "View as" in the sidebar to switch. The choice is kept in your browser, and every page and every piece of data stays reachable from every role.
+
+- **Engineering** is the failure queue: what needs a person, and the newest link on each failure.
+- **Support** finds the status of one customer's report. It shows no test code and nothing the customer typed.
+- **Security** shows what the host holds and who can reach it: retention, tokens, the audit log.
+- **Leadership** shows whether customer bugs are getting fixed, and how many fixes are proven.
+
+To run the console from your own page instead, see [Build your own console](build-your-own-console.md). To run and lock down a host, see [Operate and secure a host](operate.md). The [docs index](README.md) lists every guide.
+
 ## Where to go next
 
 - **Self-host quickstart (hosted page)** — [stepstitch.vercel.app/quickstart](https://stepstitch.vercel.app/quickstart)
