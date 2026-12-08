@@ -47,7 +47,17 @@ skills-lock.json
 
 # Superpowers brainstorm scratch (visual companion mockups)
 .superpowers/
+# Local planning docs (design specs, implementation plans) and internal strategy, sales
+# and planning documents stay on the owner's machine; the public repo carries only what
+# the open-source project needs.
+docs/superpowers/
+docs/internal/
 
 # TinyTransfer example: scratch dir for the red-to-green verify run
 examples/tiny-transfer/.verify-run/
 .stepstitch-agent-demo/
+
+# Instruction files for coding agents are generated on each machine by the maintainer's own
+# tooling and carry maintainer-only rules; they are not part of the project.
+/AGENTS.md
+/CLAUDE.md

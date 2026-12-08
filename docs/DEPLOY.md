@@ -1,7 +1,7 @@
 # StepStitch — deployment & packaging
 
 How to install and run StepStitch as a product. Companion to
-[PRODUCT-PLAN.md](PRODUCT-PLAN.md) (P3) and [../COMMERCIAL.md](../COMMERCIAL.md).
+[../COMMERCIAL.md](../COMMERCIAL.md).
 
 ## Try it in one command (no credentials)
 

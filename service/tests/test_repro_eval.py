@@ -1,4 +1,4 @@
-"""Reproduction-quality eval gate (docs/PRODUCT-PLAN.md P5).
+"""Reproduction-quality eval gate.
 
 The output a regulated buyer's model-risk team cares about is the *reproduction*. This
 gate asserts the quality oracle holds and FAILS on a bad reproduction: a strong trace
