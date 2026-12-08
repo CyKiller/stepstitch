@@ -71,7 +71,7 @@ LINKS = [
      "created_by": "demo-operator", "created_days_ago": 0.1, "updated_days_ago": 0.05},
     {"id": "lnk_demo_pr_claimed", "trace": "trc_demo_statement_reproduced",
      "kind": "pull_request", "label": "PR #490 Stream the statement export",
-     "url": "https://github.com/example/bank/pull/490", "status": "claimed_fixed",
+     "url": "https://git.example.test/bank/pull/490", "status": "claimed_fixed",
      "created_by": "ci@demo-bank", "created_days_ago": 1.2, "updated_days_ago": 0.8},
     {"id": "lnk_demo_ticket_open", "trace": "trc_demo_payee_fix_failed", "kind": "ticket",
      "label": "DEMO-198 Payee save error",
@@ -122,7 +122,7 @@ SCENARIOS = [
         # 5 of 5 times before the fix, the hidden check also reproduced it, and after the
         # fix it passed 5 of 5 with the hidden check passing. Only this row carries them.
         "verifications": [(False, True, "PR #482 — guard the settlement ledger call",
-                           "https://github.com/example/bank/actions/runs/1482",
+                           "https://ci.example.test/bank/runs/1482",
                            {"red_runs": 5, "red_failures": 5,
                             "held_out_red_verdict": "reproduced",
                             "runs": 5, "runs_passed": 5, "held_out_result": "passed"})],
@@ -159,7 +159,7 @@ SCENARIOS = [
         "explanation": "Saving a payee returns an error. Call me on 555-012-3456.",
         "days_ago": 3.1,
         "verifications": [(False, False, "PR #468 — first attempt",
-                           "https://github.com/example/bank/actions/runs/1468")],
+                           "https://ci.example.test/bank/runs/1468")],
     },
     {
         "id": "trc_demo_search_repro_invalid",
@@ -173,7 +173,7 @@ SCENARIOS = [
         # The reproduction PASSED on the buggy build: it never reproduced. Honest, and a
         # first-class outcome rather than a hidden failure.
         "verifications": [(True, None, None,
-                           "https://github.com/example/bank/actions/runs/1455")],
+                           "https://ci.example.test/bank/runs/1455")],
     },
     {
         "id": "trc_demo_card_untriaged",

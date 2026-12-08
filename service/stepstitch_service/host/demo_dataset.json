@@ -130,7 +130,7 @@
       "status": "claimed_fixed",
       "trace_id": "trc_demo_statement_reproduced",
       "updated_at": "2026-07-19T16:48:00+00:00",
-      "url": "https://github.com/example/bank/pull/490"
+      "url": "https://git.example.test/bank/pull/490"
     },
     {
       "created_at": "2026-07-17T14:24:00+00:00",
@@ -231,7 +231,7 @@
       "pre_passed": false,
       "red_failures": 5,
       "red_runs": 5,
-      "run_url": "https://github.com/example/bank/actions/runs/1482",
+      "run_url": "https://ci.example.test/bank/runs/1482",
       "runs": 5,
       "runs_passed": 5,
       "trace_id": "trc_demo_transfer_fixed",
@@ -257,7 +257,7 @@
       "id": "ver_trc_demo_payee_fix_failed_0",
       "post_passed": false,
       "pre_passed": false,
-      "run_url": "https://github.com/example/bank/actions/runs/1468",
+      "run_url": "https://ci.example.test/bank/runs/1468",
       "trace_id": "trc_demo_payee_fix_failed",
       "verdict": "not_fixed"
     },
@@ -269,7 +269,7 @@
       "id": "ver_trc_demo_search_repro_invalid_0",
       "post_passed": null,
       "pre_passed": true,
-      "run_url": "https://github.com/example/bank/actions/runs/1455",
+      "run_url": "https://ci.example.test/bank/runs/1455",
       "trace_id": "trc_demo_search_repro_invalid",
       "verdict": "not_reproduced"
     }
