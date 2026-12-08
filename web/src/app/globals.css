@@ -198,9 +198,6 @@ body {
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .animate-aurora {
-    animation: aurora 18s ease-in-out infinite alternate;
-  }
   .animate-shimmer {
     animation: shimmer 6s linear infinite;
   }
@@ -212,15 +209,6 @@ body {
   }
   .pulse-dot {
     animation: pulsedot 2s ease-in-out infinite;
-  }
-}
-
-@keyframes aurora {
-  0% {
-    transform: translate3d(-6%, -4%, 0) scale(1);
-  }
-  100% {
-    transform: translate3d(6%, 4%, 0) scale(1.15);
   }
 }
 
@@ -249,4 +237,12 @@ body {
     opacity: 0.7;
     box-shadow: 0 0 0 5px color-mix(in oklab, var(--ok) 0%, transparent);
   }
+}
+
+/* Code that scrolls sideways gets a quiet scrollbar in both themes, not the platform's
+   bright default track. */
+pre,
+code {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in oklab, var(--fg) 22%, transparent) transparent;
 }
