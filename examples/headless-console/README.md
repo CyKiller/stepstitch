@@ -12,6 +12,10 @@ It has no build step, no framework, no CDN, no external font and no external scr
 
 It polls. Nothing is pushed. Every few seconds it asks the feed for events after the last cursor it holds. If any came back, it reads the queue again.
 
+When you first connect, the page reads the feed from its start, 200 events at a time, a few pages per tick so the page stays responsive. While it is not at the end of the feed it says "Catching up: N events read so far". With a token that cannot read `/shapes` the queue is built from those events, so it is partial until the feed is read to its end. The page hides it and says so, and does not show it as current. If a burst of events leaves the page behind again, it says the same.
+
+If the host answers 401 or 403 while polling, the page stops, says the host refused the token, and does not try again. After a network failure it waits longer between tries (up to five minutes) and says so, and it goes back to the normal interval when the host answers.
+
 ## What it calls
 
 All routes sit under `/api/stepstitch/v1`. All are `GET`. The script writes nothing.
@@ -22,7 +26,7 @@ All routes sit under `/api/stepstitch/v1`. All are `GET`. The script writes noth
 | `GET /events?after=<cursor>&limit=<n>` | The poll. The `next` of one page is the `after` of the next. |
 | `GET /session/{trace_id}/links` | The newest link of a report, when `/shapes` is not available to the token. |
 
-The routes are documented in `docs/api-reference.md` and listed in `docs/api/openapi.json`. A test reads `console.js` and fails if it names a route that file does not have.
+The routes are documented in `docs/api-reference.md` and listed in `docs/api/openapi.json`. A test reads `console.js` and fails if any request goes to a route that file does not have. It also runs the script against a fake host and checks every request it makes.
 
 ## Which credential to use
 
@@ -31,7 +35,9 @@ Use the least privileged one that does what you need.
 - An agent token with the `repros` scope reads `/events` and `/session/{trace_id}/links`. That is the lowest scope that can. A `summaries` agent is refused on both routes. `drafts` also works but is wider than needed. The agent scope table is in `service/stepstitch_service/host/agents.py`.
 - No agent scope can read `/shapes`. It answers 403 to an agent token. Only the admin token reads it.
 
-So the script tries `/shapes` first. If the token is an admin token, the queue is built from the shapes. If the host answers 403, the script falls back to the feed. It then shows one row per report instead of one row per failure, with the stage and app from the events and the newest link from `/session/{trace_id}/links`. It looks up the links of the 25 newest open reports on each refresh.
+So the script tries `/shapes` first. If the token is an admin token, the queue is built from the shapes. If the host answers 403, the script falls back to the feed. It then shows one row per report instead of one row per failure, with the stage and app from the events and a link from `/session/{trace_id}/links`. The heading, the column names and the line under the heading change to say this is one row per report. The link is the newest created one, which is not always the one changed last. The page looks up the links of the 25 newest open reports on each refresh. Older rows say "Link not looked up".
+
+In this mode a report counts as fixed once a `fix.verified` event has arrived for it. Later `fix.claimed` or `link.updated` events do not reopen it. Only a `fix.failed_proof` event does.
 
 The feed never carries report text, link labels or link addresses, so the fallback rows say "Report", a short trace id and the last event type.
 
@@ -60,16 +66,17 @@ The token is in the answer, once. Everything an agent reads passes the host's ou
 
 3. Open the page, type the host address and a token, and press Connect.
 
-The address and the token stay in the page's memory. The script never writes them to storage or to a cookie, and never puts them in a URL. The token travels only in the `Authorization` header of a request to the address you typed. Disconnect clears the token field. Reload the page and you type them again.
+The address and the token stay in the page's memory. The token field is not inside a form, so a browser has no form to offer to save, but check this in your own browser. The script never writes them to storage or to a cookie, and never puts them in a URL. The token travels only in the `Authorization` header of a request to the address you typed. Disconnect clears the token field. Reload the page and you type them again.
 
 ## Cross-origin: read this before you open the file
 
 The host does not send CORS headers. Nothing in the host code configures them, and there is no setting to turn them on. A browser therefore refuses to hand the answers to a page from another origin. That covers a page opened from disk (`file://`), and a page served on a different port from the host.
 
-The honest way to run the example is to put the page and the API behind one origin, using a proxy you control. For example, with Caddy:
+The honest way to run the example is to put the page and the API behind one origin, using a proxy you control. This Caddy file is an example to adapt. It has not been run here, and its directives were checked only against the Caddy v2 documentation (the `bind`, `root` and automatic HTTPS pages):
 
 ```
-:8080 {
+http://127.0.0.1:8080 {
+	bind 127.0.0.1
 	handle /api/* {
 		reverse_proxy 127.0.0.1:8321
 	}
@@ -80,9 +87,17 @@ The honest way to run the example is to put the page and the API behind one orig
 }
 ```
 
+- `bind 127.0.0.1` keeps the proxy on this machine. Without it Caddy listens on every interface, and the host's whole `/api/*` surface, which accepts the admin token, would be open to your network.
+- The `http://` in the site address keeps Caddy from turning on its own HTTPS for this loopback address.
+- A relative `root` is resolved from the directory Caddy starts in. Run Caddy from the root of this repository, or replace the path with the full path of `examples/headless-console` on your machine.
+
 Then open `http://127.0.0.1:8080/` and use `http://127.0.0.1:8080` as the host address. Any reverse proxy that does the same split works. The page fills in its own origin as the default host address.
 
-If the browser cannot reach the host, the page says so and points here.
+The page carries a Content-Security-Policy with `connect-src 'self'`, so it can only call the origin it was served from. That is the same rule the missing CORS headers force, so it costs nothing here. If you add CORS headers in your own proxy and want a different host, add that host to `connect-src` in `index.html`. A host behind a path prefix works: type the address with the prefix, such as `https://proxy.example.test/stepstitch`.
+
+Use `https://` for any address that is not on this machine. The page warns when you type plain `http://` for another machine, because the token would travel in clear.
+
+If the browser cannot reach the host, the page says so and points here. It mentions CORS only as one thing to check, and only when it has never reached the host in this session.
 
 ## What it leaves out
 
