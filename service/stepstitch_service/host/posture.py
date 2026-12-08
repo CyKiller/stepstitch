@@ -8,6 +8,8 @@ audit table exists, which on a host it always does.
 from __future__ import annotations
 
 import json
+import pathlib
+import re
 from datetime import datetime, timedelta, timezone
 from importlib import metadata
 from typing import Any, Awaitable, Callable, Dict, Optional
@@ -21,6 +23,29 @@ REFUSAL_WINDOW_DAYS = 7
 SDK_SCAN_LIMIT = 5
 # The version is shown as plain text on the Security page; a reporter chose the string.
 SDK_VERSION_MAX = 40
+# Where the package's own pyproject.toml sits when this module runs from a source checkout
+# (service/pyproject.toml beside service/stepstitch_service/). An installed wheel has none.
+SOURCE_PYPROJECT = pathlib.Path(__file__).resolve().parents[2] / "pyproject.toml"
+_PROJECT_NAME = re.compile(r'^name\s*=\s*"([^"]+)"', re.MULTILINE)
+_PROJECT_VERSION = re.compile(r'^version\s*=\s*"([^"]+)"', re.MULTILINE)
+
+
+def service_version(pyproject: pathlib.Path = SOURCE_PYPROJECT) -> Optional[str]:
+    """The version of the code that is running. From a source checkout (an editable
+    install, or the repository on the path) that is the version in the package's own
+    pyproject.toml: an installed distribution's metadata can be an older release. Otherwise
+    the installed distribution's version, or None when there is neither."""
+    try:
+        text = pyproject.read_text(encoding="utf-8")
+    except OSError:
+        text = ""
+    name, version = _PROJECT_NAME.search(text), _PROJECT_VERSION.search(text)
+    if name and version and name.group(1) == SERVICE_DISTRIBUTION:
+        return version.group(1)
+    try:
+        return metadata.version(SERVICE_DISTRIBUTION)
+    except metadata.PackageNotFoundError:
+        return None
 
 
 def _iso(value: Any) -> Any:
@@ -70,10 +95,9 @@ async def posture(
             ("stepstitch.scrub_reject", clock - timedelta(days=REFUSAL_WINDOW_DAYS)))
         out["scrub_refusals_7d"] = int(refusals[0]) if refusals else 0
 
-    try:
-        out["service_version"] = metadata.version(SERVICE_DISTRIBUTION)
-    except metadata.PackageNotFoundError:
-        pass
+    version = service_version()
+    if version is not None:
+        out["service_version"] = version
 
     sdk = _sdk_version(await fetchall(
         "SELECT trace_metadata FROM stepstitch_traces ORDER BY created_at DESC "

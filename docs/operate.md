@@ -6,7 +6,9 @@ The console's Security page shows most of these facts live, read from the runnin
 
 ## Retention and purge
 
-A report body is kept for `RETENTION_DAYS` days (default 30). After that it is purged. A purge removes the report body and its stored diagnostics. The failure shape and its fix stay, so a later report of the same bug still matches.
+A report is kept for `RETENTION_DAYS` days (default 30). After that it is purged. The expiry date is stamped when the report arrives, so a new `RETENTION_DAYS` applies to new reports only.
+
+A purge deletes the whole stored report: its body, its fingerprint, its diagnostics and its links. Verifications are kept, each with its own fingerprint, so a later report of a bug with a proven fix still matches that fix, and the fix still counts as proven. A failure whose reports are all purged leaves the queue and the events feed, whether or not it was fixed.
 
 Purge is scheduled. It is never a console button.
 
@@ -24,7 +26,8 @@ Do not give an agent or a CI job the admin token. Make a named agent token with 
 
 - A new agent token is shown once. The host stores only a hash.
 - The Security page lists every token with its scope. To revoke one, press Revoke and then confirm. The API call is `POST /admin/agents/{agent_id}/revoke`. A revoked token is refused from then on.
-- A null "last used" reads "Not seen recently". The host looks at the newest 200 accesses only, so it cannot say a token was never used.
+- Each token's "last used" is stored on its own row whenever it makes an allowed request, at most once a minute, so it is right to within a minute however busy other tokens are. A null "last used" means the token has made no allowed request since the host was upgraded to this release, or never. Check before you revoke a token on that alone: a CI token may simply not have run since the upgrade.
+- Two active tokens cannot share a name. CI's right to link a report is tied to its token's name.
 - To replace the admin or ingest token, change the environment variable and restart the host. Update every SDK and CI job that held the old ingest token.
 
 ## The audit log
@@ -32,21 +35,21 @@ Do not give an agent or a CI job the admin token. Make a named agent token with 
 The host writes who read or changed what to a durable audit table. Reading the log is itself recorded. It holds action names, actors and ids, never report text. No agent scope can read it.
 
 - `GET /audit` pages through it, newest first. Send the `next` of one page as `before`. See the API reference.
-- The Security page has "Download the audit log". It reads page after page (500 entries each) and offers the result as one JSON file, with a copy button. If the read stops early, the page says the file is partial and lets you read on from where it stopped.
+- The Security page has "Download the audit log". It reads page after page (500 entries each) and offers the result as one JSON file, with a copy button. If a page cannot be read, the page says the file is partial and lets you read on from where it stopped. One download reads at most 100 pages, the newest 50,000 entries, and says so when the log is longer. For older entries, page through `GET /audit` yourself.
 - Every read of the events feed is an audit entry, so a console that polls often will add many.
 - Under OIDC sign-in, each entry carries the real operator. With the shared admin token, the actor is the shared name.
 - The audit table has no purge in the host code. Plan its size and its own retention in your database.
 
 ## Erase one user's reports
 
-This is an admin API call. It is not a console button: the console never edits or deletes evidence. The route is `DELETE /session/by-user/{target_user_id}` and it needs the destructive admin credential (the admin token in the shared-token host, an admin role under OIDC).
+This is an admin API call. It is not a console button: the console never edits or deletes evidence. The route is `DELETE /session/by-user/{target_user_id}` and it needs the destructive admin credential (the admin token in the shared-token host, an admin role under OIDC). It deletes the user's reports with their diagnostics and links.
 
 Read this before you use it. In the host StepStitch ships, every report is stored under one ingest identity, `ingest-client`, in both auth modes. So:
 
 - erasing a real person's id deletes nothing and still answers 200;
 - erasing `ingest-client` deletes every report.
 
-The route is useful only on a host that embeds the router with its own `get_user_id` that returns a real identity for each user. The Security page shows a note about this when the host has more than one distinct user id. The erase section of the [API reference](api-reference.md) has the details.
+The route is useful only on a host that embeds the router with its own `get_user_id` that returns a real identity for each user. The Security page shows a note about this when the host has more than one distinct user id. The Maintenance section of the [API reference](api-reference.md) has the details.
 
 ## Posture to check
 

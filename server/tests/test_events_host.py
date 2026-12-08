@@ -5,9 +5,10 @@ registered token, not a hand-built actor), the outbound guard, and the read-only
 sample.
 """
 import json
+from datetime import datetime, timedelta, timezone
 
 from fastapi.testclient import TestClient
-from stepstitch_service.events import EVENT_TYPES
+from stepstitch_service.events import EVENT_TYPES, SETTLE_SECONDS
 
 from server.audit import make_db_audit
 from server.auth import build_auth
@@ -32,6 +33,12 @@ def _bearer(tok):
     return {"Authorization": f"Bearer {tok}"}
 
 
+def _after_the_settle_wait():
+    """The feed hands out an event once it is SETTLE_SECONDS old. These tests read right
+    after writing, so the host's clock reads a moment past that wait."""
+    return datetime.now(timezone.utc) + timedelta(seconds=SETTLE_SECONDS + 1)
+
+
 def _stack(tmp_path):
     conn = connect_local(tmp_path / "local.db")
     execute, fetchone, fetchall = build_local_db_callables(conn)
@@ -39,7 +46,8 @@ def _stack(tmp_path):
     app = build_app(
         get_user_id=get_user_id, require_admin=require_admin,
         execute=execute, fetchone=fetchone, fetchall=fetchall,
-        audit=make_db_audit(execute), admin_token=ADMIN, ingest_token=INGEST)
+        audit=make_db_audit(execute), admin_token=ADMIN, ingest_token=INGEST,
+        clock=_after_the_settle_wait)
     return TestClient(app), conn
 
 

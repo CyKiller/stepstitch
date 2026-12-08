@@ -33,14 +33,16 @@ Everything an agent token reads passes the host's outbound guard. The guard can 
 
 - **The queue.** `GET /shapes` groups reports into failures. Each failure has a stage, the apps it was seen in, a count and its newest link. Use `?app=<app id>` to narrow to one app. There is no cursor, and `limit` bounds how many recent reports are clustered.
 - **Links.** A link ties a failure to a ticket, pull request or CI run. Read them with `GET /session/{trace_id}/links`. The host stores the address as text and never opens it.
-- **Reporter status.** `GET /session/{trace_id}/status` answers `received`, `in_progress` or `fixed`, safe to show to the person who filed the report. In both hosts StepStitch ships, every report is stored under one ingest identity, so the ingest token can read the status of any trace id it can name. Do not treat the status route as private per reporter.
+- **Reporter status.** `GET /session/{trace_id}/status` answers `received`, `in_progress` or `fixed`, safe to show to the person who filed the report. `fixed` is judged per failure, as on the queue: a report reads `fixed` when any report of the same failure has a proven fix. In both hosts StepStitch ships, every report is stored under one ingest identity, so the ingest token can read the status of any trace id it can name. Do not treat the status route as private per reporter.
 - **The events feed.** `GET /events`, described next.
 
 ## Poll the events feed with the cursor
 
-Nothing is pushed. You ask for events after a cursor and you get the next page, oldest first. Each response has `events` and `next`. Send the `next` of one page as `after` on the next call. Cursors are opaque: do not build or parse them. A cursor the feed did not issue is a 400.
+Nothing is pushed. You ask for events after a cursor and you get the next page, oldest first. Each response has `events` and `next`. Send the `next` of one page as `after` on the next call. Cursors are opaque: do not build or parse them. A cursor not in the feed's form is a 400.
 
 `next` is null when a page is empty, so keep the cursor you already have. To start from the beginning, send no `after`. The first read of a long-lived host is therefore a catch-up: keep reading until a page comes back short or empty.
+
+An event reaches the feed about 5 seconds after its change is written. The host waits so that a change saved a moment late still lands after your cursor and is never skipped. Polling faster than that only finds nothing new.
 
 ```js
 // Node 20+, or a browser page served from the same origin as the host.
@@ -64,17 +66,24 @@ async function poll() {
   }
 }
 
-setInterval(poll, 5000)
+// One poll at a time: the next starts 5 seconds after the last one ends, so a slow
+// catch-up never overlaps the next tick and no event is handled twice.
+async function loop() {
+  try { await poll() } catch (err) { console.error(err); return }
+  setTimeout(loop, 5000)
+}
+loop()
 ```
 
 Things the feed does and does not say:
 
 - An event has `id`, `type`, `at`, `trace_id`, `app_id` and `stage`. A link event adds `link_id` and `status`. It never carries report text, link labels or link addresses. To show a label, read the link.
 - The feed shows each row as it is now, not a history. A link that was `claimed_fixed` and was then closed no longer produces `fix.claimed`.
+- When retention purges a report, or an erase deletes it, its events leave the feed, with the events of its links and verifications.
 - The `id` of a link event repeats for every change to the same link, with a new `at`. Follow the cursor, or drop duplicates on `id` plus `at`.
 - Each read of the feed is written to the audit log, so a poll every five seconds is a lot of audit entries. Poll as slowly as your team can bear.
 - `test.written` is not an event. A test is compiled from the stored report each time someone asks for it, and nothing is stored when that happens, so there is no moment to report. The nearest event is `test.failed_as_reported`, and only StepStitch Local emits it.
-- A `fix.claimed` event means someone said it is fixed. Only `fix.verified` means a measured run proved it.
+- A `fix.claimed` event means someone said it is fixed, and the failure had no proof yet at that moment, on any of its reports. Only `fix.verified` means a measured run proved it.
 
 ## Serve it from the same origin
 
@@ -84,7 +93,7 @@ If you build a server-side tool instead of a page, CORS does not apply and you c
 
 ## Show what the data can back
 
-- A null `last_used` on a token means "not seen in the newest accesses". It does not mean "never used". The host reads the newest 200 accesses, so a token last used long ago can read null. Say "not seen recently".
+- Each token's `last_used` is stored on its own row and is right to within a minute, however busy other tokens are. A null `last_used` means the token has made no allowed request since the host was upgraded to this release, or never. It does not prove the token was never used before the upgrade, so do not say "never used".
 - Retention removes old reports, so the leadership figures in `overview.leadership` of `/shapes` reach back only as far as the stored reports. The block says where they start (`covered_since` and `window_start`). Show that date, as the console does.
 
 ## Next
