@@ -170,7 +170,7 @@ def test_guide_primary_is_the_first_focus_stop_after_the_title():
         assert "guide-slot" in window, f"no guide slot after the title at {html[at:at + 80]!r}"
     for fn in ("async function renderBoard(", "async function renderAgents(",
                "async function renderGovernance("):
-        body = html[html.index(fn):html.index(fn) + 900]
+        body = html[html.index(fn):html.index(fn) + 1100]
         assert 'class: "guide-slot"' in body, f"{fn} has no guide slot"
     # In the finished state, "Set up my app" (the guide's primary) comes before the
     # command's Copy button in DOM order; CSS order draws the command above it.
@@ -206,8 +206,8 @@ def test_first_screen_two_choices():
     assert "Connect your own app" in DASHBOARD_HTML
     assert "Set up my app" in DASHBOARD_HTML
     # An empty host opens on the two choices, not the settings checklist.
-    assert "return mount(firstScreen(status))" in DASHBOARD_HTML
-    assert "return mount(setupView(status))" not in DASHBOARD_HTML
+    assert "return mount(firstScreen(status), ticket)" in DASHBOARD_HTML
+    assert "return mount(setupView(status)" not in DASHBOARD_HTML
 
 
 def test_new_console_copy_uses_the_vocabulary():
@@ -390,7 +390,7 @@ def test_setup_and_blockers_degrade_in_the_hosted_sample_console():
     section = demo[demo.index("// ---- setup (screen E)"):
                    demo.index("// ---- end of the setup section")]
     render = section[section.index("async function renderSetup("):]
-    guard = render.index("if (DEMO) return mount(setupSample());")
+    guard = render.index("if (DEMO) return mount(setupSample(), ticket);")
     assert guard < render.index("await loadSetupData()")
     # The only other reader of /admin/setup is a check button on the page itself, which the
     # sample page never draws.
@@ -1244,6 +1244,7 @@ def _front_script() -> str:
             + _ROLE_PAGE_STUBS + _role_section()
             + _support_section()
             + _between("  function noteOverview(", "  // A link is a pointer")
+            + _between("  var viewSeq = 0;", "  function go(")
             + """
 var current = "needs", currentShapeId = null, lastShapes = [], lastOverview = null;
 var lastStatus = null, guideReady = null, viewEl = new Node("div");
@@ -1618,3 +1619,188 @@ main();""")
     assert "Couldn't read the audit log" in got["empty"]["text"] and got["empty"]["pre"] == 0
     assert got["big"]["lines"] == 400 and got["big"]["save"] is True
     assert "Showing the first 400 of 902 lines" in got["big"]["text"]
+
+
+# --- the newest navigation wins: a slow earlier render never mounts over a newer page -------
+#
+# CI flake (governance-editor.spec.ts, "strict profile ..."): the test clicked Governance on a
+# cold load, the GET /admin/config/scrub answered, and "Scrub policy" never appeared. The page
+# it had just left was still loading; its read answered after Governance had mounted, and it
+# mounted over it (the sidebar and the crumbs still said Governance). This runs the console's
+# own router, mount and page renders in node, with the reads held and answered in the order
+# that lost the page.
+
+_NAV_RACE_HARNESS = """
+Node.prototype.hasAttribute = function (k) {
+  return Object.prototype.hasOwnProperty.call(this.attrs, k);
+};
+var token = "t", lastOverview = {}, lastStatus = null, guideReady = null, lastShapes = [];
+var ciToken = null, selectedRow = -1, rowShapes = [];
+var pageShape = null, pageTrace = null, pageNext = null, selectTab = null;
+var viewEl = new Node("main");
+function setHash() {}
+function renderNav() {}
+function syncChrome() {}
+function renderCrumbs() {}
+function routeLabel(r) { return r.label; }
+function loadStatus() {}
+function renderGate() {}
+function attachGuide() {}
+function renderStageNav() {}
+function noteOverview() {}
+function skeleton() { return el("div", { class: "skeleton" }); }
+function spinner(t) { return el("p", { text: t }); }
+function fail(e) { return el("p", { class: "err", text: String(e.message) }); }
+function firstScreen() { return el("h1", { text: "FIRST SCREEN" }); }
+function jsonPut(b) { return { method: "PUT", body: JSON.stringify(b) }; }
+function jsonPost(b) { return { method: "POST", body: JSON.stringify(b) }; }
+async function renderFrontPage() {}
+async function renderSetup() {}
+async function renderAgents() {}
+
+// Every read waits until the test answers it, so the order of answers is the test's to pick.
+var waiting = [];
+function held(path) {
+  return new Promise(function (resolve, reject) {
+    waiting.push({ path: path, resolve: resolve, reject: reject });
+  });
+}
+function api(path) { return held("api " + path); }
+function adminApi(path) { return held("admin " + path); }
+function settle() { return new Promise(function (r) { setTimeout(r, 0); }); }
+async function answer(path, value) {
+  for (var i = 0; i < waiting.length; i++) {
+    if (waiting[i].path === path) {
+      var w = waiting.splice(i, 1)[0];
+      if (value instanceof Error) w.reject(value); else w.resolve(value);
+      await settle();
+      return;
+    }
+  }
+  throw new Error("nothing is waiting on " + path + "; waiting: " +
+                  JSON.stringify(waiting.map(function (w) { return w.path; })));
+}
+function onScreen() { return viewEl.textContent; }
+
+async function governanceReads() {
+  await answer("admin /config/scrub", { strict_schema: false, extra_redactions: [] });
+  await answer("api /audit?limit=200", { entries: [] });
+}
+async function trendsReads(shapes) {
+  await answer("api /shapes", shapes instanceof Error ? shapes : { shapes: [], overview: {} });
+  if (!(shapes instanceof Error)) await answer("admin /status", {});
+}
+
+async function main() {
+  var out = {};
+
+  // The flake: Trends (or Failures) is still loading when the person opens Governance, and
+  // its answer comes back after Governance is on screen.
+  go("trends"); go("governance");
+  await governanceReads();
+  out.governance_first = onScreen();
+  await trendsReads();
+  out.after_late_trends = onScreen();
+  waiting = [];
+
+  go("board"); go("governance");
+  await governanceReads();
+  await answer("api /shapes", { shapes: [], overview: {} });
+  await answer("admin /status", {});
+  out.after_late_board = onScreen();
+  waiting = [];
+
+  // An earlier page whose read fails must not put its error over the newer page either.
+  go("trends"); go("governance");
+  await governanceReads();
+  await trendsReads(new Error("HTTP 500 on /shapes"));
+  out.after_late_failure = onScreen();
+  waiting = [];
+
+  // The other way round: Governance is slow, the person moves on to Trends.
+  go("governance"); go("trends");
+  await trendsReads();
+  await governanceReads();
+  out.after_late_governance = onScreen();
+  waiting = [];
+
+  // A re-render started for a page the person has left (Save answers after they moved on)
+  // neither mounts nor stops the page they are on from mounting.
+  go("trends");
+  renderGovernance();
+  await trendsReads();
+  await governanceReads();
+  out.left_page_rerender = onScreen();
+  waiting = [];
+
+  go("trends");
+  renderGovernance();
+  await governanceReads();
+  await trendsReads();
+  out.left_page_rerender_first = onScreen();
+  waiting = [];
+
+  // And a lone navigation still draws its page.
+  go("governance");
+  await governanceReads();
+  out.alone = onScreen();
+
+  console.log(JSON.stringify(out));
+}
+main().catch(function (e) { console.error(e.stack || e); process.exit(1); });
+"""
+
+
+def test_a_slow_earlier_render_never_mounts_over_a_newer_page(tmp_path):
+    script = (_between("  function el(", "  function svg(")
+              + _between("  function clear(", "  function esc(")
+              + _between("  function box(", "  function kvTable(")
+              + _between("  var ROUTES = [", "  var lastShapes = [];")
+              + _between("  var currentShapeId = null;", "  // ---- token gate")
+              + _between("  async function renderOverview(", '  // "/accounts/:id/transfer"')
+              + _between("  async function renderBoard(", "  // ---- guide, next action")
+              + _between("  // ---- governance ----", "  // ---- URL state")
+              + _NAV_RACE_HARNESS)
+    got = _run_node(tmp_path, script)
+    assert "Scrub policy" in got["governance_first"]
+    for case in ("after_late_trends", "after_late_board", "after_late_failure"):
+        assert "Scrub policy" in got[case], f"{case}: the earlier page mounted over Governance"
+        assert "FIRST SCREEN" not in got[case] and "HTTP 500" not in got[case], case
+    assert "FIRST SCREEN" in got["after_late_governance"], \
+        "Governance answered late and replaced Trends"
+    assert "Scrub policy" not in got["after_late_governance"]
+    assert "FIRST SCREEN" in got["left_page_rerender"], \
+        "a re-render for a page already left took over the screen"
+    assert "FIRST SCREEN" in got["left_page_rerender_first"], \
+        "a re-render for a page already left kept the current page from drawing"
+    assert "Scrub policy" in got["alone"]
+
+
+def test_every_mount_carries_its_renders_ticket():
+    """The static half of the rule above: mount() and mountLoading() take the ticket of the
+    render that calls them, so a page added later cannot skip the check by accident."""
+    calls = re.findall(r"\bmount(?:Loading)?\(", DASHBOARD_HTML)
+    assert calls, "no mount calls found"
+    for m in re.finditer(r"\b(mount(?:Loading)?)\(", DASHBOARD_HTML):
+        line_start = DASHBOARD_HTML.rfind("\n", 0, m.start()) + 1
+        if (DASHBOARD_HTML[m.start() - 9:m.start()] == "function "
+                or "//" in DASHBOARD_HTML[line_start:m.start()]):
+            continue   # the definitions, and prose in comments
+        depth, i = 0, m.end() - 1
+        while True:
+            ch = DASHBOARD_HTML[i]
+            depth += ch == "("
+            depth -= ch == ")"
+            if depth == 0:
+                break
+            i += 1
+        call = DASHBOARD_HTML[m.start():i + 1]
+        assert re.search(r",\s*(ticket|viewTicket\(\))\)$", call), \
+            f"mount without its ticket: {call[:120]!r}"
+    # Every page render takes its ticket for the route it draws.
+    for fn, route in (("renderFrontPage", "needs"), ("renderBoard", "board"),
+                      ("renderOverview", "trends"), ("renderSetup", "setup"),
+                      ("renderAgents", "agents"), ("renderGovernance", "governance"),
+                      ("openShape", "board")):
+        body = _between(f"async function {fn}(", "\n  }\n")
+        assert f'viewTicket("{route}")' in body, fn
