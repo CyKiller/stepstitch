@@ -1980,7 +1980,8 @@ def test_folding_for_an_answer_never_changes_the_saved_guide_choice():
     # Show clears the fold, and a new page mounts unfolded.
     assert "guideFolded = false;\n    setGuideMode(\"open\");" in _between(
         "  function reopenGuide()", "  }")
-    assert "guideFolded = false;" in _between("  function mount(node, ticket)", "  function mountLoading")
+    mount = _between("  function mount(node, ticket)", "  function mountLoading")
+    assert "guideFolded = false;" in mount
 
 
 def test_row_meta_text_stays_readable_on_a_hovered_row():
