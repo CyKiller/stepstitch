@@ -238,3 +238,44 @@ async def storage_new_sql(execute, fetchone, fetchall) -> None:
         assert leadership["covered_since"] is not None
         assert leadership["covered_since"].startswith((now - timedelta(days=5))
                                                       .isoformat()[:10])
+
+        # (g) fix.claimed only for a claim no confirmed verification precedes (Decision 3),
+        # judged as of the link's update time, so a later proof does not take it back.
+        async def proof(vid, tid, when, verdict="confirmed_fixed"):
+            await execute(
+                "INSERT INTO stepstitch_verifications (id, trace_id, pre_passed, post_passed, "
+                "verdict, fix_ref, run_url, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (vid, tid, False, True, verdict, None, None, when))
+
+        async def claim(tid):
+            made = await http.post(f"{pfx}/session/{tid}/links", json={
+                "kind": "pull_request", "label": "Fix it",
+                "url": "https://git.example.com/acme/app/pull/2"})
+            assert made.status_code == 200, made.text
+            link_id = made.json()["link"]["id"]
+            changed = await http.put(f"{pfx}/links/{link_id}",
+                                     json={"status": "claimed_fixed"})
+            assert changed.status_code == 200, changed.text
+            return link_id
+
+        async def claims():
+            got, after = [], None
+            for _ in range(60):
+                body = (await http.get(
+                    f"{pfx}/events?limit=200" + (f"&after={after}" if after else ""))).json()
+                if not body["events"]:
+                    return got
+                got += [e["link_id"] for e in body["events"] if e["type"] == "fix.claimed"]
+                after = body["next"]
+            raise AssertionError("paging did not end")
+
+        await trace("clm-proven", now - timedelta(days=1))
+        await proof("clm-v1", "clm-proven", now - timedelta(hours=1))
+        after_proof = await claim("clm-proven")
+        await trace("clm-open", now - timedelta(days=1))
+        before_proof = await claim("clm-open")
+        # A later proof on the claimed trace: the claim already given out stays.
+        await proof("clm-v2", "clm-open", datetime.now(timezone.utc) + timedelta(minutes=5))
+        got = await claims()
+        assert before_proof in got, got
+        assert after_proof not in got, got
