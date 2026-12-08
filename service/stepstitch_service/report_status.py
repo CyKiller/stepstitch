@@ -24,10 +24,12 @@ def report_status(
     frozen: Optional[Dict[str, Any]],
     verifications: List[Dict[str, Any]],
     links: List[Dict[str, Any]],
+    failure_proven: bool = False,
 ) -> str:
-    """``fixed`` on a proven fix; ``in_progress`` on a measured red run, any link, or any
-    verification; otherwise ``received``."""
-    if any(v.get("verdict") == _PROVEN for v in verifications):
+    """``fixed`` on a proven fix of this report, or of any report of the same failure
+    (``failure_proven``, judged by ``proof.first_proofs``); ``in_progress`` on a measured
+    red run, any link, or any verification; otherwise ``received``."""
+    if failure_proven or any(v.get("verdict") == _PROVEN for v in verifications):
         return FIXED
     if (frozen or {}).get("red_verdict") == "reproduced" or links or verifications:
         return IN_PROGRESS

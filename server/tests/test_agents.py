@@ -85,7 +85,8 @@ class FakeDB:
 
     async def fetchall(self, sql, params=()):
         return [
-            (r["id"], r["name"], r["scope"], r["revoked"], r["created_at"], r["created_by"])
+            (r["id"], r["name"], r["scope"], r["revoked"], r["created_at"], r["created_by"],
+             r.get("last_used_at"))
             for r in self.rows.values()
         ]
 

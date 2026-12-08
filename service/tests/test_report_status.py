@@ -56,7 +56,7 @@ def test_newest_compares_mixed_stored_forms():
 
 class StatusDB:
     def __init__(self):
-        self.traces = {"t1": ("alice", T0)}
+        self.traces = {"t1": ("alice", T0, None)}   # (user_id, created_at, fingerprint)
         self.frozen = {}          # trace -> (red_verdict, frozen_at)
         self.verifications = {}   # trace -> [(verdict, created_at)]
         self.links = {}           # trace -> [(updated_at,)]
@@ -71,7 +71,7 @@ class StatusDB:
 
     async def fetchone(self, query, params=()):
         q = " ".join(query.split())
-        if q.startswith("SELECT user_id, created_at FROM stepstitch_traces"):
+        if q.startswith("SELECT user_id, created_at, fingerprint FROM stepstitch_traces"):
             return self.traces.get(params[0])
         if q.startswith("SELECT red_verdict, frozen_at FROM stepstitch_frozen_repros"):
             self._need("stepstitch_frozen_repros")
@@ -210,11 +210,11 @@ def test_the_route_is_get_only():
 
 def test_an_identity_of_none_cannot_read_a_trace_stored_without_an_owner():
     db = StatusDB()
-    db.traces["t1"] = (None, T0)
+    db.traces["t1"] = (None, T0, None)
     client = _app(db, user_dep=lambda: None)
     assert client.get(_URL.format("t1")).status_code == 404
     # the string "None" is not a stand-in for a missing owner either
-    db.traces["t1"] = ("None", T0)
+    db.traces["t1"] = ("None", T0, None)
     assert client.get(_URL.format("t1")).status_code == 404
 
 
@@ -226,3 +226,70 @@ def test_a_failing_identity_provider_surfaces_instead_of_reading_as_a_refusal():
     assert r.status_code == 503
     # both dependencies are evaluated, so the outage is not hidden from an operator either
     assert _get(_app(StatusDB(), user_dep=down), "admin-tok").status_code == 503
+
+
+# --- "fixed" is judged per failure, as on the board (spec Decision 3) ---------------------
+
+_FP = ('{"route": "/transfer", "diagnostic_type": "api_error", "failing_status": 500, '
+       '"exception_type": null, "diagnostic_endpoint": null, "terminal_selector": null}')
+_OTHER_FP = _FP.replace("/transfer", "/login")
+
+
+def _sqlite_app(tmp_path):
+    from stepstitch_service.host.localdb import build_local_db_callables, connect_local
+    conn = connect_local(tmp_path / "status.db")
+    execute, fetchone, fetchall = build_local_db_callables(conn)
+    router = create_stepstitch_router(
+        get_user_id=lambda: "nobody", require_admin=lambda: {"user_id": "admin"},
+        execute=execute, fetchone=fetchone, fetchall=fetchall,
+        generate_playwright_test=generate_playwright_test)
+    app = FastAPI()
+    app.include_router(router, prefix="/api")
+    return TestClient(app), conn
+
+
+def _report(conn, tid, at, fp, app="web"):
+    conn.execute(
+        "INSERT INTO stepstitch_traces (id, app_id, user_id, footsteps, trace_metadata, "
+        "created_at, fingerprint) VALUES (?, ?, 'u', '[]', '{}', ?, ?)", (tid, app, at, fp))
+
+
+def test_a_report_of_a_failure_proven_on_another_report_reads_fixed(tmp_path):
+    client, conn = _sqlite_app(tmp_path)
+    try:
+        # The review's probe: two reports of one bug, in two apps; proven on the older,
+        # a claimed link on the newer (the one the board shows as the failure's report).
+        _report(conn, "a", "2026-12-03T09:00:00+00:00", _FP, app="web")
+        _report(conn, "b", "2026-12-03T10:00:00+00:00", _FP, app="ios")
+        _report(conn, "c", "2026-12-03T10:00:00+00:00", _OTHER_FP)
+        conn.execute(
+            "INSERT INTO stepstitch_verifications (id, trace_id, pre_passed, post_passed, "
+            "verdict, evidence_grade, created_at) VALUES ('v1', 'a', 0, 1, "
+            "'confirmed_fixed', 'asserted', '2026-12-03T11:00:00+00:00')")
+        conn.execute(
+            "INSERT INTO stepstitch_trace_links (id, trace_id, kind, label, url, status, "
+            "created_by, created_at, updated_at) VALUES ('l1', 'b', 'pull_request', 'PR', "
+            "'https://git.example.test/pull/1', 'claimed_fixed', 'admin', "
+            "'2026-12-03T10:30:00+00:00', '2026-12-03T10:30:00+00:00')")
+        b = client.get(_URL.format("b")).json()
+        assert b == {"trace_id": "b", "status": "fixed",
+                     "updated_at": "2026-12-03T11:00:00+00:00"}
+        assert client.get(_URL.format("a")).json()["status"] == "fixed"
+        assert client.get(_URL.format("c")).json()["status"] == "received"   # another bug
+    finally:
+        conn.close()
+
+
+def test_a_proof_kept_after_its_report_was_purged_still_reads_fixed(tmp_path):
+    client, conn = _sqlite_app(tmp_path)
+    try:
+        _report(conn, "a", "2026-12-03T09:00:00+00:00", _FP)
+        _report(conn, "b", "2026-12-03T10:00:00+00:00", _FP)
+        conn.execute(
+            "INSERT INTO stepstitch_verifications (id, trace_id, pre_passed, post_passed, "
+            "verdict, evidence_grade, fingerprint, created_at) VALUES ('v1', 'a', 0, 1, "
+            "'confirmed_fixed', 'asserted', ?, '2026-12-03T11:00:00+00:00')", (_FP,))
+        conn.execute("DELETE FROM stepstitch_traces WHERE id = 'a'")      # retention
+        assert client.get(_URL.format("b")).json()["status"] == "fixed"
+    finally:
+        conn.close()

@@ -174,3 +174,11 @@ def test_a_malformed_cursor_is_a_plain_400(tmp_path):
             assert client.get(f"{_PFX}/audit?before={bad}").status_code == 400, bad
     finally:
         conn.close()
+
+
+def test_an_overlong_cursor_is_refused_before_it_is_read(tmp_path):
+    client, conn = _paged_client(tmp_path, [])
+    try:
+        assert client.get(f"{_PFX}/audit?before={'A' * 513}").status_code == 422
+    finally:
+        conn.close()

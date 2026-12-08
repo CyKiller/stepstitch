@@ -122,10 +122,12 @@ async def storage_new_sql(execute, fetchone, fetchall) -> None:
     (bound to that loop) works the same as the SQLite connection. Cases: the /audit keyset
     paging, the agents' last-used read, the posture's 7-day refusal count, the links
     insert/update/list, the events feed over same-instant rows, and the leadership
-    aggregates behind /shapes. The caller starts from empty tables.
+    aggregates behind /shapes, per-failure proof in /status and the feed, links removed
+    with their traces by the purge and the erase, and each token's own last use. The
+    caller starts from empty tables.
     """
     import httpx
-    from stepstitch_service.events import REPORT_RECEIVED
+    from stepstitch_service.events import REPORT_RECEIVED, SETTLE_SECONDS
     from stepstitch_service.host.audit import make_db_audit
     from stepstitch_service.host.auth import build_auth
     from stepstitch_service.host.host import build_app
@@ -135,7 +137,10 @@ async def storage_new_sql(execute, fetchone, fetchall) -> None:
     app = build_app(
         get_user_id=get_user_id, require_admin=require_admin, execute=execute,
         fetchone=fetchone, fetchall=fetchall, audit=make_db_audit(execute),
-        admin_token=admin, ingest_token=ingest)
+        admin_token=admin, ingest_token=ingest,
+        # The cases read the feed right after writing; the host's clock reads a moment
+        # past the feed's settle wait so those writes are handed out.
+        clock=lambda: datetime.now(timezone.utc) + timedelta(seconds=SETTLE_SECONDS + 1))
     pfx = "/api/stepstitch/v1"
     now = datetime.now(timezone.utc).replace(microsecond=0)
     transport = httpx.ASGITransport(app=app)
@@ -171,16 +176,23 @@ async def storage_new_sql(execute, fetchone, fetchall) -> None:
                 break
         assert seen == expected, (seen, expected)
 
-        # (b) last_used: newest agent_access for the agent, null for one never seen.
-        for aid in ("agt-used", "agt-idle"):
-            await execute(
-                "INSERT INTO stepstitch_agents (id, name, token_hash, scope, revoked, "
-                "created_at, created_by) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (aid, aid, "h-" + aid, "repros", False, now, "admin"))
-        for rid, when in (("acc1", now - timedelta(days=2)), ("acc2", now - timedelta(hours=1))):
-            await audit_row(rid, "stepstitch.agent_access", when,
-                            json.dumps({"agent_id": "agt-used"}))
-        agents = {a["id"]: a for a in (await http.get("/admin/agents")).json()["agents"]}
+        # (b) last_used: each token's own last_used_at, written on use by the conditional
+        # UPDATE (at most once a minute) and read back; null for one never used.
+        made = {}
+        for name in ("agt-used", "agt-idle"):
+            r = await http.post("/admin/agents", json={"name": name, "scope": "repros"})
+            assert r.status_code == 200, r.text
+            made[name] = r.json()
+        used = await http.get(f"{pfx}/events",
+                              headers={"Authorization": f"Bearer {made['agt-used']['token']}"})
+        assert used.status_code == 200, used.text
+        await execute("UPDATE stepstitch_agents SET last_used_at = ? WHERE id = ?",
+                      (now - timedelta(hours=1), made["agt-used"]["id"]))
+        await execute(   # the statement the host runs: inside a minute it writes nothing
+            "UPDATE stepstitch_agents SET last_used_at = ? "
+            "WHERE id = ? AND (last_used_at IS NULL OR last_used_at < ?)",
+            (now, made["agt-used"]["id"], now - timedelta(hours=2)))
+        agents = {a["name"]: a for a in (await http.get("/admin/agents")).json()["agents"]}
         assert agents["agt-used"]["last_used"].startswith((now - timedelta(hours=1))
                                                           .isoformat()[:19])
         assert agents["agt-idle"]["last_used"] is None
@@ -279,3 +291,39 @@ async def storage_new_sql(execute, fetchone, fetchall) -> None:
         got = await claims()
         assert before_proof in got, got
         assert after_proof not in got, got
+
+        # (g2) proof is judged per failure: two reports of one bug in two apps, proven on
+        # the older; a claim on the newer is not fix.claimed and its status is fixed.
+        fp2 = json.dumps({"route": "/per-failure", "diagnostic_type": "api_error",
+                          "failing_status": 500, "exception_type": None,
+                          "diagnostic_endpoint": None, "terminal_selector": None})
+        await trace("pf-a", now - timedelta(days=2), fingerprint=fp2, app_id="web")
+        await trace("pf-b", now - timedelta(days=1), fingerprint=fp2, app_id="ios")
+        await proof("pf-v1", "pf-a", now - timedelta(hours=3))
+        per_failure = await claim("pf-b")
+        assert per_failure not in await claims()
+        status = (await http.get(f"{pfx}/session/pf-b/status")).json()
+        assert status["status"] == "fixed", status
+
+        # (h) the purge and erase-by-user delete the links of the traces they delete.
+        await execute(
+            "INSERT INTO stepstitch_traces (id, app_id, project_id, user_id, explanation, "
+            "footsteps, trace_metadata, consent_version, retention_expires_at, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            ("gone-expired", "demo", None, "keep-user", None, "[]", "{}", None,
+             now - timedelta(days=1), now - timedelta(days=40)))
+        await trace("gone-erased", now - timedelta(days=1), user="erase-me")
+        for tid in ("gone-expired", "gone-erased"):
+            r = await http.post(f"{pfx}/session/{tid}/links", json={
+                "kind": "ticket", "label": "Ticket naming a customer",
+                "url": "https://tracker.example.com/T-1"})
+            assert r.status_code == 200, r.text
+        assert (await http.post(f"{pfx}/maintenance/purge-expired")).status_code == 200
+        assert (await http.delete(f"{pfx}/session/by-user/erase-me")).status_code == 200
+        orphans = await fetchall(
+            "SELECT l.id FROM stepstitch_trace_links l WHERE NOT EXISTS ("
+            "SELECT 1 FROM stepstitch_traces t WHERE t.id = l.trace_id)")
+        assert list(orphans or []) == [], orphans
+        kept = await fetchone(
+            "SELECT count(*) FROM stepstitch_trace_links WHERE trace_id = ?", ("ptr1",))
+        assert int(kept[0]) == 1
