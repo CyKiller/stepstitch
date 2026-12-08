@@ -163,8 +163,15 @@ def test_guide_primary_is_the_first_focus_stop_after_the_title():
     html = DASHBOARD_HTML
     titles = [m.start() for m in re.finditer(r'el\("h1"', html)]
     gate = html.index('el("h1", { text: "Connect to your host" })')
+    frame = html.index("function rolePage(")
+    frame_end = html.index("// ---- end of role page helpers")
     for at in titles:
         if at == gate:
+            continue
+        if frame <= at < frame_end:
+            # Support, Security and Leadership have no guide slot: the guide's steps are for
+            # the engineer's loop, and they would sit over the answer on a phone.
+            assert "guide-slot" not in html[at:at + 400]
             continue
         window = html[at:at + 400]
         assert "guide-slot" in window, f"no guide slot after the title at {html[at:at + 80]!r}"
@@ -1032,7 +1039,7 @@ console.log(JSON.stringify({ says: SUPPORT_SAYS, status: SUPPORT_STATUS,
         # alone: it claims no reproduction.
         "in_progress": ("We are working on this. "
                         "We will confirm when the fix has been verified."),
-        "fixed": "This is fixed, and the fix has been verified against your report."}
+        "fixed": "This is fixed, and the fix has been verified."}
     assert {k: v["text"] for k, v in got["status"].items()} == {
         "received": "Received", "in_progress": "In progress", "fixed": "Fixed and proven"}
     assert got["more"] == ["1 more report", "2 more reports", "1,300 more reports"]
@@ -1078,7 +1085,7 @@ console.log(JSON.stringify({
     assert got["profile"] == "Financial services enterprise"
     assert got["one_day"] == "1 day"
     assert got["last"].endswith("ago")
-    assert got["used"] == ["Not seen recently"] * 3 and got["used_real"].endswith("ago")
+    assert got["used"] == ["No use recorded"] * 3 and got["used_real"].endswith("ago")
     assert got["sdk"] == "1.2.3"
 
 
@@ -1173,15 +1180,15 @@ console.log(JSON.stringify({
     assert got["row_label"].startswith("Week of")
     assert got["since"][0].startswith("data since") and got["since"][1] is None
     assert got["since"][2].startswith("data since")
-    assert got["weeks"] == [8], "the weeks selector defaults to 8"
+    assert got["weeks"] == [8], "the weeks selector defaults to 8 on a host"
 
 
-def test_every_role_page_has_a_guide_slot_and_one_primary_action_at_most():
+def test_support_security_and_leadership_have_no_guide_slot_and_engineering_keeps_it():
     roles = _between("var ROLE_PAGES = {", "};")
     for role, fn in (("engineering", "renderEngineering"), ("support", "renderSupport"),
                      ("security", "renderSecurity"), ("leadership", "renderLeadership")):
         assert f"{role}: {fn}" in roles, f"{role} has no page registered"
-    assert "guide-slot" in _between("function rolePage(", "// ---- end of role page helpers")
+    assert "guide-slot" not in _between("function rolePage(", "// ---- end of role page helpers")
     pages = {
         "support": _support_section(),
         "security": _between("// ---- Security ----", "// ---- end of Security ----"),
@@ -1804,3 +1811,131 @@ def test_every_mount_carries_its_renders_ticket():
                       ("openShape", "board")):
         body = _between(f"async function {fn}(", "\n  }\n")
         assert f'viewTicket("{route}")' in body, fn
+
+
+# --- the last console pass before 0.15.0 ------------------------------------------------------
+
+def test_the_hosted_sample_does_not_claim_an_audit_it_does_not_keep(tmp_path):
+    section = _between("// ---- Security ----", "// ---- end of Security ----")
+    got = _run_node(tmp_path, _shared_helpers()
+                    + _between("// ---- Security ----", "// ---- Security page ----") + """
+var out = { live: securityCopy() };
+DEMO = true;
+out.sample = securityCopy();
+console.log(JSON.stringify(out));""")
+    live, sample = got["live"], got["sample"]
+    assert live["sub"] == ("For security and compliance. "
+                           "Every line here is read from the running host.")
+    assert "Reading the log is recorded in it too." in live["note"]
+    assert sample["sub"] == ("For security and compliance. "
+                             "Recorded example: every line comes from the recorded host.")
+    assert "recorded in it" not in sample["note"], "the sample keeps no audit"
+    assert sample["note"].startswith("Every read and change of evidence")
+    # Both lines are built from the one function, never typed again beside it.
+    assert section.count("securityCopy()") >= 2
+    assert "Reading the log is recorded in it too." not in section.replace(
+        'DEMO ? "" : " Reading the log is recorded in it too."', "")
+
+
+def test_a_token_name_already_taken_gets_a_plain_message(tmp_path):
+    got = _run_node(tmp_path, """
+var token = "t", API = "/api", ADMIN = "/admin";
+function hdr() { return {}; }
+var answer = { ok: false, status: 409, detail: "an active agent already has this name" };
+function fetch() {
+  return Promise.resolve({ ok: answer.ok, status: answer.status,
+                           json: function () {
+                             return Promise.resolve({ detail: answer.detail });
+                           } });
+}
+""" + _between("  async function req(", "  function jsonPost(")
+        + _between("  async function callHost(", "  function saveBlob(") + """
+async function caught(fn) { try { await fn(); return null; } catch (e) { return e; } }
+function said(e) { e = registerError(e); return e && e.message ? e.message : String(e); }
+async function main() {
+  var out = {};
+  out.admin = said(await caught(function () { return adminApi("/agents"); }));
+  out.setup = said(await caught(function () { return callHost("/admin", "/agents"); }));
+  answer = { ok: false, status: 500, detail: "boom" };
+  out.other = said(await caught(function () { return callHost("/admin", "/agents"); }));
+  out.admin_other = said(await caught(function () { return adminApi("/agents"); }));
+  out.plain = said(new Error("offline"));
+  console.log(JSON.stringify(out));
+}
+main();""")
+    message = "A token with that name already exists. Pick another name or revoke the old one."
+    assert got["admin"] == message and got["setup"] == message
+    assert got["other"] == "boom", "any other refusal keeps the host's own reason"
+    assert got["admin_other"] == "HTTP 500 on /agents"
+    assert got["plain"] == "offline"
+    # Both places that issue a token say it: the Setup page's CI token and agent connections.
+    html = DASHBOARD_HTML
+    ci = html[html.index('callHost(ADMIN, "/agents"'):]
+    assert "registerError(e)" in ci[:600]
+    issue = html[html.index('adminApi("/agents", jsonPost('):]
+    assert "registerError(e)" in issue[:400]
+
+
+def test_the_front_page_entry_is_not_a_second_copy_of_the_role_name(tmp_path):
+    got = _run_node(tmp_path, """
+var role = "engineering";
+function currentRole() { return role; }
+""" + _between("  function routeLabel(", "  function rolePending(") + """
+var needs = { id: "needs", label: "Needs you" }, trends = { id: "trends", label: "Trends" };
+var out = {};
+["engineering", "support", "security", "leadership"].forEach(function (r) {
+  role = r; out[r] = [routeLabel(needs), routeLabel(trends)];
+});
+console.log(JSON.stringify(out));""")
+    assert got["engineering"] == ["Needs you", "Trends"]
+    for role in ("support", "security", "leadership"):
+        assert got[role] == ["Front page", "Trends"], role
+
+
+def test_a_report_seconds_old_reads_just_now(tmp_path):
+    got = _run_node(tmp_path, _shared_helpers() + """
+var now = Date.parse("2026-12-03T12:00:00Z");
+function at(secs) { return new Date(now - secs * 1000).toISOString(); }
+console.log(JSON.stringify([
+  whenText(at(0), now), whenText(at(10), now), whenText(at(59), now), whenText(at(60), now),
+  whenText(at(150), now), whenText(at(3 * 3600), now), whenText(at(-30), now)]));""")
+    assert got == ["just now", "just now", "just now", "1 min ago", "2 min ago", "3 h ago", ""]
+
+
+def test_the_hosted_sample_leadership_opens_on_four_weeks(tmp_path):
+    got = _run_node(tmp_path, _shared_helpers()
+                    + _between("// ---- Leadership ----", "// ---- Leadership page ----") + """
+var out = { host: weeksChoice() };
+DEMO = true;
+out.sample = weeksChoice();
+setPref("weeks", "12");
+out.chosen = weeksChoice();
+console.log(JSON.stringify(out));""")
+    assert got == {"host": 8, "sample": 4, "chosen": 12}
+
+
+def test_support_scrolls_its_answer_to_the_top_of_the_screen(tmp_path):
+    got = _run_node(tmp_path, _shared_helpers()
+                    + _between("// ---- Support ----", "// ---- Support page ----")
+                    + _between("// ---- Support page ----", "// ---- end of Support ----") + """
+var scrolled = [];
+function roleBar() { return el("div", {}); }
+Node.prototype.scrollIntoView = function (o) { scrolled.push(o); };
+function api() { return Promise.resolve({}); }
+async function lookupReport() { return el("p", { text: "found" }); }
+async function main() {
+  var page = await renderSupport({}, []);
+  var form = findAll(page, function (n) { return n.tag === "form"; })[0];
+  var input = findAll(page, function (n) { return n.tag === "input"; })[0];
+  input.value = "trc_1";
+  form.onsubmit({ preventDefault: function () {} });
+  await new Promise(function (r) { setTimeout(r, 20); });
+  console.log(JSON.stringify({ scrolled: scrolled }));
+}
+main();""")
+    assert got["scrolled"] == [{"block": "start"}]
+
+
+def test_row_meta_text_stays_readable_on_a_hovered_row():
+    css = _between(".ny-meta {", "}")
+    assert "color:var(--muted)" in css
