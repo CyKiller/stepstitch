@@ -21,8 +21,9 @@ from __future__ import annotations
 
 import json
 import pathlib
+import re
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import HTMLResponse, JSONResponse
@@ -46,7 +47,14 @@ DEMO_BASE_URL = "https://demo-bank.example.test"
 
 # POSTs the console makes that are pure previews — they compute a draft from a trace and
 # store nothing. Everything else is refused regardless of method.
-_PREVIEW_SUFFIXES = ("/export-preview", "/financial-services-export-preview")
+# Only POST, and only to exactly these two routes: a path that merely ends in the suffix
+# (a user id of "export-preview", say) is not one of them.
+_PREVIEW_ROUTE = re.compile(
+    r"(?:/[^/]+)*/session/[^/]+/(?:financial-services-)?export-preview")
+
+
+def _is_preview_post(method: str, path: str) -> bool:
+    return method == "POST" and _PREVIEW_ROUTE.fullmatch(path) is not None
 
 
 def _when(value: Any) -> datetime:
@@ -59,6 +67,49 @@ def _when(value: Any) -> datetime:
 def _marks(q: str, start: str) -> int:
     """How many ``?`` the parenthesised list that follows ``start`` holds."""
     return q.split(start, 1)[1].split(")", 1)[0].count("?")
+
+
+# Exact (whitespace-normalised) trace-row reads and the dataset columns each returns. Matched
+# whole, never by prefix, so a longer future query is not answered with the wrong shape.
+_TRACE_ROW_READS: Dict[str, Tuple[str, ...]] = {
+    "SELECT footsteps, project_id, trace_metadata FROM stepstitch_traces WHERE id = ?":
+        ("footsteps", "project_id", "trace_metadata"),
+    "SELECT footsteps, project_id FROM stepstitch_traces WHERE id = ?":
+        ("footsteps", "project_id"),
+    "SELECT footsteps, explanation, user_id, project_id, created_at "
+    "FROM stepstitch_traces WHERE id = ?":
+        ("footsteps", "explanation", "user_id", "project_id", "created_at"),
+    "SELECT user_id, created_at FROM stepstitch_traces WHERE id = ?":
+        ("user_id", "created_at"),
+    "SELECT footsteps FROM stepstitch_traces WHERE id = ?": ("footsteps",),
+    "SELECT trace_metadata FROM stepstitch_traces WHERE id = ?": ("trace_metadata",),
+}
+
+# Reads the sample answers with nothing, because it holds no such rows: it records no frozen
+# reproductions, no stored diagnostics and no fixed commit. Exact text, so anything else (a new
+# query, or a longer one) is recorded as unanswered instead.
+KNOWN_EMPTY_READS = frozenset({
+    # stored diagnostics, and the execution envelope read from them
+    "SELECT diagnostics_json FROM stepstitch_diagnostics WHERE trace_id = ? "
+    "ORDER BY created_at DESC LIMIT 1",
+    "SELECT execution_envelope_sha256 FROM stepstitch_diagnostics WHERE trace_id = ? "
+    "ORDER BY created_at DESC LIMIT 1",
+    # frozen reproductions: the per-trace status read, the agent packet's read, the fix-proof
+    # read (its full column list), and the newest-first list
+    "SELECT red_verdict, frozen_at FROM stepstitch_frozen_repros WHERE trace_id = ?",
+    "SELECT sha256, execution_envelope_sha256, red_runs, red_failures, "
+    "held_out_red_verdict FROM stepstitch_frozen_repros WHERE trace_id = ?",
+    "SELECT sha256, red_verdict, red_signature, frozen_at, frozen_by, "
+    "execution_envelope_sha256, execution_envelope_json, red_runs, red_failures "
+    "FROM stepstitch_frozen_repros WHERE trace_id = ?",
+    "SELECT trace_id, red_verdict, red_runs, red_failures, held_out_red_verdict "
+    "FROM stepstitch_frozen_repros ORDER BY frozen_at DESC LIMIT ?",
+    # a fix with a recorded commit: the sample's rows carry none, so fix-proof answers 409
+    "SELECT pre_passed, post_passed, verdict, fix_ref, evidence_grade, base_commit, "
+    "fixed_commit, verified_by, fingerprint, runs, runs_passed, held_out_result "
+    "FROM stepstitch_verifications WHERE trace_id = ? AND fixed_commit IS NOT NULL "
+    "ORDER BY created_at DESC LIMIT 1",
+})
 
 
 def load_dataset(path: pathlib.Path = DATASET_PATH) -> Dict[str, Any]:
@@ -74,7 +125,7 @@ class _ReadOnlyStore:
     plausible-looking fabricated data.
     """
 
-    def __init__(self, dataset: Dict[str, Any]) -> None:
+    def __init__(self, dataset: Dict[str, Any], *, strict: bool = False) -> None:
         self.traces: List[Dict[str, Any]] = list(dataset.get("traces", []))
         self.verifications: List[Dict[str, Any]] = list(dataset.get("verifications", []))
         self.audit: List[Dict[str, Any]] = list(dataset.get("audit", []))
@@ -86,6 +137,20 @@ class _ReadOnlyStore:
         self._verifs_desc = sorted(
             self.verifications, key=lambda v: v["created_at"], reverse=True)
         self.writes_attempted = 0
+        # A read no branch answers is recorded here (and raises when ``strict``), unless it
+        # is one of the reads named in KNOWN_EMPTY_READS.
+        self.unanswered: Set[str] = set()
+        self.strict = strict
+
+    def _miss(self, q: str, empty: Any) -> Any:
+        """Answer a read the store has no branch for. The known-empty reads get ``empty``;
+        anything else is recorded and, under test, raises."""
+        if q in KNOWN_EMPTY_READS:
+            return empty
+        self.unanswered.add(q)
+        if self.strict:
+            raise LookupError(f"the sample store has no answer for: {q}")
+        return empty
 
     async def execute(self, query: str, params: Tuple = ()) -> None:
         # Demo data is immutable. Count attempts so a test can assert none happen.
@@ -99,15 +164,18 @@ class _ReadOnlyStore:
                         and _when(a["created_at"]) >= since),)
         if q.startswith("SELECT count(*)"):
             table = q.split("FROM ")[1].split()[0]
-            return ({"stepstitch_traces": len(self.traces),
-                     "stepstitch_audit": len(self.audit),
-                     "stepstitch_verifications": len(self.verifications),
-                     "stepstitch_agents": 0}.get(table, 0),)
+            counts = {"stepstitch_traces": len(self.traces),
+                      "stepstitch_audit": len(self.audit),
+                      "stepstitch_verifications": len(self.verifications),
+                      "stepstitch_agents": 0}
+            if table not in counts or q != f"SELECT count(*) FROM {table}":
+                return self._miss(q, (0,))
+            return (counts[table],)
         if "FROM stepstitch_config" in q:
             # The one operator override the sample records: its app names.
-            if params and params[0] == "app_labels" and self.app_labels:
-                return (json.dumps(self.app_labels),)
-            return None
+            if params and params[0] == "app_labels":
+                return (json.dumps(self.app_labels),) if self.app_labels else None
+            return self._miss(q, None)
         if q.startswith("SELECT MAX(created_at) FROM stepstitch_traces"):
             return (max((t["created_at"] for t in self.traces), key=_when, default=None),)
         if q.startswith("SELECT COUNT(DISTINCT user_id) FROM stepstitch_traces"):
@@ -124,23 +192,11 @@ class _ReadOnlyStore:
                             v.get("evidence_grade", ASSERTED))
             return None
 
-        row = self._by_id.get(params[0]) if params else None
-        if row is None:
-            return None
-        if q.startswith("SELECT footsteps, project_id, trace_metadata"):
-            return (row["footsteps"], row["project_id"], row["trace_metadata"])
-        if q.startswith("SELECT footsteps, project_id"):
-            return (row["footsteps"], row["project_id"])
-        if q.startswith("SELECT footsteps, explanation, user_id, project_id, created_at"):
-            return (row["footsteps"], row["explanation"], row["user_id"],
-                    row["project_id"], row["created_at"])
-        if q.startswith("SELECT user_id, created_at FROM stepstitch_traces"):
-            return (row["user_id"], row["created_at"])
-        if q.startswith("SELECT footsteps FROM stepstitch_traces"):
-            return (row["footsteps"],)
-        if q.startswith("SELECT trace_metadata FROM stepstitch_traces"):
-            return (row["trace_metadata"],)
-        return None
+        columns = _TRACE_ROW_READS.get(q)
+        if columns is not None:
+            row = self._by_id.get(params[0]) if params else None
+            return None if row is None else tuple(row[c] for c in columns)
+        return self._miss(q, None)
 
     @staticmethod
     def _link_tuple(lk: Dict[str, Any]) -> Tuple:
@@ -352,7 +408,7 @@ class _ReadOnlyStore:
             return [(v["trace_id"], v["pre_passed"], v["post_passed"], v["verdict"],
                      v["fix_ref"], v["run_url"], v["created_at"]) for v in rows]
 
-        return []
+        return self._miss(q, [])
 
 
 def render_dashboard(nonce: str, *, demo: bool) -> str:
@@ -381,12 +437,13 @@ def dashboard_csp(nonce: str) -> str:
     )
 
 
-def build_demo_app(dataset: Optional[Dict[str, Any]] = None) -> FastAPI:
+def build_demo_app(dataset: Optional[Dict[str, Any]] = None, *,
+                   strict: bool = False) -> FastAPI:
     """A credential-free, read-only copy of the console over synthetic data."""
     import secrets
 
     dataset = dataset if dataset is not None else load_dataset()
-    store = _ReadOnlyStore(dataset)
+    store = _ReadOnlyStore(dataset, strict=strict)
     # The overview windows its chart on "today". The sample was recorded at a fixed moment,
     # so the demo's clock is that moment; otherwise the window drifts past the data and the
     # chart goes empty. A dataset without "now" falls back to the real clock.
@@ -425,6 +482,7 @@ def build_demo_app(dataset: Optional[Dict[str, Any]] = None) -> FastAPI:
     )
 
     app = FastAPI(title="StepStitch demo console", docs_url=None, redoc_url=None)
+    app.state.store = store  # a test seam: what the sample could not answer
     app.include_router(router, prefix="/api")
 
     @app.middleware("http")
@@ -432,7 +490,7 @@ def build_demo_app(dataset: Optional[Dict[str, Any]] = None) -> FastAPI:
         # Defence in depth. The store cannot write, but a demo that merely *looks* immutable
         # is not the same as one that refuses.
         if request.method not in ("GET", "HEAD"):
-            if not any(request.url.path.endswith(s) for s in _PREVIEW_SUFFIXES):
+            if not _is_preview_post(request.method, request.url.path):
                 return JSONResponse(
                     status_code=403,
                     content={"detail": "the demo console is read-only"},
@@ -523,16 +581,17 @@ def build_demo_app(dataset: Optional[Dict[str, Any]] = None) -> FastAPI:
         # measured from there. Refusals are counted only if the dataset holds refusal rows;
         # there is no purge job to report an interval for.
         has_refusals = any(a["action"] == "stepstitch.scrub_reject" for a in store.audit)
-        return await build_posture(
+        facts = await build_posture(
             fetchone=store.fetchone, fetchall=store.fetchall, profile=profile.name,
             retention_days=30, now=_clock(), count_scrub_refusals=has_refusals)
+        return {**facts, "demo": True}
 
     @app.get("/admin/config/apps")
     async def demo_app_labels() -> dict:
         # The recorded app names, validated by the same class the real host reads them with.
         labels = AppLabels.from_dict(store.app_labels)
         seen = sorted({t["app_id"] for t in store.traces if t["app_id"]})
-        return {"status": "ok", **labels.as_dict(), "seen": seen}
+        return {"status": "ok", **labels.as_dict(), "seen": seen, "demo": True}
 
     @app.get("/admin/agents")
     async def demo_agents() -> dict:
