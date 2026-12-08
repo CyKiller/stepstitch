@@ -779,6 +779,10 @@ def _run_node(tmp_path, body: str) -> dict:
     return json.loads(run.stdout)
 
 
+_ROLE_PAGE_STUBS = ("function renderEngineering() {} function renderSupport() {} "
+                    "function renderSecurity() {} function renderLeadership() {}; ")
+
+
 def _between(start: str, end: str) -> str:
     at = DASHBOARD_HTML.index(start)
     return DASHBOARD_HTML[at:DASHBOARD_HTML.index(end, at)]
@@ -803,7 +807,7 @@ def test_four_roles_and_engineering_is_the_default(tmp_path):
     assert "ROLE_PAGES" in section and "engineering: renderEngineering" in section
     # Executed: nothing stored means Engineering.
     got = _run_node(tmp_path, _between("  function pref(", "  var tech = pref")
-                    + "function renderEngineering() {}; " + section + """
+                    + _ROLE_PAGE_STUBS + section + """
 console.log(JSON.stringify({ role: currentRole(), roles: ROLES }));""")
     assert got["role"] == "engineering"
     assert got["roles"] == ["engineering", "support", "security", "leadership"]
@@ -813,7 +817,7 @@ def test_role_and_app_choice_are_remembered(tmp_path):
     section = _role_section()
     assert 'setPref("role", role)' in section and 'setPref("app", ' in section
     got = _run_node(tmp_path, _between("  function pref(", "  var tech = pref")
-                    + "function renderEngineering() {}; " + section + """
+                    + _ROLE_PAGE_STUBS + section + """
 var out = {};
 setRole("security");
 out.role = currentRole();
@@ -939,3 +943,256 @@ console.log(JSON.stringify([
     # The chips are the apps the host has seen, so they come from the unfiltered read too.
     assert "knownApps" in DASHBOARD_HTML
     assert 'api("/shapes")' in _between("async function renderFrontPage(", "function linkLine(")
+
+
+# --- 0.15.0: the Support, Security and Leadership pages ---------------------------------------
+
+def _shared_helpers() -> str:
+    """What the three pages share, as source: the element builder, the time words, the tiles."""
+    return ("var DEMO = false;\n" + _between("  function pref(", "  var tech = pref")
+            + _between("  function el(", "  function svg(")
+            + _between("  function waitingText(", "  function appName(")
+            + _between("// ---- role pages: shared ----", "// ---- end of role page helpers ----"))
+
+
+def _support_section() -> str:
+    return _between("// ---- Support ----", "// ---- end of Support ----")
+
+
+def test_support_page_shows_no_test_code_or_reporter_text(tmp_path):
+    section = _support_section()
+    # The lookup reads the status, the failure's plain title and a count, and nothing else.
+    for banned in ("explanation", "footsteps", "playwright", "/execution", "agent-packet",
+                   "user_id", "/sessions", "innerHTML", "/reproduce", "/verifications"):
+        assert banned not in section, f"the Support page must not touch {banned!r}"
+    assert '"/status"' in section and '"/summary"' in section
+    assert set(re.findall(r"\bst\.(\w+)", section)) == {"status", "updated_at"}
+    got = _run_node(tmp_path, _shared_helpers()
+                    + _between("// ---- Support ----", "// ---- Support page ----")
+                    + _between("// ---- Support page ----", "async function renderSupport(")
+                    + """
+var reply = { status: "in_progress", updated_at: "2026-12-03T10:00:00Z",
+              explanation: "MY SECRET WORDS", user_id: "alice@example.com",
+              playwright: "await page.goto('/x')", footsteps: [{ route: "/pay" }] };
+var card = supportCard("trc_1", reply, { title: "Checkout total is wrong", more: 13 });
+console.log(JSON.stringify({ text: card.textContent }));""")
+    text = got["text"]
+    for leaked in ("MY SECRET", "alice", "playwright", "page.goto", "/pay"):
+        assert leaked not in text
+    assert "trc_1" in text and "In progress" in text and "Checkout total is wrong" in text
+    assert "13 more reports" in text
+
+
+def test_support_sentences_are_the_three_fixed_ones(tmp_path):
+    section = _support_section()
+    assert not re.search(r"\b(people|users?)\b", section, re.I), \
+        "counts are reports: say so, never people or users"
+    got = _run_node(tmp_path, _shared_helpers()
+                    + _between("// ---- Support ----", "// ---- Support page ----")
+                    + """
+console.log(JSON.stringify({ says: SUPPORT_SAYS, status: SUPPORT_STATUS,
+  more: [moreReportsText(1), moreReportsText(2), moreReportsText(1300)],
+  unknown: supportSays("held") }));""")
+    assert got["says"] == {
+        "received": "We have your report and it is in the queue.",
+        "in_progress": ("We have reproduced the problem and a fix is being verified. "
+                        "We will confirm when it is proven fixed."),
+        "fixed": "This is fixed, and the fix has been verified against your report."}
+    assert {k: v["text"] for k, v in got["status"].items()} == {
+        "received": "Received", "in_progress": "In progress", "fixed": "Fixed and proven"}
+    assert got["more"] == ["1 more report", "2 more reports", "1,300 more reports"]
+    assert got["unknown"] is None, "a status the page does not know gets no sentence"
+
+
+def test_security_tiles_hide_without_their_fact(tmp_path):
+    section = _between("// ---- Security ----", "// ---- end of Security ----")
+    assert "Never used" not in section and "never used" not in section
+    got = _run_node(tmp_path, _shared_helpers()
+                    + _between("// ---- Security ----", "// ---- Security page ----") + """
+function keys(p) { return securityTiles(p).map(function (t) { return t.key; }); }
+function tile(p, k) {
+  return securityTiles(p).filter(function (t) { return t.key === k; })[0];
+}
+var base = { profile: "financial-services-enterprise", retention_days: 30, distinct_users: 3,
+             last_report_at: "2026-12-03T10:00:00Z", scrub_refusals_7d: 0,
+             service_version: "0.14.0" };
+console.log(JSON.stringify({
+  empty: keys({}),
+  base: keys(base),
+  with_sdk: keys(Object.assign({}, base, { sdk_version: "1.2.3" })),
+  zero: tile(base, "refused").value,
+  no_refusals: keys(Object.assign({}, base, { scrub_refusals_7d: undefined })),
+  note_absent: tile(base, "retention").note,
+  note_daily: tile(Object.assign({}, base, { purge_interval_hours: 24 }), "retention").note,
+  note_6h: tile(Object.assign({}, base, { purge_interval_hours: 6 }), "retention").note,
+  profile: tile(base, "profile").value,
+  one_day: tile({ retention_days: 1 }, "retention").value,
+  last: tile(base, "last").value,
+  used: [lastUsedText(null), lastUsedText(undefined), lastUsedText("")],
+  used_real: lastUsedText("2026-12-03T10:00:00Z").slice(-4),
+  sdk: tile(Object.assign({}, base, { sdk_version: "1.2.3" }), "sdk").value
+}));""")
+    assert got["empty"] == [], "no fact, no tile: never a made-up number"
+    assert got["base"] == ["retention", "profile", "last", "refused", "service"]
+    assert "sdk" not in got["base"] and "sdk" in got["with_sdk"]
+    assert got["zero"] == "0", "a real zero stays"
+    assert "refused" not in got["no_refusals"]
+    assert got["note_absent"] is None, "an interval nobody told the host is left out"
+    assert got["note_daily"] == "expired reports are purged daily"
+    assert got["note_6h"] == "expired reports are purged every 6 hours"
+    assert got["profile"] == "Financial services enterprise"
+    assert got["one_day"] == "1 day"
+    assert got["last"].endswith("ago")
+    assert got["used"] == ["Not seen recently"] * 3 and got["used_real"].endswith("ago")
+    assert got["sdk"] == "1.2.3"
+
+
+def test_erase_panel_shows_only_on_a_multi_user_host_and_has_no_control(tmp_path):
+    section = _between("// ---- Security ----", "// ---- end of Security ----")
+    # The console never carries a destructive verb against evidence (see test_host.py).
+    for banned in ("/by-user/", 'method: "DELETE"', "DELETE", "/maintenance/purge"):
+        assert banned not in section, f"the Security page must not contain {banned!r}"
+    page = _between("async function renderSecurity(", "// ---- end of Security ----")
+    assert "eraseCard(" in page
+    helpers = (_shared_helpers() + _between("// ---- Security ----", "// ---- Security page ----")
+               + _between("function eraseCard(", "function auditCard("))
+    got = _run_node(tmp_path, helpers + """
+function count(n, tags, out) {
+  out = out || 0;
+  if (tags.indexOf(n.tag) >= 0) out++;
+  n.kids.forEach(function (k) { out = count(k, tags, out); });
+  return out;
+}
+var hidden = [eraseCard({ distinct_users: 1 }), eraseCard({ distinct_users: 0 }),
+              eraseCard({}), eraseCard({ distinct_users: null }),
+              eraseCard({ distinct_users: "3" })].map(function (c) { return c === null; });
+var card = eraseCard({ distinct_users: 2 });
+console.log(JSON.stringify({ hidden: hidden, can: [canErase({ distinct_users: 2 }),
+  canErase({ distinct_users: 1 })],
+  controls: count(card, ["input", "button", "textarea", "select"]),
+  text: card.textContent }));""")
+    assert got["hidden"] == [True] * 5, "the panel shows only when distinct_users is more than 1"
+    assert got["can"] == [True, False]
+    assert got["controls"] == 0, "no input and no button: erasing is not done from the console"
+    assert "Erase one user's reports" in got["text"]
+    assert "API" in got["text"] and "docs/api-reference.md" in got["text"]
+    assert "/by-user/" not in got["text"] and "DELETE" not in got["text"]
+
+
+def test_leadership_says_reports_not_people_and_hides_null_medians(tmp_path):
+    section = _between("// ---- Leadership ----", "// ---- end of Leadership ----")
+    assert not re.search(r"\b(people|users?)\b", section, re.I)
+    assert "reported again after a proven fix" in section
+    assert "from the first stored report" in section
+    got = _run_node(tmp_path, _shared_helpers()
+                    + _between("// ---- Leadership ----", "// ---- Leadership page ----") + """
+var weeks = [{ start: "2026-11-02", proven: null }, { start: "2026-11-09", proven: 0 },
+             { start: "2026-11-16", proven: 3 }, { start: "2026-11-23", proven: 1 }];
+var lead = { weeks: weeks, covered_since: "2026-11-10T08:00:00+00:00",
+             window_start: "2026-11-10T08:00:00+00:00",
+             median_report_to_proven_hours: null, previous_median_report_to_proven_hours: null,
+             reports_fixed: 12, came_back: 1, by_app: [] };
+function keys(l, h) { return leadershipTiles(l, h).map(function (t) { return t.key; }); }
+function tile(l, h, k) {
+  return leadershipTiles(l, h).filter(function (t) { return t.key === k; })[0];
+}
+var withMedian = Object.assign({}, lead, { median_report_to_proven_hours: 33.6,
+                                           previous_median_report_to_proven_hours: 76.8 });
+var noPrev = Object.assign({}, withMedian, { previous_median_report_to_proven_hours: null });
+var none = { weeks: weeks.map(function (w) { return { start: w.start, proven: null }; }),
+             covered_since: null, window_start: null, median_report_to_proven_hours: null,
+             previous_median_report_to_proven_hours: null, reports_fixed: null,
+             came_back: null, by_app: [] };
+console.log(JSON.stringify({
+  null_median: keys(lead, { claimed_unproven: null }),
+  median: keys(withMedian, {}),
+  median_notes: tile(withMedian, {}, "median").note,
+  median_value: tile(withMedian, {}, "median").value,
+  prev_note_null: tile(noPrev, {}, "median").note,
+  claimed_null: tile(lead, { claimed_unproven: null }, "proven").note,
+  claimed_none: tile(lead, { claimed_unproven: 0 }, "proven").note,
+  claimed_two: tile(lead, { claimed_unproven: 2 }, "proven").note,
+  proven_total: tile(lead, {}, "proven").value,
+  labels: leadershipTiles(lead, {}).map(function (t) { return t.label; }),
+  nothing: leadershipTiles(none, {}).length,
+  rows: weekRows(lead).map(function (r) { return [r.value, r.nodata, r.pct]; }),
+  row_label: weekRows(lead)[0].label,
+  since: [dataSince(lead), dataSince(none),
+          dataSince({ covered_since: "2026-11-10T08:00:00+00:00" })],
+  weeks: [weeksChoice()]
+}));""")
+    assert got["null_median"] == ["proven", "fixed", "back"], "a null median hides its tile"
+    assert got["median"] == ["proven", "median", "fixed", "back"]
+    assert got["median_value"] == "1.4 days"
+    assert got["median_notes"] == ["from the first stored report",
+                                   "was 3.2 days the 4 weeks before"]
+    assert got["prev_note_null"] == ["from the first stored report"]
+    assert got["claimed_null"] is None and got["claimed_none"] is None
+    assert got["claimed_two"] == "2 more claimed, not proven"
+    assert got["proven_total"] == "4"
+    assert "reported again after a proven fix" in got["labels"]
+    assert "reports whose bug was fixed" in got["labels"]
+    assert got["nothing"] == 0, "with no data there is no tile, never a 0"
+    # No data is not zero: the bar for it is drawn differently.
+    assert got["rows"] == [[None, True, 0], [0, False, 0], [3, False, 100], [1, False, 33]]
+    assert got["row_label"].startswith("Week of")
+    assert got["since"][0].startswith("data since") and got["since"][1] is None
+    assert got["since"][2].startswith("data since")
+    assert got["weeks"] == [8], "the weeks selector defaults to 8"
+
+
+def test_every_role_page_has_a_guide_slot_and_one_primary_action_at_most():
+    roles = _between("var ROLE_PAGES = {", "};")
+    for role, fn in (("engineering", "renderEngineering"), ("support", "renderSupport"),
+                     ("security", "renderSecurity"), ("leadership", "renderLeadership")):
+        assert f"{role}: {fn}" in roles, f"{role} has no page registered"
+    assert "guide-slot" in _between("function rolePage(", "// ---- end of role page helpers")
+    pages = {
+        "support": _support_section(),
+        "security": _between("// ---- Security ----", "// ---- end of Security ----"),
+        "leadership": _between("// ---- Leadership ----", "// ---- end of Leadership ----"),
+    }
+    for role, src in pages.items():
+        assert src.count("rolePage(") == 1, f"{role} builds its page through rolePage"
+        assert src.count('class: "primary"') <= 1, f"{role} has more than one primary action"
+        assert "innerHTML" not in src and "fetch(" not in src
+    assert pages["support"].count('class: "primary"') == 1
+    engineering = _between("function renderEngineering(", "function provenLead(")
+    assert "guide-slot" in engineering and engineering.count('class: "primary"') == 0
+
+
+def test_audit_download_pages_until_done_then_offers_the_json_with_copy(tmp_path):
+    section = _between("// ---- Security ----", "// ---- end of Security ----")
+    assert '"&before=" + encodeURIComponent(' in section
+    card = _between("function auditCard(", "// ---- end of Security ----")
+    assert "copyBtn(" in card and "tabindex" in card and 'el("code"' in card
+    got = _run_node(tmp_path, _between("// ---- Security ----", "// ---- Security page ----") + """
+var asked = [], seen = [];
+var pages = { "": { entries: [{ id: 3 }, { id: 2 }], next: "c1" },
+              "c1": { entries: [{ id: 1 }], next: "c2" },
+              "c2": { entries: [{ id: 0 }], next: null } };
+async function main() {
+  var done = await collectAudit(async function (before) {
+    asked.push(before); return pages[before || ""];
+  }, function (n) { seen.push(n); });
+  var stuck = await collectAudit(async function () {
+    return { entries: [{ id: 9 }], next: "same" };
+  });
+  var n = 0;
+  var endless = await collectAudit(async function () {
+    n++; return { entries: [{ id: n }], next: "c" + n };
+  });
+  var empty = await collectAudit(async function () { return { entries: [], next: null }; });
+  console.log(JSON.stringify({ asked: asked, seen: seen,
+    ids: done.entries.map(function (e) { return e.id; }), complete: done.complete,
+    stuck: [stuck.entries.length, stuck.complete],
+    endless: [endless.entries.length, endless.complete, n], empty: empty.entries.length }));
+}
+main();""")
+    assert got["asked"] == [None, "c1", "c2"], "each page continues from the last one's cursor"
+    assert got["ids"] == [3, 2, 1, 0] and got["complete"] is True
+    assert got["seen"] == [2, 3, 4]
+    assert got["stuck"] == [2, True], "a cursor that does not move ends the download"
+    assert got["endless"][1] is False and got["endless"][0] == got["endless"][2], \
+        "a log longer than the cap says it was cut short"
+    assert got["empty"] == 0
