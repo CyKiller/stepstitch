@@ -1919,8 +1919,10 @@ def test_support_scrolls_its_answer_to_the_top_of_the_screen(tmp_path):
                     + _between("// ---- Support ----", "// ---- Support page ----")
                     + _between("// ---- Support page ----", "// ---- end of Support ----") + """
 var scrolled = [];
+var calls = [];
 function roleBar() { return el("div", {}); }
-Node.prototype.scrollIntoView = function (o) { scrolled.push(o); };
+function foldGuideForAnswer() { calls.push("fold"); }
+Node.prototype.scrollIntoView = function (o) { calls.push("scroll"); scrolled.push(o); };
 function api() { return Promise.resolve({}); }
 async function lookupReport() { return el("p", { text: "found" }); }
 async function main() {
@@ -1930,10 +1932,55 @@ async function main() {
   input.value = "trc_1";
   form.onsubmit({ preventDefault: function () {} });
   await new Promise(function (r) { setTimeout(r, 20); });
-  console.log(JSON.stringify({ scrolled: scrolled }));
+  console.log(JSON.stringify({ scrolled: scrolled, calls: calls }));
 }
 main();""")
     assert got["scrolled"] == [{"block": "start"}]
+    # The guide folds first, so the scroll lands where the answer is no longer covered.
+    assert got["calls"] == ["fold", "scroll"]
+
+
+def _guide_fold(tmp_path, wide: bool, mode: str) -> dict:
+    return _run_node(tmp_path, _between("  // Folded for this page only", "  function guideSteps")
+                     + """
+var attached = 0;
+var savedMode = %s;
+function guideMode() { return savedMode; }
+function attachGuide() { attached++; }
+var window = { matchMedia: function (q) {
+  return { matches: q === "(max-width: 900px)" && !%s };
+} };
+var before = shownGuideMode();
+foldGuideForAnswer();
+var after = shownGuideMode();
+foldGuideForAnswer();          // a second answer on the same page changes nothing more
+var twice = attached;
+guideFolded = false;           // what mount() does for the next page
+console.log(JSON.stringify({ before: before, after: after, attached: twice,
+                             nextPage: shownGuideMode() }));""" % (
+        '"' + mode + '"', "true" if wide else "false"))
+
+
+def test_an_answer_on_a_phone_folds_the_open_guide_for_that_page_only(tmp_path):
+    got = _guide_fold(tmp_path, wide=False, mode="open")
+    assert got == {"before": "open", "after": "min", "attached": 1, "nextPage": "open"}
+
+
+def test_the_guide_stays_as_it_was_on_a_wide_screen_or_when_already_folded(tmp_path):
+    assert _guide_fold(tmp_path, wide=True, mode="open") == {
+        "before": "open", "after": "open", "attached": 0, "nextPage": "open"}
+    for mode in ("min", "closed"):
+        assert _guide_fold(tmp_path, wide=False, mode=mode) == {
+            "before": mode, "after": mode, "attached": 0, "nextPage": mode}
+
+
+def test_folding_for_an_answer_never_changes_the_saved_guide_choice():
+    fold = _between("  function foldGuideForAnswer()", "  function guideSteps")
+    assert "setGuideMode" not in fold and "setPref" not in fold
+    # Show clears the fold, and a new page mounts unfolded.
+    assert "guideFolded = false;\n    setGuideMode(\"open\");" in _between(
+        "  function reopenGuide()", "  }")
+    assert "guideFolded = false;" in _between("  function mount(node, ticket)", "  function mountLoading")
 
 
 def test_row_meta_text_stays_readable_on_a_hovered_row():
