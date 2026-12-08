@@ -4,13 +4,15 @@
 ``scripts/build_api_reference.py``. ``docs/api-reference.md`` is written by hand around it. Three
 things are held to the code here:
 
-- the committed JSON against a fresh build: paths, methods, parameters, request bodies;
+- the committed JSON against a fresh build: paths, methods, parameters, request bodies, the
+  credential each route asks for and the agent scopes it lets through;
 - every route named in the markdown, with the credential it asks for;
 - the agent scopes the markdown states, against the scope table the host enforces.
 
-What is not compared: ``info.version``, descriptions, titles, and the generated schema names.
-Those change with a package release or a FastAPI or Pydantic upgrade and say nothing about the
-contract. ``copilot/openapi-v2.json`` is the separate 13-path agent contract; it is not read here.
+What is not compared: descriptions, titles, and the generated schema names. Those change with
+a FastAPI or Pydantic upgrade and say nothing about the contract. ``info.version`` is the API
+version, not the package version, so a package release cannot make the file stale.
+``copilot/openapi-v2.json`` is the separate 13-path agent contract; it is not read here.
 """
 import importlib.util
 import json
@@ -97,7 +99,13 @@ def _contract(doc):
     out = {}
     for method, path in builder.operations(doc):
         op = doc["paths"][path][method.lower()]
-        out[(method, path)] = {"parameters": _parameters(doc, op), "body": _body(doc, op)}
+        out[(method, path)] = {
+            "parameters": _parameters(doc, op),
+            "body": _body(doc, op),
+            "security": op.get("security"),
+            "credential": op.get("x-stepstitch-credential"),
+            "agent_scopes": op.get("x-stepstitch-agent-scopes"),
+        }
     return out
 
 
@@ -112,8 +120,46 @@ def test_committed_openapi_matches_the_router():
     old, new = _contract(committed), _contract(fresh)
     changed = sorted(f"{m} {p}" for (m, p) in new if old[(m, p)] != new[(m, p)])
     assert not changed, (
-        "parameters or request bodies changed; run scripts/build_api_reference.py: "
+        "parameters, request bodies or auth changed; run scripts/build_api_reference.py: "
         + ", ".join(changed))
+
+
+def test_the_document_states_the_auth_each_route_asks_for():
+    from stepstitch_service.host.agents import SCOPES, scope_allows
+
+    committed = json.loads(COMMITTED.read_text(encoding="utf-8"))
+    scheme = committed["components"]["securitySchemes"]["bearerAuth"]
+    assert (scheme["type"], scheme["scheme"]) == ("http", "bearer")
+    credentials = builder.route_credentials()
+    assert len(credentials) == len(builder.operations(committed))
+    wrong = []
+    for method, full in builder.operations(committed):
+        op = committed["paths"][full][method.lower()]
+        short = full[len(BASE):]
+        want = _CREDENTIAL_WORDS[tuple(credentials[(method, short)])]
+        scopes = [s for s in SCOPES if scope_allows(s, method, full)]
+        got = (op.get("security"), op.get("x-stepstitch-credential"),
+               op.get("x-stepstitch-agent-scopes"))
+        if got != ([{"bearerAuth": []}], want, scopes):
+            wrong.append(f"{method} {short}: {got}")
+    assert not wrong, "\n".join(wrong)
+
+
+def test_changing_a_routes_credential_or_scopes_fails_the_drift_check():
+    committed = json.loads(COMMITTED.read_text(encoding="utf-8"))
+    path = BASE + "/sessions"
+    for key, value in (("x-stepstitch-credential", "destructive admin"),
+                       ("x-stepstitch-agent-scopes", []),
+                       ("security", None)):
+        changed = json.loads(json.dumps(committed))
+        changed["paths"][path]["get"][key] = value
+        assert _contract(changed) != _contract(committed), key
+
+
+def test_info_version_is_the_api_version_not_the_package_version():
+    committed = json.loads(COMMITTED.read_text(encoding="utf-8"))
+    assert committed["info"]["version"] == builder.API_VERSION
+    assert builder.build_openapi()["info"]["version"] == builder.API_VERSION
 
 
 def test_committed_openapi_is_written_canonically():
@@ -170,6 +216,7 @@ def test_every_route_is_in_the_reference():
 # Routes the host mounts outside the v1 router. They are listed in the hand-written section.
 _HOST_PATHS = {"/healthz", "/metrics", "/dashboard"}
 
+# Spelled out here on purpose: the builder has its own copy, and this one holds it to the page.
 _CREDENTIAL_WORDS = {
     ("ingest",): "ingest",
     ("admin",): "admin",
@@ -228,3 +275,68 @@ def test_the_reference_shows_example_values_that_are_obviously_fake():
     text = _reference_text()
     assert "example.test" in text
     assert "—" not in text, "no em dashes in the reference"
+
+
+def _host_routes(local_mode):
+    from stepstitch_service.host.host import build_app
+
+    async def run(*args, **kwargs):
+        return None
+
+    async def rows(*args, **kwargs):
+        return []
+
+    app = build_app(get_user_id=lambda: "ingest-client", require_admin=lambda: {"user_id": "a"},
+                    execute=run, fetchone=run, fetchall=rows, admin_token="a-token",
+                    ingest_token="i-token", local_mode=local_mode)
+    # FastAPI serves its own /docs, /redoc and /openapi.json; they are not StepStitch routes.
+    builtin = ("/docs", "/redoc", "/openapi.json")
+    return {(method, route.path) for route in app.routes
+            for method in (getattr(route, "methods", None) or ())
+            if method not in ("HEAD", "OPTIONS") and not route.path.startswith(BASE)
+            and not route.path.startswith(builtin)}
+
+
+def test_every_route_the_host_adds_has_a_row_in_the_hand_written_section():
+    rows = _rows()
+    missing = sorted(f"{m} {p}" for m, p in _host_routes(local_mode=True)
+                     if (m, p) not in rows)
+    assert not missing, ("docs/api-reference.md has no row for the host routes: "
+                         + ", ".join(missing))
+
+
+def test_the_local_only_routes_are_the_ones_local_mode_adds():
+    added = _host_routes(local_mode=True) - _host_routes(local_mode=False)
+    text = _reference_text()
+    section = text.split("### Local only", 1)[1].split("### Demo only", 1)[0]
+    listed = set(re.findall(r"^\| `(?:GET|POST|PUT|DELETE) (/[^`]*)`", section, re.M))
+    assert listed == {p for _, p in added}
+
+
+def test_the_link_rules_on_the_page_are_the_ones_links_enforces():
+    from stepstitch_service import links
+
+    text = _reference_text()
+    for kind in links.KINDS:
+        assert f"`{kind}`" in text, kind
+    for status in links.STATUSES:
+        assert f"`{status}`" in text, status
+    assert f"`label` (1 to {links.MAX_LABEL} characters)" in text
+    assert f"`url` (up to {links.MAX_URL})" in text
+
+
+def test_the_reference_says_what_only_stepstitch_local_can_do():
+    text = _reference_text()
+    fixproof = next(line for line in text.splitlines()
+                    if line.startswith("| `GET /session/{trace_id}/fixproof` |"))
+    assert "StepStitch Local" in fixproof and "409" in fixproof
+    failed = next(line for line in text.splitlines()
+                  if line.startswith("| `test.failed_as_reported` |"))
+    assert "StepStitch Local only" in failed
+    assert "`stepstitch start --demo`" in text.split("### Demo only", 1)[1]
+
+
+def test_the_erase_and_purge_examples_are_the_real_responses():
+    blocks = [json.loads(b) for b in re.findall(r"```json\n(.*?)```", _reference_text(), re.S)]
+    assert {"status": "ok", "deleted_user_id": "example-user-id"} in blocks
+    assert {"status": "ok", "deleted": 0} in blocks

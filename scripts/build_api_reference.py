@@ -6,6 +6,8 @@ mounts it (under ``/api``) on a bare FastAPI app. The dependencies are fixed sta
 the configuration is fixed, so the output depends on the code and nothing else: not the
 machine, the environment or the day. Nothing is added to any route to make it describe
 better (no ``response_model``), so a handler can never lose a response key to this file.
+The one addition is auth: the stand-ins carry none, so ``build_openapi`` writes the bearer
+scheme, the credential each route asks for and its agent scopes from the real dependencies.
 
 The committed copy is ``docs/api/openapi.json``. ``service/tests/test_api_reference.py``
 compares it with a fresh build, and checks that ``docs/api-reference.md`` names every route.
@@ -18,7 +20,6 @@ from __future__ import annotations
 
 import json
 import pathlib
-import re
 import sys
 from typing import Any, Dict, List, Tuple
 
@@ -33,12 +34,9 @@ MOUNT_PREFIX = "/api"
 ROUTER_PREFIX = "/stepstitch/v1"
 BASE_PATH = MOUNT_PREFIX + ROUTER_PREFIX
 _METHODS = ("get", "post", "put", "patch", "delete")
-
-
-def _package_version() -> str:
-    text = (ROOT / "service" / "pyproject.toml").read_text(encoding="utf-8")
-    match = re.search(r'^version\s*=\s*"([^"]+)"', text, flags=re.M)
-    return match.group(1) if match else "0.0.0"
+# The version of the API, which is the ``v1`` in the path. It is not the package version: that
+# changes on every release and would make the committed file stale without the API changing.
+API_VERSION = "1"
 
 
 # Fixed stand-ins for the host's three credentials. They take no parameters, so they add
@@ -84,13 +82,54 @@ def build_router() -> Any:
 
 def build_app() -> FastAPI:
     """The router on a bare app, mounted under ``/api`` as the host mounts it."""
-    app = FastAPI(title="StepStitch API", version=_package_version())
+    app = FastAPI(title="StepStitch API", version=API_VERSION)
     app.include_router(build_router(), prefix=MOUNT_PREFIX)
     return app
 
 
 def build_openapi() -> Dict[str, Any]:
-    return build_app().openapi()
+    """The router's OpenAPI document, with the auth the dependencies stand for added.
+
+    The stand-in credentials take no parameters, so FastAPI sees no auth. Each operation gets
+    ``security`` (the one bearer scheme), ``x-stepstitch-credential`` (what the route asks for,
+    read from its dependencies) and ``x-stepstitch-agent-scopes`` (the agent scopes the host's
+    scope table lets through, empty when an agent token is always refused).
+    """
+    from stepstitch_service.host.agents import SCOPES, scope_allows
+
+    doc = build_app().openapi()
+    doc.setdefault("components", {}).setdefault("securitySchemes", {})["bearerAuth"] = {
+        "type": "http",
+        "scheme": "bearer",
+        "description": (
+            "Send Authorization: Bearer <token>. Which token a route takes is in "
+            "x-stepstitch-credential: the ingest token, the admin token, or the destructive "
+            "admin token. A named agent token (it starts with ssa_) is accepted only on the "
+            "routes whose x-stepstitch-agent-scopes list is not empty."),
+    }
+    credentials = route_credentials()
+    for path, item in doc.get("paths", {}).items():
+        for method in _METHODS:
+            if method not in item:
+                continue
+            names = credentials.get((method.upper(), path[len(BASE_PATH):]))
+            if names is None:
+                continue
+            op = item[method]
+            op["security"] = [{"bearerAuth": []}]
+            op["x-stepstitch-credential"] = CREDENTIAL_WORDS[tuple(names)]
+            op["x-stepstitch-agent-scopes"] = [
+                scope for scope in SCOPES if scope_allows(scope, method, path)]
+    return doc
+
+
+# What each combination of dependencies is called in the document and on the reference page.
+CREDENTIAL_WORDS = {
+    ("ingest",): "ingest",
+    ("admin",): "admin",
+    ("destructive",): "destructive admin",
+    ("admin", "ingest"): "admin or ingest",
+}
 
 
 def route_credentials() -> Dict[Tuple[str, str], List[str]]:
