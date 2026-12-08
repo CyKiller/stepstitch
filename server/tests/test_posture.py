@@ -9,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 from importlib import metadata
 
 from fastapi.testclient import TestClient
-from stepstitch_service.host.posture import posture
+from stepstitch_service.host.posture import SOURCE_PYPROJECT, posture, service_version
 
 from server.audit import make_db_audit
 from server.auth import build_auth
@@ -83,10 +83,7 @@ def test_posture_reports_what_it_can_back(tmp_path):
         assert out["sdk_version"] == "0.9.0"
         assert out["distinct_users"] == 2
         assert out["purge_interval_hours"] == 1
-        try:
-            assert out["service_version"] == metadata.version("stepstitch-service")
-        except metadata.PackageNotFoundError:
-            assert "service_version" not in out
+        assert out["service_version"] == service_version()
     finally:
         conn.close()
 
@@ -128,24 +125,150 @@ def test_posture_route_is_admin_only_and_carries_the_launch_interval(tmp_path):
         conn.close()
 
 
+class Clock:
+    def __init__(self, at):
+        self.at = at
+
+    def __call__(self):
+        return self.at
+
+
+def _register(client, name, scope):
+    r = client.post("/admin/agents", json={"name": name, "scope": scope},
+                    headers=_bearer(ADMIN))
+    assert r.status_code == 200, r.text
+    return r.json()["id"], r.json()["token"]
+
+
+def _last_used(client):
+    return {a["name"]: a["last_used"] for a in client.get(
+        "/admin/agents", headers=_bearer(ADMIN)).json()["agents"]}
+
+
 def test_agents_list_carries_last_used(tmp_path):
-    client, conn, (execute, _, _) = _stack(tmp_path)
+    clock = Clock(NOW)
+    client, conn, _ = _stack(tmp_path, clock=clock)
     try:
-        made = {}
-        for name in ("used", "idle"):
-            r = client.post("/admin/agents", json={"name": name, "scope": "repros"},
-                            headers=_bearer(ADMIN))
-            made[name] = r.json()["id"]
-        old, new = NOW - timedelta(days=3), NOW - timedelta(hours=2)
-        _add_audit(execute, "x1", "stepstitch.agent_access", old, {"agent_id": made["used"]})
-        _add_audit(execute, "x2", "stepstitch.agent_access", new, {"agent_id": made["used"]})
-        _add_audit(execute, "x3", "stepstitch.agent_denied", NOW, {"agent_id": made["idle"]})
-        agents = {a["name"]: a for a in client.get(
-            "/admin/agents", headers=_bearer(ADMIN)).json()["agents"]}
-        assert agents["used"]["last_used"] == new.isoformat()
-        assert agents["idle"]["last_used"] is None
+        _, used = _register(client, "used", "repros")
+        _, idle = _register(client, "idle", "repros")
+        assert client.get("/api/stepstitch/v1/events", headers=_bearer(used)).status_code == 200
+        # A refused request is not a use.
+        assert client.get("/admin/posture", headers=_bearer(idle)).status_code in (401, 403)
+        assert client.get("/api/stepstitch/v1/audit",
+                          headers=_bearer(idle)).status_code == 403
+        assert _last_used(client) == {"used": NOW.isoformat(), "idle": None}
     finally:
         conn.close()
+
+
+def test_a_polling_agent_does_not_push_another_tokens_last_use_out(tmp_path):
+    # The review's case: a console polls /events with one token every few seconds; the CI
+    # token was used an hour earlier and must still say so.
+    clock = Clock(NOW - timedelta(hours=1))
+    client, conn, _ = _stack(tmp_path, clock=clock)
+    try:
+        _, poller = _register(client, "console", "repros")
+        _, ci = _register(client, "ci", "verify")
+        assert client.get("/api/stepstitch/v1/session/nope/playwright",
+                          headers=_bearer(ci)).status_code in (200, 404)
+        for n in range(250):          # more accesses than any window of recent rows
+            clock.at = NOW - timedelta(seconds=5 * (250 - n))
+            client.get("/api/stepstitch/v1/events", headers=_bearer(poller))
+        used = _last_used(client)
+        assert used["ci"] == (NOW - timedelta(hours=1)).isoformat()
+        assert used["console"] is not None
+    finally:
+        conn.close()
+
+
+def test_last_used_is_written_at_most_once_a_minute_per_agent(tmp_path):
+    clock = Clock(NOW)
+    client, conn, (execute, fetchone, fetchall) = _stack(tmp_path, clock=clock)
+    try:
+        _, token = _register(client, "poller", "repros")
+        writes = []
+        real = conn.execute
+
+        class Counting:
+            def __getattr__(self, name):
+                return getattr(conn, name)
+
+            def execute(self, sql, *args):
+                if sql.startswith("UPDATE stepstitch_agents SET last_used_at"):
+                    writes.append(args)
+                return real(sql, *args)
+
+        # Count the statements the host sends: rebuild it over a counting connection.
+        counted = Counting()
+        from server.localdb import build_local_db_callables
+        ex, fo, fa = build_local_db_callables(counted)
+        get_user_id, require_admin = build_auth(ADMIN, INGEST)
+        app = TestClient(build_app(
+            get_user_id=get_user_id, require_admin=require_admin, execute=ex,
+            fetchone=fo, fetchall=fa, admin_token=ADMIN, ingest_token=INGEST,
+            audit=make_db_audit(ex), clock=clock))
+        for second in (0, 10, 59):
+            clock.at = NOW + timedelta(seconds=second)
+            assert app.get("/api/stepstitch/v1/events", headers=_bearer(token)).status_code == 200
+        assert len(writes) == 1
+        assert _last_used(app)["poller"] == NOW.isoformat()
+        clock.at = NOW + timedelta(seconds=61)
+        app.get("/api/stepstitch/v1/events", headers=_bearer(token))
+        assert len(writes) == 2
+        assert _last_used(app)["poller"] == (NOW + timedelta(seconds=61)).isoformat()
+        # A second worker on the same store, a few seconds later: its statement writes
+        # nothing, because the row was stamped under a minute ago.
+        other = TestClient(build_app(
+            get_user_id=get_user_id, require_admin=require_admin, execute=ex,
+            fetchone=fo, fetchall=fa, admin_token=ADMIN, ingest_token=INGEST, clock=clock))
+        clock.at = NOW + timedelta(seconds=70)
+        other.get("/api/stepstitch/v1/events", headers=_bearer(token))
+        assert _last_used(app)["poller"] == (NOW + timedelta(seconds=61)).isoformat()
+    finally:
+        conn.close()
+
+
+def test_a_store_without_the_column_lists_agents_with_a_null_last_used():
+    import re
+    import sqlite3
+
+    from stepstitch_service.host.db import SCHEMA_SQL
+
+    # A store made before the column (a Postgres host not yet migrated): agent access
+    # still works, and every last_used reads null.
+    old = re.sub(r",\s*--[^\n]*\n\s*--[^\n]*\n\s*last_used_at TIMESTAMPTZ", "", SCHEMA_SQL)
+    assert old != SCHEMA_SQL
+    conn = sqlite3.connect(":memory:", check_same_thread=False, isolation_level=None)
+    try:
+        conn.executescript(old)
+        assert "last_used_at" not in {r[1] for r in conn.execute(
+            "PRAGMA table_info(stepstitch_agents)")}
+        execute, fetchone, fetchall = build_local_db_callables(conn)
+        get_user_id, require_admin = build_auth(ADMIN, INGEST)
+        client = TestClient(build_app(
+            get_user_id=get_user_id, require_admin=require_admin, execute=execute,
+            fetchone=fetchone, fetchall=fetchall, admin_token=ADMIN, ingest_token=INGEST))
+        _, token = _register(client, "old-store", "repros")
+        assert client.get("/api/stepstitch/v1/events", headers=_bearer(token)).status_code == 200
+        assert _last_used(client) == {"old-store": None}
+    finally:
+        conn.close()
+
+
+def test_the_service_version_is_the_running_codes_own(tmp_path):
+    # From a source checkout the package's pyproject.toml is the truth; the installed
+    # distribution's metadata can name an older release.
+    text = SOURCE_PYPROJECT.read_text(encoding="utf-8")
+    version = text.split('version = "', 1)[1].split('"', 1)[0]
+    assert service_version() == version
+    other = tmp_path / "pyproject.toml"
+    other.write_text('[project]\nname = "something-else"\nversion = "9.9.9"\n')
+    try:
+        expected = metadata.version("stepstitch-service")
+    except metadata.PackageNotFoundError:
+        expected = None
+    assert service_version(other) == expected
+    assert service_version(tmp_path / "missing.toml") == expected
 
 
 def test_the_hosted_sample_answers_a_minimal_posture():
@@ -191,35 +314,22 @@ def test_the_sdk_version_is_capped_plain_text(tmp_path):
         conn.close()
 
 
-def test_many_agents_work_and_one_older_than_the_window_gets_null(tmp_path):
-    from stepstitch_service.host.setup_state import AUDIT_SCAN_LIMIT
-
+def test_many_agents_are_listed_each_with_its_own_last_used(tmp_path):
     client, conn, (execute, _, _) = _stack(tmp_path)
     try:
         async def seed():
             for i in range(600):
                 await execute(
                     "INSERT INTO stepstitch_agents (id, name, token_hash, scope, revoked, "
-                    "created_at, created_by) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                    (f"agt{i}", f"n{i}", f"h{i}", "repros", False, NOW, "admin"))
-            # agt0 is used once, long ago; AUDIT_SCAN_LIMIT newer accesses push it out.
-            await execute(
-                "INSERT INTO stepstitch_audit (id, action, actor, detail, created_at) "
-                "VALUES (?, ?, ?, ?, ?)",
-                ("old", "stepstitch.agent_access", "n0", json.dumps({"agent_id": "agt0"}),
-                 NOW - timedelta(days=9)))
-            for k in range(AUDIT_SCAN_LIMIT):
-                await execute(
-                    "INSERT INTO stepstitch_audit (id, action, actor, detail, created_at) "
-                    "VALUES (?, ?, ?, ?, ?)", (f"n{k}", "stepstitch.agent_access", "n1",
-                                               json.dumps({"agent_id": "agt1"}),
-                                               NOW - timedelta(seconds=k)))
+                    "created_at, created_by, last_used_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    (f"agt{i}", f"n{i}", f"h{i}", "repros", False, NOW, "admin",
+                     NOW - timedelta(days=i) if i % 2 else None))
         asyncio.run(seed())
         agents = {a["id"]: a for a in client.get(
             "/admin/agents", headers=_bearer(ADMIN)).json()["agents"]}
         assert len(agents) == 600
-        assert agents["agt1"]["last_used"] == NOW.isoformat()
+        assert agents["agt1"]["last_used"] == (NOW - timedelta(days=1)).isoformat()
+        assert agents["agt599"]["last_used"] == (NOW - timedelta(days=599)).isoformat()
         assert agents["agt0"]["last_used"] is None
-        assert agents["agt2"]["last_used"] is None
     finally:
         conn.close()

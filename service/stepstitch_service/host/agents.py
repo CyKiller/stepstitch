@@ -29,10 +29,13 @@ import hashlib
 import re
 import secrets
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 
 SCOPES: Tuple[str, ...] = ("none", "summaries", "repros", "drafts", "verify")
+# How stale an agent's recorded "last used" may get. Every allowed request would otherwise
+# be a write; this bounds it to one per agent per minute.
+LAST_USED_EVERY = timedelta(minutes=1)
 # The linear evidence-access ladder. 'verify' is not on it (see the module docstring).
 _LADDER: Tuple[str, ...] = ("none", "summaries", "repros", "drafts")
 _TIER_RANK = {s: i for i, s in enumerate(_LADDER)}
@@ -143,21 +146,48 @@ async def register_agent(
     return agent_id, token
 
 
+def _iso(value: Any) -> Any:
+    return value.isoformat() if hasattr(value, "isoformat") else value
+
+
 async def list_agents(fetchall: FetchAllFn) -> List[Dict[str, Any]]:
-    """All registered agents (never the token or its hash)."""
-    rows = await fetchall(
-        "SELECT id, name, scope, revoked, created_at, created_by "
-        "FROM stepstitch_agents ORDER BY created_at DESC",
-        (),
-    )
+    """All registered agents (never the token or its hash), each with ``last_used``: when
+    its token last made an allowed request, to within ``LAST_USED_EVERY``. Null means not
+    used since the store gained the column, or never; a store that predates the column
+    reads null for every agent."""
+    try:
+        rows = await fetchall(
+            "SELECT id, name, scope, revoked, created_at, created_by, last_used_at "
+            "FROM stepstitch_agents ORDER BY created_at DESC",
+            (),
+        )
+    except Exception as exc:
+        from stepstitch_service.router import is_older_schema
+        if not is_older_schema(exc):
+            raise
+        rows = [tuple(r) + (None,) for r in await fetchall(
+            "SELECT id, name, scope, revoked, created_at, created_by "
+            "FROM stepstitch_agents ORDER BY created_at DESC",
+            (),
+        )]
     return [
         {
             "id": r[0], "name": r[1], "scope": r[2], "revoked": bool(r[3]),
-            "created_at": r[4].isoformat() if hasattr(r[4], "isoformat") else r[4],
-            "created_by": r[5],
+            "created_at": _iso(r[4]), "created_by": r[5], "last_used": _iso(r[6]),
         }
         for r in rows
     ]
+
+
+async def record_agent_use(execute: ExecuteFn, agent_id: str, now: datetime) -> None:
+    """Stamp ``last_used_at`` on the agent's row, unless it was stamped within
+    ``LAST_USED_EVERY``. The condition is in the statement, so several workers together
+    still write at most once a minute per agent."""
+    await execute(
+        "UPDATE stepstitch_agents SET last_used_at = ? "
+        "WHERE id = ? AND (last_used_at IS NULL OR last_used_at < ?)",
+        (now, agent_id, now - LAST_USED_EVERY),
+    )
 
 
 async def revoke_agent(execute: ExecuteFn, agent_id: str) -> None:

@@ -39,6 +39,27 @@ _DELETE_SQL = (
     "DELETE FROM stepstitch_traces "
     "WHERE retention_expires_at IS NOT NULL AND retention_expires_at < ?"
 )
+# Links go AFTER the traces, as every link whose trace no longer exists. A link row carries
+# an operator-written label (often a ticket title that can name a customer) and a URL, and
+# with its trace gone no read path reaches it: not deleted, only lost. Sweeping by "trace
+# gone" rather than by the purge's own predicate also takes a link written for a trace
+# while that trace was being deleted, and finishes the job if an earlier sweep failed.
+DELETE_ORPHANED_LINKS_SQL = (
+    "DELETE FROM stepstitch_trace_links WHERE NOT EXISTS ("
+    "SELECT 1 FROM stepstitch_traces t WHERE t.id = stepstitch_trace_links.trace_id)"
+)
+
+
+async def delete_orphaned_links(execute: ExecuteFn) -> None:
+    """Delete every link whose trace no longer exists. Run after any trace delete (the
+    retention purge and erase-by-user). A store that predates the links table has none."""
+    try:
+        await execute(DELETE_ORPHANED_LINKS_SQL, ())
+    except Exception as exc:
+        from .router import is_older_schema
+        if not is_older_schema(exc):
+            raise
+        logger.debug("stepstitch: no links table to purge", exc_info=True)
 
 
 async def purge_expired_traces(
@@ -47,7 +68,8 @@ async def purge_expired_traces(
     fetchone: Optional[FetchOneFn] = None,
     now: Optional[datetime] = None,
 ) -> int:
-    """Delete trace bodies whose retention window has elapsed.
+    """Delete trace bodies whose retention window has elapsed, with their diagnostics
+    and their links.
 
     Returns the number of rows purged when ``fetchone`` is supplied (a pre-count, since
     many async drivers — e.g. asyncpg — do not surface a rowcount on ``execute``);
@@ -71,6 +93,7 @@ async def purge_expired_traces(
         # A pre-0008 store has no diagnostics table. The body purge must not fail with it.
         logger.debug("stepstitch: no diagnostics table to purge", exc_info=True)
     await execute(_DELETE_SQL, (cutoff,))
+    await delete_orphaned_links(execute)
     logger.info(
         "stepstitch retention purge cutoff=%s deleted=%s", cutoff.isoformat(), count
     )

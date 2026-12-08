@@ -340,3 +340,16 @@ def test_the_erase_and_purge_examples_are_the_real_responses():
     blocks = [json.loads(b) for b in re.findall(r"```json\n(.*?)```", _reference_text(), re.S)]
     assert {"status": "ok", "deleted_user_id": "example-user-id"} in blocks
     assert {"status": "ok", "deleted": 0} in blocks
+
+
+def test_every_cursor_in_the_events_examples_is_one_the_feed_accepts():
+    from stepstitch_service.events import decode_cursor
+
+    cursors = []
+    for block in re.findall(r"```json\n(.*?)```", _reference_text(), flags=re.S):
+        doc = json.loads(block)
+        if isinstance(doc, dict) and "events" in doc and doc.get("next"):
+            cursors.append(doc["next"])
+    assert cursors, "the events section should show a page with its next cursor"
+    for cursor in cursors:
+        decode_cursor(cursor)     # raises CursorError on a form the feed does not issue

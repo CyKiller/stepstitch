@@ -542,3 +542,10 @@ def test_the_store_records_a_query_it_does_not_know_instead_of_answering_empty()
     with pytest.raises(LookupError):
         asyncio.run(store.fetchall("SELECT x FROM stepstitch_new_table", ()))
     assert len(store.unanswered) == 4
+
+
+def test_the_sample_lists_tokens_with_the_keys_the_real_host_sends(client):
+    # The real host always sends last_used; the sample's Security page reads the same key.
+    for agent in client.get("/admin/agents").json()["agents"]:
+        assert {"id", "name", "scope", "revoked", "created_at", "created_by",
+                "last_used"} <= set(agent)

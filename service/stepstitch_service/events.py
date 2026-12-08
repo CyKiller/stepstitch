@@ -8,6 +8,11 @@ says what happened; it never carries report text, link labels or URLs, or a summ
 Every event is derived from a row that already exists, so there is no events table to
 migrate or to purge. The ordering key is ``(at, id)``; ``id`` is ``"<type>:<row id>"`` and is
 unique and stable, so two events in the same second are told apart and resume exactly.
+
+The feed hands out only events at least ``SETTLE_SECONDS`` old. A writer takes its time
+stamp before its row commits, and concurrent requests (or several workers) can commit in
+another order than they stamped. Without the wait, a row stamped earlier but committed later
+than one already handed out would sort before the consumer's cursor and never be delivered.
 """
 from __future__ import annotations
 
@@ -15,6 +20,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Sequence, Tuple
 
 from .metrics import PROOF_FAILED_ORDER
+from .proof import failure_key, first_proofs
 from .report_status import as_utc
 from .shapes import STAGE_FIX_FAILED, STAGE_FIXED, STAGE_REPRODUCED, STAGE_UNTRIAGED
 from .verification.verdict import CONFIRMED_VERDICTS
@@ -42,11 +48,17 @@ STAGE_OF = {
 
 DEFAULT_LIMIT = 50
 MAX_LIMIT = 200
+# How old an event must be before the feed hands it out. It must exceed the longest gap
+# between a writer taking its time stamp and its row committing (plus any clock skew
+# between workers); a few seconds is far above a normal request.
+SETTLE_SECONDS = 5     # stated in the events route docstring and docs/api-reference.md
 REPRODUCED = "reproduced"
 CLAIMED_STATUS = "claimed_fixed"
 
 FetchAll = Callable[..., Awaitable[Any]]
 Order = Tuple[datetime, str]
+# What every mapper may consult besides its row: each failure's first proof.
+Proofs = Dict[str, Any]
 
 
 class CursorError(ValueError):
@@ -90,17 +102,17 @@ def _event(kind: str, row_id: str, at: datetime, trace_id: str, app_id: Any,
             "stage": STAGE_OF[kind], **extra}
 
 
-def _from_trace(row: Sequence[Any]) -> List[Dict[str, Any]]:
+def _from_trace(row: Sequence[Any], proofs: Proofs) -> List[Dict[str, Any]]:
     at = as_utc(row[3])
     return [_event(REPORT_RECEIVED, str(row[0]), at, row[0], row[2])] if at else []
 
 
-def _from_frozen(row: Sequence[Any]) -> List[Dict[str, Any]]:
+def _from_frozen(row: Sequence[Any], proofs: Proofs) -> List[Dict[str, Any]]:
     at = as_utc(row[3])
     return [_event(TEST_FAILED_AS_REPORTED, str(row[0]), at, row[0], row[2])] if at else []
 
 
-def _from_verification(row: Sequence[Any]) -> List[Dict[str, Any]]:
+def _from_verification(row: Sequence[Any], proofs: Proofs) -> List[Dict[str, Any]]:
     at = as_utc(row[3])
     if at is None:
         return []
@@ -108,24 +120,35 @@ def _from_verification(row: Sequence[Any]) -> List[Dict[str, Any]]:
     return [_event(kind, str(row[0]), at, row[1], row[4])]
 
 
-def _from_link(row: Sequence[Any]) -> List[Dict[str, Any]]:
+def _from_link(row: Sequence[Any], proofs: Proofs) -> List[Dict[str, Any]]:
     """``link.updated`` for every link row, and ``fix.claimed`` for a ``claimed_fixed`` one
-    that no confirmed verification of its trace precedes (spec Decision 3: claimed means a
-    claim nothing has proven). ``row[5]`` is the trace's earliest confirmed verification.
+    whose failure had no confirmed verification at or before the link's update time (spec
+    Decision 3: claimed means a claim on a failure nothing has proven). Proof is judged per
+    failure, by ``proof.first_proofs`` as the board's figures and the status route judge
+    it: ``row[6]`` is the trace's fingerprint, the failure's key. ``row[5]``, the trace's
+    own earliest confirmed verification, covers a trace with no usable fingerprint.
 
-    The claim is judged as of the link's own update time, not as of now. A verification
-    stored later is later than that time, so it never takes back a ``fix.claimed`` already
-    given out, and an event never vanishes or moves under a cursor; the proof shows up as
-    its own ``fix.verified`` after it. Changing the link again re-judges it at its new time,
-    as every link update already replaces the link's events."""
+    The claim is judged as of the link's own update time, not as of now, so an event
+    already given out never vanishes or moves under a cursor:
+    - a verification stored later is later than that time, so it never takes the claim
+      back; the proof shows up as its own ``fix.verified`` after it;
+    - a failure's first proof can only move earlier if a row stamped before the link
+      commits after it, and the feed hands out nothing younger than ``SETTLE_SECONDS``;
+    - which failure a row belongs to is read from a fingerprint stored with that row, so
+      a new report never regroups anything.
+    Changing the link again re-judges it at its new time, as every link update already
+    replaces the link's events."""
     at = as_utc(row[3])
     if at is None:
         return []
     extra = {"link_id": str(row[0]), "status": str(row[2])}
     out = [_event(LINK_UPDATED, str(row[0]), at, row[1], row[4], **extra)]
     if row[2] == CLAIMED_STATUS:
-        proven_at = as_utc(row[5]) if len(row) > 5 else None
-        if proven_at is None or proven_at > at:
+        key = failure_key(row[6]) if len(row) > 6 else None
+        times = [as_utc(row[5]) if len(row) > 5 else None,
+                 as_utc(proofs.get(key)) if key is not None else None]
+        proven = [t for t in times if t is not None]
+        if not proven or min(proven) > at:
             out.append(_event(FIX_CLAIMED, str(row[0]), at, row[1], row[4], **extra))
     return out
 
@@ -147,11 +170,12 @@ _SOURCES: Tuple[Tuple[str, str, str, str, Tuple[Any, ...], Callable[..., Any]], 
     ("SELECT v.id, v.trace_id, v.verdict, v.created_at, t.app_id "
      "FROM stepstitch_verifications v JOIN stepstitch_traces t ON t.id = v.trace_id",
      f"v.verdict IN ({_MARKS})", "v.created_at", "v.id", _VERDICTS, _from_verification),
-    # The last column is the trace's earliest confirmed verification. The mapper compares it
-    # with the link's time as parsed times, never as text (SQLite stores times as text).
+    # Column 5 is the trace's earliest confirmed verification and column 6 its fingerprint
+    # (the failure's key). The mapper compares times parsed, never as text (SQLite stores
+    # times as text).
     ("SELECT l.id, l.trace_id, l.status, l.updated_at, t.app_id, "
      "(SELECT MIN(v.created_at) FROM stepstitch_verifications v "
-     f"WHERE v.trace_id = l.trace_id AND v.verdict IN ({_CONFIRMED_MARKS})) "
+     f"WHERE v.trace_id = l.trace_id AND v.verdict IN ({_CONFIRMED_MARKS})), t.fingerprint "
      "FROM stepstitch_trace_links l JOIN stepstitch_traces t ON t.id = l.trace_id",
      "", "l.updated_at", "l.id", _CONFIRMED, _from_link),
 )
@@ -169,13 +193,16 @@ def _is_older_schema(exc: BaseException) -> bool:
 
 
 async def _read_source(fetchall: FetchAll, source: Tuple[Any, ...], after: Optional[Order],
-                       limit: int) -> List[Dict[str, Any]]:
-    """Up to ``limit`` events of one source that sort after ``after``, oldest first.
+                       limit: int, horizon: datetime,
+                       proofs: Proofs) -> List[Dict[str, Any]]:
+    """Up to ``limit`` events of one source that sort after ``after`` and are no later than
+    ``horizon``, oldest first.
 
-    The database bound is one second early on purpose: stored timestamps differ in text
+    The database bounds are one second loose on purpose: stored timestamps differ in text
     form (with or without fractions or an offset), so a text comparison can be off by less
-    than a second. The exact test is the Python one on ``(at, id)``, and rows the bound let
-    through but the test refuses are skipped, not counted against the limit.
+    than a second. The exact tests are the Python ones on ``(at, id)`` and on the horizon,
+    and rows the bounds let through but the tests refuse are skipped, not counted against
+    the limit.
     """
     select, where, time_col, id_col, extra, mapper = source
     clauses = [where] if where else []
@@ -183,6 +210,8 @@ async def _read_source(fetchall: FetchAll, source: Tuple[Any, ...], after: Optio
     if after is not None:
         clauses.append(f"{time_col} >= ?")
         params.append(after[0] - timedelta(seconds=1))
+    clauses.append(f"{time_col} <= ?")
+    params.append(horizon + timedelta(seconds=1))
     sql = select + (" WHERE " + " AND ".join(clauses) if clauses else "")
     sql += f" ORDER BY {time_col} ASC, {id_col} ASC LIMIT ? OFFSET ?"
     kept: List[Dict[str, Any]] = []
@@ -205,10 +234,12 @@ async def _read_source(fetchall: FetchAll, source: Tuple[Any, ...], after: Optio
                 raise
             return kept     # a store that predates this table or column has none of it
         for row in rows:
-            for event in mapper(row):
+            for event in mapper(row, proofs):
                 order = _order(event)
                 if after is not None and order <= after:
                     continue
+                if order[0] > horizon:
+                    continue      # not settled yet: a later poll hands it out
                 if len(kept) >= limit:
                     if run_end is None:
                         run_end = max(_order(e) for e in kept)
@@ -224,14 +255,30 @@ async def _read_source(fetchall: FetchAll, source: Tuple[Any, ...], after: Optio
     return kept
 
 
+async def _proofs(fetchall: FetchAll) -> Proofs:
+    try:
+        return await first_proofs(fetchall)
+    except Exception as exc:
+        if not _is_older_schema(exc):
+            raise
+        return {}     # a store that predates a column judges claims per trace only
+
+
 async def read_events(fetchall: FetchAll, *, after: Optional[str],
-                      limit: int = DEFAULT_LIMIT) -> Dict[str, Any]:
-    """One page of the feed after the cursor ``after`` (or from the start when None)."""
+                      limit: int = DEFAULT_LIMIT,
+                      now: Optional[datetime] = None) -> Dict[str, Any]:
+    """One page of the feed after the cursor ``after`` (or from the start when None).
+
+    Only events at least ``SETTLE_SECONDS`` older than ``now`` are handed out (``now``
+    defaults to the real clock; the router passes its injectable one)."""
     limit = max(1, min(int(limit), MAX_LIMIT))
     cursor = decode_cursor(after) if after else None
+    clock = now if now is not None else datetime.now(timezone.utc)
+    horizon = clock.astimezone(timezone.utc) - timedelta(seconds=SETTLE_SECONDS)
+    proofs = await _proofs(fetchall)
     merged: List[Dict[str, Any]] = []
     for source in _SOURCES:
-        merged.extend(await _read_source(fetchall, source, cursor, limit))
+        merged.extend(await _read_source(fetchall, source, cursor, limit, horizon, proofs))
     merged.sort(key=_order)
     page = merged[:limit]
     nxt = None
@@ -241,5 +288,5 @@ async def read_events(fetchall: FetchAll, *, after: Optional[str],
     return {"events": page, "next": nxt}
 
 
-__all__ = ["EVENT_TYPES", "DEFAULT_LIMIT", "MAX_LIMIT", "CursorError", "read_events",
-           "encode_cursor", "decode_cursor"]
+__all__ = ["EVENT_TYPES", "DEFAULT_LIMIT", "MAX_LIMIT", "SETTLE_SECONDS", "CursorError",
+           "read_events", "encode_cursor", "decode_cursor"]

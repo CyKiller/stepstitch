@@ -85,7 +85,10 @@ CREATE TABLE IF NOT EXISTS stepstitch_agents (
     scope       TEXT NOT NULL,
     revoked     BOOLEAN NOT NULL DEFAULT FALSE,
     created_at  TIMESTAMPTZ NOT NULL,
-    created_by  TEXT
+    created_by  TEXT,
+    -- When the token last made an allowed request (migration 0013), written at most once a
+    -- minute per agent. NULL: not used since the column existed, or never.
+    last_used_at TIMESTAMPTZ
 );
 CREATE INDEX IF NOT EXISTS ix_stepstitch_agents_token ON stepstitch_agents (token_hash);
 

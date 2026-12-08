@@ -165,3 +165,45 @@ def test_the_hosted_sample_lists_its_recorded_links_and_refuses_writes():
     tid = "trc_demo_statement_reproduced"
     assert client.post(f"{_PFX}/session/{tid}/links", json=LINK).status_code == 403
     assert client.put(f"{_PFX}/links/x", json={"status": "closed"}).status_code == 403
+
+
+def test_erasing_a_user_deletes_the_links_of_their_reports_and_no_others(tmp_path):
+    client, conn = _stack(tmp_path)
+    try:
+        tid = _trace(client)
+        other = "kept-trace"
+        conn.execute(
+            "INSERT INTO stepstitch_traces (id, app_id, user_id, footsteps, trace_metadata, "
+            "created_at) VALUES (?, 'demo', 'someone-else', '[]', '{}', "
+            "'2026-12-03T09:00:00+00:00')", (other,))
+        for trace in (tid, tid, other):
+            assert client.post(f"{_PFX}/session/{trace}/links", json=LINK,
+                               headers=_bearer(ADMIN)).status_code == 200
+        user = conn.execute("SELECT user_id FROM stepstitch_traces WHERE id = ?",
+                            (tid,)).fetchone()[0]
+        assert client.delete(f"{_PFX}/session/by-user/{user}",
+                             headers=_bearer(ADMIN)).status_code == 200
+        left = conn.execute("SELECT trace_id FROM stepstitch_trace_links").fetchall()
+        assert left == [(other,)]
+    finally:
+        conn.close()
+
+
+def test_a_second_active_agent_may_not_take_a_name_in_use(tmp_path):
+    # CI's right to link a trace is keyed by its agent name, so a duplicate active name
+    # would let the second token link traces only the first verified.
+    client, conn = _stack(tmp_path)
+    try:
+        first = client.post("/admin/agents", json={"name": "ci", "scope": "verify"},
+                            headers=_bearer(ADMIN))
+        assert first.status_code == 200
+        dup = client.post("/admin/agents", json={"name": " ci ", "scope": "verify"},
+                          headers=_bearer(ADMIN))
+        assert dup.status_code == 409
+        assert client.post(f"/admin/agents/{first.json()['id']}/revoke",
+                           headers=_bearer(ADMIN)).status_code == 200
+        again = client.post("/admin/agents", json={"name": "ci", "scope": "verify"},
+                            headers=_bearer(ADMIN))
+        assert again.status_code == 200          # a revoked agent's name is free again
+    finally:
+        conn.close()

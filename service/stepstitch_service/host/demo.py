@@ -79,8 +79,8 @@ _TRACE_ROW_READS: Dict[str, Tuple[str, ...]] = {
     "SELECT footsteps, explanation, user_id, project_id, created_at "
     "FROM stepstitch_traces WHERE id = ?":
         ("footsteps", "explanation", "user_id", "project_id", "created_at"),
-    "SELECT user_id, created_at FROM stepstitch_traces WHERE id = ?":
-        ("user_id", "created_at"),
+    "SELECT user_id, created_at, fingerprint FROM stepstitch_traces WHERE id = ?":
+        ("user_id", "created_at", "fingerprint"),
     "SELECT footsteps FROM stepstitch_traces WHERE id = ?": ("footsteps",),
     "SELECT trace_metadata FROM stepstitch_traces WHERE id = ?": ("trace_metadata",),
 }
@@ -221,7 +221,8 @@ class _ReadOnlyStore:
 
     def _event_rows(self, q: str, params: Tuple) -> List[Tuple]:
         """One source of the events feed: (id, trace id, ..., time) rows sorted by (time, id)
-        with the optional lower time bound, LIMIT and OFFSET the feed reads with."""
+        with the optional lower time bound, the upper (settle) bound, LIMIT and OFFSET the
+        feed reads with."""
         rest = list(params)
         app_of = {t["id"]: t["app_id"] for t in self.traces}
         rows: List[Tuple[Any, ...]]
@@ -248,12 +249,17 @@ class _ReadOnlyStore:
                 if v["verdict"] in verdicts and (
                         t not in proven or _when(v["created_at"]) < _when(proven[t])):
                     proven[t] = v["created_at"]
+            # Then the trace's fingerprint: the failure the claim is judged by.
             rows = [(lk["id"], lk["trace_id"], lk["status"], lk["updated_at"],
-                     app_of.get(lk["trace_id"]), proven.get(lk["trace_id"]))
+                     app_of.get(lk["trace_id"]), proven.get(lk["trace_id"]),
+                     (self._by_id.get(lk["trace_id"]) or {}).get("fingerprint"))
                     for lk in self.links]
         if "created_at >= ?" in q or "updated_at >= ?" in q:
             bound = _when(rest.pop(0))
             rows = [r for r in rows if _when(r[3]) >= bound]
+        if "created_at <= ?" in q or "updated_at <= ?" in q:
+            ceiling = _when(rest.pop(0))
+            rows = [r for r in rows if _when(r[3]) <= ceiling]
         limit, offset = int(rest[-2]), int(rest[-1])
         rows.sort(key=lambda r: (_when(r[3]), r[0]))
         return rows[offset:offset + limit]
@@ -295,11 +301,11 @@ class _ReadOnlyStore:
                         first[fp] = v["created_at"]
             return list(first.items())
         if q.startswith("SELECT t.fingerprint, MIN(v.created_at) FROM stepstitch_verifications"):
+            # Every confirmed proof, through its trace's fingerprint (proof.first_proofs).
             first = {}
             for v in self.verifications:
                 trace = self._by_id.get(v["trace_id"])
-                if (v["verdict"] == params[0] and v.get("fingerprint") is None
-                        and trace and trace["fingerprint"]):
+                if v["verdict"] == params[0] and trace and trace["fingerprint"]:
                     fp = trace["fingerprint"]
                     if fp not in first or _when(v["created_at"]) < _when(first[fp]):
                         first[fp] = v["created_at"]
@@ -356,14 +362,9 @@ class _ReadOnlyStore:
         if extra is not None:
             return extra
 
-        if q.startswith("SELECT id, app_id FROM stepstitch_traces"):
+        if q.startswith("SELECT id, fingerprint, created_at, app_id FROM stepstitch_traces"):
             limit = int(params[0]) if params else 500
-            return [(t["id"], t["app_id"]) for t in self._traces_desc
-                    if t["fingerprint"]][:limit]
-
-        if q.startswith("SELECT id, fingerprint, created_at FROM stepstitch_traces"):
-            limit = int(params[0]) if params else 500
-            return [(t["id"], t["fingerprint"], t["created_at"])
+            return [(t["id"], t["fingerprint"], t["created_at"], t["app_id"])
                     for t in self._traces_desc if t["fingerprint"]][:limit]
 
         if q.startswith("SELECT trace_id, fix_ref, run_url, fingerprint, evidence_grade "
@@ -608,13 +609,17 @@ def build_demo_app(dataset: Optional[Dict[str, Any]] = None, *,
     @app.get("/admin/agents")
     async def demo_agents() -> dict:
         # Illustrative only — no token exists for any of these, and none can be issued.
+        # Same keys as the real host, ``last_used`` included: the CI token's is the moment
+        # it posted the sample's newest proof.
         return {"status": "ok", "agents": [
             {"id": "agt_demo_assistant", "name": "Coding assistant (read-only)",
              "scope": "repros", "revoked": False,
-             "created_at": "2026-07-14T10:00:00+00:00", "created_by": "demo"},
+             "created_at": "2026-07-14T10:00:00+00:00", "created_by": "demo",
+             "last_used": "2026-07-20T11:30:00+00:00"},
             {"id": "agt_demo_ci", "name": "CI verification", "scope": "verify",
              "revoked": False,
-             "created_at": "2026-07-14T10:05:00+00:00", "created_by": "demo"},
+             "created_at": "2026-07-14T10:05:00+00:00", "created_by": "demo",
+             "last_used": "2026-07-20T10:24:00+00:00"},
         ]}
 
     @app.get("/healthz")

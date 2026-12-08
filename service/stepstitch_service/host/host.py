@@ -44,7 +44,9 @@ from stepstitch_service.scrubber import (
 )
 
 from .agents import (
+    LAST_USED_EVERY,
     list_agents,
+    record_agent_use,
     register_agent,
     resolve_agent,
     revoke_agent,
@@ -54,7 +56,6 @@ from .auth import _bearer
 from .demo import dashboard_csp, render_dashboard
 from .metrics import Metrics
 from .posture import posture as build_posture
-from .setup_state import AUDIT_SCAN_LIMIT
 
 _SERVICE_PREFIX = "/api/stepstitch/v1"
 # Signed artifacts: editing one breaks its signature, so the egress guard reports on them
@@ -302,10 +303,13 @@ def build_app(
     local_mode: bool = False,
     ingest_limits: Optional[IngestLimits] = None,
     purge_interval_hours: Optional[float] = None,
+    clock: Optional[Callable[[], datetime]] = None,
 ) -> FastAPI:
     """Build the ingest API. ``draft_adapters`` are the injected (Apache-2.0) adapters;
     ``record_writers`` enable the optional governed direct-write; ``audit`` is the audit
-    sink (defaults to logging — a deployment should pass a durable store)."""
+    sink (defaults to logging — a deployment should pass a durable store). ``clock`` is
+    the router's "now" (the overview windows and the events feed's settle wait); it
+    defaults to the real clock."""
 
     # Whether the caller gave a durable audit sink. Without one the default below only logs,
     # so the audit table never receives scrub refusals and the posture must not count them.
@@ -410,6 +414,7 @@ def build_app(
         draft_adapters=draft_adapters,
         record_writers=record_writers,
         github_bridge=github_bridge,
+        clock=clock,
     )
 
     app = FastAPI(title="StepStitch ingest API", lifespan=lifespan)
@@ -1266,6 +1271,7 @@ def build_app(
                             "agent_id": agent["id"], "scope": agent["scope"],
                             "method": request.method, "path": path,
                         })
+                        await _note_agent_use(str(agent["id"]))
                         response = await call_next(request)
                         return await _guard_agent_response(agent, path, response)
                     else:
@@ -1281,6 +1287,29 @@ def build_app(
                             )},
                         )
         return await call_next(request)
+
+    # When each agent's last use was last written from this process. The statement itself
+    # also refuses to write more than once a minute per agent (across workers); this saves
+    # the round trip on the requests in between.
+    last_use_written: dict = {}
+
+    async def _note_agent_use(agent_id: str) -> None:
+        """Keep the agent's ``last_used_at`` true to within a minute. Best effort: a failed
+        write is logged and never fails the agent's request."""
+        now = clock() if clock is not None else datetime.now(timezone.utc)
+        written = last_use_written.get(agent_id)
+        if written is not None and now - written < LAST_USED_EVERY:
+            return
+        last_use_written[agent_id] = now
+        try:
+            await record_agent_use(execute, agent_id, now)
+        except Exception as exc:
+            from stepstitch_service.router import is_older_schema
+            if is_older_schema(exc):
+                logger.debug("stepstitch: agents table has no last_used_at yet",
+                             exc_info=True)
+            else:
+                logger.warning("stepstitch: could not record agent use", exc_info=True)
 
     async def _guard_agent_response(agent: dict, path: str, response: Any) -> Any:
         """The egress boundary for agent tokens: every JSON body an agent receives passes
@@ -1327,6 +1356,15 @@ def build_app(
     @app.post("/admin/agents")
     async def create_agent(req: AgentRegistration,
                            admin: Any = Depends(require_admin)) -> dict:
+        # A link written by the CI token is allowed by its agent NAME (the verification's
+        # verified_by), so two active agents may not share one: the second could otherwise
+        # link traces only the first verified.
+        if (req.name or "").strip() and await fetchone(
+                "SELECT id FROM stepstitch_agents WHERE name = ? AND revoked = ?",
+                (req.name.strip(), False)):
+            raise HTTPException(
+                status_code=409,
+                detail="an active agent already has this name; revoke it or choose another")
         try:
             agent_id, token = await register_agent(
                 execute, name=req.name, scope=req.scope, actor=_actor_name(admin),
@@ -1343,28 +1381,10 @@ def build_app(
 
     @app.get("/admin/agents")
     async def get_agents(admin: Any = Depends(require_admin)) -> dict:
+        # Each agent's ``last_used`` is stored on its own row (``last_used_at``, written on
+        # use at most once a minute), so one busy agent never pushes another's out of view.
+        # The audit log keeps every access as before.
         agents = await list_agents(fetchall)
-        # ONE bounded read for every agent's last use: the newest AUDIT_SCAN_LIMIT
-        # ``stepstitch.agent_access`` rows (the same window the setup checklist uses), the
-        # agent id read from each row's JSON detail. An agent whose last use is older than
-        # that window shows null, which means "not seen in the recent window".
-        wanted = {str(a["id"]) for a in agents}
-        last: dict = {}
-        if wanted:
-            rows = await fetchall(
-                "SELECT detail, created_at FROM stepstitch_audit WHERE action = ? "
-                f"ORDER BY created_at DESC LIMIT {AUDIT_SCAN_LIMIT}",
-                ("stepstitch.agent_access",))
-            for detail, when in rows or []:
-                try:
-                    parsed = json.loads(detail) if isinstance(detail, str) else (detail or {})
-                except ValueError:
-                    continue
-                aid = str(parsed.get("agent_id")) if isinstance(parsed, dict) else None
-                if aid in wanted and aid not in last:   # newest first: the first hit wins
-                    last[aid] = when.isoformat() if hasattr(when, "isoformat") else when
-        for a in agents:
-            a["last_used"] = last.get(str(a["id"]))
         return {"status": "ok", "agents": agents}
 
     @app.post("/admin/agents/{agent_id}/revoke")

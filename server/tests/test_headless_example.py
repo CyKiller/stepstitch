@@ -11,11 +11,12 @@ import json
 import re
 import shutil
 import subprocess
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from stepstitch_service.events import SETTLE_SECONDS
 
 from server.audit import make_db_audit
 from server.auth import build_auth
@@ -166,6 +167,12 @@ def test_the_readme_states_the_facts_the_code_decides():
     assert "fix.verified" in readme and "401" in readme
 
 
+def _after_the_settle_wait():
+    """The feed hands out an event once it is SETTLE_SECONDS old. These tests read right
+    after writing, so the host's clock reads a moment past that wait."""
+    return datetime.now(timezone.utc) + timedelta(seconds=SETTLE_SECONDS + 1)
+
+
 def _stack(tmp_path):
     conn = connect_local(tmp_path / "local.db")
     execute, fetchone, fetchall = build_local_db_callables(conn)
@@ -173,7 +180,8 @@ def _stack(tmp_path):
     app = build_app(
         get_user_id=get_user_id, require_admin=require_admin,
         execute=execute, fetchone=fetchone, fetchall=fetchall,
-        audit=make_db_audit(execute), admin_token=ADMIN, ingest_token=INGEST)
+        audit=make_db_audit(execute), admin_token=ADMIN, ingest_token=INGEST,
+        clock=_after_the_settle_wait)
     return TestClient(app), conn
 
 
@@ -348,7 +356,7 @@ def _node(script: str, payload=None):
         "  } catch (e) { process.stderr.write(String(e && e.stack || e)); process.exit(1); }\n"
         "});\n"
     )
-    proc = subprocess.run([NODE, "-e", harness, str(SCRIPT)], input=json.dumps(payload),
+    proc = subprocess.run([str(NODE), "-e", harness, str(SCRIPT)], input=json.dumps(payload),
                           capture_output=True, text=True, timeout=60, encoding="utf-8")
     assert proc.returncode == 0, proc.stderr
     return json.loads(proc.stdout)

@@ -6,6 +6,7 @@ token reaches the route (scope table, outbound guard) is proved against the real
 """
 import base64
 import json
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from fastapi import FastAPI
@@ -14,6 +15,7 @@ from fastapi.testclient import TestClient
 from stepstitch_service import create_stepstitch_router, generate_playwright_test
 from stepstitch_service.events import (
     EVENT_TYPES,
+    SETTLE_SECONDS,
     STAGE_OF,
     CursorError,
     decode_cursor,
@@ -28,22 +30,33 @@ BASE_KEYS = {"id", "type", "at", "trace_id", "app_id", "stage"}
 LINK_KEYS = BASE_KEYS | {"link_id", "status"}
 
 
+# Two failures, as the board keys them: a structural fingerprint each.
+FP_A = json.dumps({"route": "/transfer", "diagnostic_type": "api_error",
+                   "failing_status": 500, "exception_type": None,
+                   "diagnostic_endpoint": None, "terminal_selector": None})
+FP_B = json.dumps({"route": "/login", "diagnostic_type": "api_error",
+                   "failing_status": 401, "exception_type": None,
+                   "diagnostic_endpoint": None, "terminal_selector": None})
+
+
 class Store:
-    def __init__(self, tmp_path):
+    def __init__(self, tmp_path, clock=None):
         self.conn = connect_local(tmp_path / "events.db")
         execute, fetchone, fetchall = build_local_db_callables(self.conn)
         router = create_stepstitch_router(
             get_user_id=lambda: "user-1", require_admin=lambda: {"user_id": "admin-1"},
             execute=execute, fetchone=fetchone, fetchall=fetchall,
-            audit=make_db_audit(execute), generate_playwright_test=generate_playwright_test)
+            audit=make_db_audit(execute), generate_playwright_test=generate_playwright_test,
+            clock=clock)
         app = FastAPI()
         app.include_router(router, prefix="/api")
         self.client = TestClient(app)
 
-    def trace(self, tid, at, app="web"):
+    def trace(self, tid, at, app="web", fingerprint=None):
         self.conn.execute(
             "INSERT INTO stepstitch_traces (id, app_id, user_id, footsteps, trace_metadata, "
-            "created_at) VALUES (?, ?, 'u', '[]', '{}', ?)", (tid, app, at))
+            "created_at, fingerprint) VALUES (?, ?, 'u', '[]', '{}', ?, ?)",
+            (tid, app, at, fingerprint))
 
     def frozen(self, tid, at, red="reproduced"):
         self.conn.execute(
@@ -378,12 +391,90 @@ def test_only_a_confirmed_proof_stops_a_claim(store):
     assert _claims(store) == ["fix.claimed:l1"]
 
 
-def test_a_proof_of_another_trace_does_not_stop_a_claim(store):
-    store.trace("t1", "2026-12-03T09:00:00+00:00")
-    store.trace("t2", "2026-12-03T09:00:00+00:00")
+def test_a_proof_of_another_failure_does_not_stop_a_claim(store):
+    store.trace("t1", "2026-12-03T09:00:00+00:00", fingerprint=FP_A)
+    store.trace("t2", "2026-12-03T09:00:00+00:00", fingerprint=FP_B)
+    store.trace("t3", "2026-12-03T09:00:00+00:00")             # no usable fingerprint
     store.verification("v1", "t2", "confirmed_fixed", "2026-12-03T09:01:00+00:00")
+    store.verification("v2", "t3", "confirmed_fixed", "2026-12-03T09:01:00+00:00")
     store.link("l1", "t1", "claimed_fixed", "2026-12-03T09:02:00+00:00")
     assert _claims(store) == ["fix.claimed:l1"]
+
+
+def test_a_proof_of_another_report_of_the_same_failure_stops_a_later_claim(store):
+    # Three reports of one bug, in two apps. A claim on c before any proof is fix.claimed;
+    # then the bug is proven on a, and a claim on b after that is not.
+    store.trace("a", "2026-12-03T09:00:00+00:00", app="web", fingerprint=FP_A)
+    store.trace("b", "2026-12-03T09:00:30+00:00", app="ios", fingerprint=FP_A)
+    store.trace("c", "2026-12-03T09:00:40+00:00", app="ios", fingerprint=FP_A)
+    store.link("l0", "c", "claimed_fixed", "2026-12-03T09:00:45+00:00")
+    first = store.get().json()
+    assert _claims(store) == ["fix.claimed:l0"]
+    store.verification("v1", "a", "confirmed_fixed", "2026-12-03T09:01:00+00:00")
+    store.link("l1", "b", "claimed_fixed", "2026-12-03T09:02:00+00:00")
+    # The earlier claim stays where it was given out; the later one is only a link update.
+    assert _claims(store) == ["fix.claimed:l0"]
+    again = store.get().json()["events"]
+    assert again[:len(first["events"])] == first["events"]
+    assert [e["id"] for e in store.get(after=first["next"]).json()["events"]] == [
+        "fix.verified:v1", "link.updated:l1"]
+
+
+def test_a_proof_kept_after_its_report_was_purged_still_stops_a_claim(store):
+    store.trace("a", "2026-12-03T09:00:00+00:00", fingerprint=FP_A)
+    store.trace("b", "2026-12-03T09:00:30+00:00", fingerprint=FP_A)
+    store.conn.execute(
+        "INSERT INTO stepstitch_verifications (id, trace_id, pre_passed, post_passed, "
+        "verdict, evidence_grade, fingerprint, created_at) "
+        "VALUES ('v1', 'a', 0, 1, 'confirmed_fixed', 'asserted', ?, ?)",
+        (FP_A, "2026-12-03T09:01:00+00:00"))
+    store.conn.execute("DELETE FROM stepstitch_traces WHERE id = 'a'")   # retention
+    store.link("l1", "b", "claimed_fixed", "2026-12-03T09:02:00+00:00")
+    assert _claims(store) == []
+
+
+# --- an event is handed out only once it has settled ---------------------------------
+
+class Clock:
+    def __init__(self, at):
+        self.at = at
+
+    def __call__(self):
+        return self.at
+
+
+def test_a_row_that_commits_after_a_later_stamped_row_was_read_is_still_delivered(tmp_path):
+    # The review's reproduction: a request stamps first and commits second.
+    t = datetime(2026, 12, 3, 9, 0, tzinfo=timezone.utc)
+    clock = Clock(t + timedelta(milliseconds=10))
+    s = Store(tmp_path, clock=clock)
+    try:
+        s.trace("t-fast", t.isoformat())
+        first = s.get().json()
+        s.trace("t-slow", (t - timedelta(milliseconds=40)).isoformat())
+        clock.at = t + timedelta(seconds=SETTLE_SECONDS + 1)
+        cursor = {"after": first["next"]} if first["next"] else {}
+        rest = s.get(**cursor).json()
+        got = [e["id"] for e in first["events"] + rest["events"]]
+        assert got == ["report.received:t-slow", "report.received:t-fast"]
+    finally:
+        s.conn.close()
+
+
+def test_an_event_younger_than_the_settle_wait_is_held_back_then_delivered(tmp_path):
+    t = datetime(2026, 12, 3, 9, 0, tzinfo=timezone.utc)
+    clock = Clock(t)
+    s = Store(tmp_path, clock=clock)
+    try:
+        s.trace("old", (t - timedelta(seconds=SETTLE_SECONDS)).isoformat())
+        s.trace("new", (t - timedelta(seconds=SETTLE_SECONDS - 1)).isoformat())
+        first = s.get().json()
+        assert [e["id"] for e in first["events"]] == ["report.received:old"]
+        clock.at = t + timedelta(seconds=1)
+        assert [e["id"] for e in s.get(after=first["next"]).json()["events"]] == [
+            "report.received:new"]
+    finally:
+        s.conn.close()
 
 
 def test_a_reproduced_red_without_run_counts_still_emits_the_event(store):

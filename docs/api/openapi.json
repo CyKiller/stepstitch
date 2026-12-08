@@ -508,6 +508,7 @@
             "schema": {
               "anyOf": [
                 {
+                  "maxLength": 512,
                   "type": "string"
                 },
                 {
@@ -680,7 +681,7 @@
     },
     "/api/stepstitch/v1/events": {
       "get": {
-        "description": "What changed, oldest first, for a tool that polls. No report text, ever.\n\nPass the ``next`` of the last page as ``after`` to continue. ``next`` is null when\nthe page is empty: keep the cursor you have.",
+        "description": "What changed, oldest first, for a tool that polls. No report text, ever.\n\nPass the ``next`` of the last page as ``after`` to continue. ``next`` is null when\nthe page is empty: keep the cursor you have. An event is handed out only once it is\nat least 5 seconds old, so a write that commits late is still delivered.",
         "operationId": "get_events_api_stepstitch_v1_events_get",
         "parameters": [
           {
@@ -2133,7 +2134,7 @@
     },
     "/api/stepstitch/v1/session/{trace_id}/status": {
       "get": {
-        "description": "The reporter-safe status of one report: three keys, no report text.\n\nReadable by an operator (``require_admin``) or by the identity that submitted the\ntrace (``get_user_id`` equals the trace's ``user_id``). Each credential is checked\nby its own dependency, so neither is widened by the other. A trace that does not\nexist and a trace the caller may not read answer identically.\n\nLimit: in a host with one shared ingest credential, that credential can read the\nstatus of any trace it can name. Per-reporter isolation needs a host\n``get_user_id`` that returns a real identity. Not in the agent\nscope table: an agent token is refused before it gets here.",
+        "description": "The reporter-safe status of one report: three keys, no report text.\n\nReadable by an operator (``require_admin``) or by the identity that submitted the\ntrace (``get_user_id`` equals the trace's ``user_id``). Each credential is checked\nby its own dependency, so neither is widened by the other. A trace that does not\nexist and a trace the caller may not read answer identically.\n\n``fixed`` is judged per failure, as on the board: a report reads ``fixed`` once any\nreport of its failure has a confirmed verification, so a bug reported twice and\nproven on the older report reads ``fixed`` on both.\n\nLimit: in a host with one shared ingest credential, that credential can read the\nstatus of any trace it can name. Per-reporter isolation needs a host\n``get_user_id`` that returns a real identity. Not in the agent\nscope table: an agent token is refused before it gets here.",
         "operationId": "get_report_status_api_stepstitch_v1_session__trace_id__status_get",
         "parameters": [
           {

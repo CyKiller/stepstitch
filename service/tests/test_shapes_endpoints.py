@@ -75,12 +75,10 @@ class _DB:
 
     async def fetchall(self, query, params=()):
         q = " ".join(query.split())
-        if q.startswith("SELECT id, fingerprint, created_at FROM stepstitch_traces"):
+        if q.startswith("SELECT id, fingerprint, created_at, app_id FROM stepstitch_traces"):
             rows = [self.traces[i] for i in reversed(self.order)][:params[-1]]
-            return [(r["id"], r["fingerprint"], r["created_at"]) for r in rows]
-        if q.startswith("SELECT id, app_id FROM stepstitch_traces"):
-            return [(self.traces[i]["id"], self.traces[i]["app_id"])
-                    for i in reversed(self.order)]
+            return [(r["id"], r["fingerprint"], r["created_at"], r.get("app_id"))
+                    for r in rows]
         if q.startswith("SELECT trace_id, verdict FROM stepstitch_verifications"):
             return [(v["trace_id"], v["verdict"]) for v in reversed(self.verifications)]
         if q.startswith("SELECT trace_id, fix_ref, run_url, fingerprint"):
@@ -108,12 +106,11 @@ class _DB:
             return [(fp, min(c)) for fp, c in groups.items()]
         if q.startswith("SELECT t.fingerprint, MIN(v.created_at) FROM stepstitch_verifications "
                         "v JOIN stepstitch_traces t ON t.id = v.trace_id WHERE v.verdict = ? "
-                        "AND v.fingerprint IS NULL"):
-            groups = {}
+                        "AND t.fingerprint IS NOT NULL"):
+            groups = {}       # every confirmed row, through its trace (proof.first_proofs)
             for v in self.verifications:
                 t = self.traces.get(v["trace_id"])
-                if (t and t["fingerprint"] is not None and v["verdict"] == params[0]
-                        and v["fingerprint"] is None):
+                if t and t["fingerprint"] is not None and v["verdict"] == params[0]:
                     groups.setdefault(t["fingerprint"], []).append(v["created_at"])
             return [(fp, min(c)) for fp, c in groups.items()]
         if q.startswith("SELECT DISTINCT t.fingerprint FROM stepstitch_trace_links l JOIN "
@@ -546,6 +543,35 @@ def test_app_filter_keeps_shapes_with_a_trace_in_that_app():
     mobile = client.get(f"{_PFX}/shapes", params={"app": "mobile"}).json()
     assert len(mobile["shapes"]) == 2
     assert client.get(f"{_PFX}/shapes", params={"app": "nope"}).json()["shapes"] == []
+
+
+def test_a_report_arriving_while_shapes_are_read_does_not_cost_a_shape_its_apps():
+    """apps come from the same read the shapes are built from. A second read of the newest
+    traces could see a later window (a report ingested in between), leaving the oldest
+    trace of the page without an app, and dropping its shape under ?app=."""
+    state = {"db": None, "added": False}
+
+    def wrap(fetchall):
+        async def reading(query, params=()):
+            rows = await fetchall(query, params)
+            q = " ".join(query.split())
+            if q.startswith("SELECT id, fingerprint, created_at") and not state["added"]:
+                state["added"] = True            # a report lands right after this read
+                db = state["db"]
+                db.traces["late"] = dict(db.traces[db.order[-1]], id="late",
+                                         app_id="other",
+                                         created_at=datetime(2099, 1, 1, tzinfo=timezone.utc))
+                db.order.append("late")
+            return rows
+        return reading
+
+    client, db = _build_reading(wrap)
+    state["db"] = db
+    _ingest(client, app_id="web")
+    _ingest(client, route="/checkout", status=422, selector="[data-testid=apply-promo]",
+            app_id="mobile")
+    shapes = client.get(f"{_PFX}/shapes", params={"limit": 2}).json()["shapes"]
+    assert sorted(a["id"] for s in shapes for a in s["apps"]) == ["mobile", "web"]
 
 
 def test_a_host_with_no_labels_still_lists_shapes():

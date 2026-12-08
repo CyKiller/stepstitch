@@ -42,7 +42,7 @@ Everything an agent receives as JSON passes the host's outbound guard. On most r
 | 401 | The credential is missing or wrong. |
 | 403 | An agent scope the table does not allow, or an agent writing a link on a trace it did not verify. With OIDC sign-in, also a valid token that lacks the role the route needs. |
 | 404 | The trace, link or shape does not exist. Also returned by routes that are switched off on this host (see delivery below). |
-| 409 | The proof cannot be made yet. On a deployed host the FixProof routes always answer this (see Proof). |
+| 409 | The proof cannot be made yet. On a deployed host the FixProof routes always answer this (see Proof). Also `POST /admin/agents` with a name an active agent already holds. |
 | 413 | `POST /session` only: a report larger than the ingest size cap (256 KiB unless the host sets another). |
 | 422 | The body failed validation or the scrub policy refused it. |
 | 429 | `POST /session` only: too many reports. The reply carries a `Retry-After` header. The defaults are 60 a minute per client and 600 a minute in all. |
@@ -273,7 +273,13 @@ Response of `POST /session/{trace_id}/links`:
 
 ## Status
 
-One report's status, safe to show to the person who filed it. It has three keys and no report text. The status is `fixed` when a verification has the verdict `confirmed_fixed`. It is `in_progress` when a reproduction failed as reported (only StepStitch Local measures that), or any link or verification exists. Otherwise it is `received`.
+One report's status, safe to show to the person who filed it. It has three keys and no report text.
+
+- `fixed`: the report's failure has a verification with the verdict `confirmed_fixed`. This is judged per failure, as on the failure board: when one bug is reported twice and the fix is proven on the older report, both reports read `fixed`. A report that arrives after its failure was proven also reads `fixed`. A proof still counts after retention has deleted the report it was made on.
+- `in_progress`: not `fixed`, and a reproduction of this report failed as reported (only StepStitch Local measures that), or this report has a link or a verification.
+- `received`: anything else.
+
+`updated_at` is the newest time among the report, its own reproduction, verifications and links, and its failure's first proof.
 
 | Route | Credential | Agent scopes | What it does |
 | --- | --- | --- | --- |
@@ -295,9 +301,13 @@ A feed of what changed, for a tool that polls. Nothing is pushed. Events are rea
 
 | Route | Credential | Agent scopes | What it does |
 | --- | --- | --- | --- |
-| `GET /events` | admin | repros, drafts | Events, oldest first. Query: `after` (the `next` of the last page, up to 512 characters), `limit` (1 to 200, default 50). A cursor this feed did not issue is a 400. |
+| `GET /events` | admin | repros, drafts | Events, oldest first. Query: `after` (the `next` of the last page, up to 512 characters), `limit` (1 to 200, default 50). A cursor not in the feed's form is a 400. |
 
 Pass the `next` of one page as `after` on the next call. `next` is null when the page is empty, so keep the cursor you already have.
+
+An event appears in the feed about 5 seconds after its change is written, not at once. A request takes its time stamp before its write is saved, and two requests can be saved in the other order. The wait means a change saved late still sorts after your cursor, so the feed never skips one. Poll no faster than every few seconds.
+
+The feed is read from stored rows. When retention purges a report, or an erase deletes it, its events leave the feed: its `report.received`, and the events of its links and verifications.
 
 The feed emits these event types. The stage is the column the failure board uses.
 
@@ -310,7 +320,7 @@ The feed emits these event types. The stage is the column the failure board uses
 | `fix.failed_proof` | fix_failed | A verification with the verdict `held_out_failed`, `tests_modified` or `not_fixed` was recorded. |
 | `link.updated` | none | A link was added or changed. |
 
-Every event has `id`, `type`, `at`, `trace_id`, `app_id` and `stage`. A link event adds `link_id` and `status`. The `id` is the type and the row id. For a link, the row id is the link id, so every change to the same link repeats the same `id` with a new `at`. A consumer that drops duplicates should key on `id` plus `at`, or just follow the cursor. The feed shows each row as it is now, not a history: a link that was `claimed_fixed` and was then closed no longer produces `fix.claimed`. A link saved as `claimed_fixed` produces both `fix.claimed` and `link.updated`, with the same `at`, unless that trace already had a confirmed verification at or before that time. Then it produces `link.updated` only, because the fix is proven, not claimed.
+Every event has `id`, `type`, `at`, `trace_id`, `app_id` and `stage`. A link event adds `link_id` and `status`. The `id` is the type and the row id. For a link, the row id is the link id, so every change to the same link repeats the same `id` with a new `at`. A consumer that drops duplicates should key on `id` plus `at`, or just follow the cursor. The feed shows each row as it is now, not a history: a link that was `claimed_fixed` and was then closed no longer produces `fix.claimed`. A link saved as `claimed_fixed` produces both `fix.claimed` and `link.updated`, with the same `at`, unless the report's failure already had a confirmed verification at or before that time, on this report or on any other report of the same failure. Then it produces `link.updated` only, because the fix is proven, not claimed. A proof saved after the link does not take back a `fix.claimed` already in the feed; it appears as its own `fix.verified`.
 
 There is no `test.written` event. A test is compiled from the stored report each time it is requested, and no test is stored when that happens (the request is written to the audit trail, which is not an event source), so the store does not record when a test was written. The feed is read from reports, frozen reproductions, verifications and links, and none of those marks the moment of writing. The nearest event is `test.failed_as_reported`, which marks the first measured failure of a frozen reproduction.
 
@@ -346,7 +356,7 @@ There is no `test.written` event. A test is compiled from the stored report each
       "status": "claimed_fixed"
     }
   ],
-  "next": "MjAyNi0xMi0wM1QwOTowMjowMCswMDowMHxsaW5rLnVwZGF0ZWQ6MjIyMjIyMjItMjIyMi00MjIyLTgyMjItMjIyMjIyMjIyMjIy"
+  "next": "2026-12-03T09:02:00.000000Z~link.updated:22222222-2222-4222-8222-222222222222"
 }
 ```
 
@@ -356,9 +366,9 @@ The durable trail of who read or changed what. Reading it is itself recorded. It
 
 | Route | Credential | Agent scopes | What it does |
 | --- | --- | --- | --- |
-| `GET /audit` | admin | none | Entries, newest first. Query: `action`, `trace_id`, `limit` (1 to 500, default 100), `before` (the `next` of the last page). A cursor the route did not issue is a 400. |
+| `GET /audit` | admin | none | Entries, newest first. Query: `action`, `trace_id`, `limit` (1 to 500, default 100), `before` (the `next` of the last page, up to 512 characters). A cursor not in the route's form is a 400. |
 
-`next` is null on the last page. A `trace_id` filter is applied to the rows of the page, so a page can hold fewer entries than `limit`.
+`next` is null on the last page. A `trace_id` filter is applied after the page is read, so a page can hold fewer entries than `limit`, or none, while `next` is still set. Keep following `next` to reach every matching entry.
 
 ```json
 {
@@ -394,8 +404,10 @@ Both routes remove data. Each is audited.
 
 | Route | Credential | Agent scopes | What it does |
 | --- | --- | --- | --- |
-| `DELETE /session/by-user/{target_user_id}` | destructive admin | none | Delete every report stored under one user id, and the diagnostics kept for them. Read the note below first. |
-| `POST /maintenance/purge-expired` | destructive admin | none | Delete report bodies older than the retention window. The audit trail keeps its own clock. |
+| `DELETE /session/by-user/{target_user_id}` | destructive admin | none | Delete every report stored under one user id, with the diagnostics and links kept for them. Read the note below first. |
+| `POST /maintenance/purge-expired` | destructive admin | none | Delete the reports whose retention window has passed: the whole stored report, its fingerprint included, with its diagnostics and links. The audit trail keeps its own clock. |
+
+Both routes delete the links of the reports they delete, and any other link whose report is already gone. Verifications are kept, each with its own fingerprint, so a proven fix still counts for its failure. A failure whose reports are all deleted leaves `/shapes` and the events feed.
 
 In the shipped host every report is stored under the same ingest identity, `ingest-client`, in both auth modes. So erasing a real person's user id deletes nothing and still answers 200, and erasing `ingest-client` deletes every report. The route is useful when the host embeds the router with its own `get_user_id` that returns a real identity per user.
 
@@ -440,8 +452,8 @@ These are mounted by the host itself, not by `create_stepstitch_router`, so they
 | `PUT /admin/config/apps` | admin | none | Replace the app names. Body: `{"apps": {"<app id>": {"name": "...", "owner": "..."}}}`. A name is up to 80 characters and `owner` is optional. At most 200 apps. |
 | `POST /admin/scrub/preview` | admin | none | Show what the scrub does to a piece of text. |
 | `GET /admin/session/{trace_id}/execution` | admin | none | How far the reproduction of one report got, and what is blocking it. |
-| `POST /admin/agents` | admin | none | Register an agent. Body: `name`, `scope`. The token is returned once and stored only as a hash. |
-| `GET /admin/agents` | admin | none | Registered agents and when each was last used. |
+| `POST /admin/agents` | admin | none | Register an agent. Body: `name`, `scope`. The token is returned once and stored only as a hash. A name already held by an active agent is a 409. |
+| `GET /admin/agents` | admin | none | Registered agents and when each was last used. Each token's `last_used` is stored on its own row when it makes an allowed request, at most once a minute, so it is right to within a minute whatever other tokens do. Null means the token has made no allowed request since the host was upgraded to this release, or never. |
 | `POST /admin/agents/{agent_id}/revoke` | admin | none | Revoke an agent token. |
 
 Response of `GET /admin/config/apps` on a host with no names saved:

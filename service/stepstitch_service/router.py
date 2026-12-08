@@ -53,11 +53,12 @@ from .metrics import headline as overview_headline
 from .metrics import leadership as overview_leadership
 from .metrics import needs_you as overview_needs_you
 from .metrics import summary as overview_summary
+from .proof import failure_key, first_proofs
 from .replayability import score_trace
 from .report_status import newest as newest_timestamp
 from .report_status import report_status
 from .repro_config import readiness
-from .retention import purge_expired_traces
+from .retention import delete_orphaned_links, purge_expired_traces
 from .scrubber import (
     FINANCIAL_SERVICES_ENTERPRISE,
     IDENTIFIER_PATTERN,
@@ -65,10 +66,9 @@ from .scrubber import (
     ScrubRejection,
     scrub_trace_payload,
 )
-from .shapes import STAGE_ORDER, canonical_fingerprint
+from .shapes import STAGE_ORDER
 from .shapes import board as shape_board
 from .shapes import cluster as cluster_shapes
-from .shapes import shape_id as shape_key
 from .verification.verdict import (
     ALL_VERDICTS,
     VERDICT_CONFIRMED_FIXED,
@@ -574,7 +574,7 @@ def create_stepstitch_router(
         action: Optional[str] = Query(None),
         trace_id: Optional[str] = Query(None),
         limit: int = Query(100, ge=1, le=500),
-        before: Optional[str] = Query(None),
+        before: Optional[str] = Query(None, max_length=512),
     ) -> Dict[str, Any]:
         # Operator-only governance read of the durable audit trail. NOT an MCP/Copilot tool —
         # the audit log is for humans proving who/what accessed evidence, never for agents.
@@ -607,6 +607,8 @@ def create_stepstitch_router(
         for r in rows:
             detail = _loads(r[3]) if r[3] else None
             # Optional client-side-style filter by trace_id without a JSON query dependency.
+            # It runs after the LIMIT, so a page can be short or empty while ``next`` is set;
+            # following ``next`` still reaches every matching row.
             if trace_id and not (isinstance(detail, dict) and detail.get("trace_id") == trace_id):
                 continue
             entries.append({
@@ -1197,9 +1199,10 @@ def create_stepstitch_router(
         """What changed, oldest first, for a tool that polls. No report text, ever.
 
         Pass the ``next`` of the last page as ``after`` to continue. ``next`` is null when
-        the page is empty: keep the cursor you have."""
+        the page is empty: keep the cursor you have. An event is handed out only once it is
+        at least 5 seconds old, so a write that commits late is still delivered."""
         try:
-            page = await read_events(fetchall, after=after, limit=limit)
+            page = await read_events(fetchall, after=after, limit=limit, now=_now())
         except CursorError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
         await _audit("stepstitch.events_read", _actor_id(admin),
@@ -1219,6 +1222,10 @@ def create_stepstitch_router(
         by its own dependency, so neither is widened by the other. A trace that does not
         exist and a trace the caller may not read answer identically.
 
+        ``fixed`` is judged per failure, as on the board: a report reads ``fixed`` once any
+        report of its failure has a confirmed verification, so a bug reported twice and
+        proven on the older report reads ``fixed`` on both.
+
         Limit: in a host with one shared ingest credential, that credential can read the
         status of any trace it can name. Per-reporter isolation needs a host
         ``get_user_id`` that returns a real identity. Not in the agent
@@ -1228,7 +1235,8 @@ def create_stepstitch_router(
         if not admin_ok and not reporter_ok:
             raise HTTPException(status_code=401, detail="credentials required")
         trace = await fetchone(
-            "SELECT user_id, created_at FROM stepstitch_traces WHERE id = ?", (trace_id,))
+            "SELECT user_id, created_at, fingerprint FROM stepstitch_traces WHERE id = ?",
+            (trace_id,))
         owns = (reporter is not None and trace is not None and trace[0] is not None
                 and str(trace[0]) == str(reporter))
         if not trace or not (admin_ok or owns):
@@ -1254,14 +1262,24 @@ def create_stepstitch_router(
             "SELECT verdict, created_at FROM stepstitch_verifications WHERE trace_id = ?")
         links = await _rows(
             "SELECT updated_at FROM stepstitch_trace_links WHERE trace_id = ?")
+        # The failure's first proof, by the same rule as the board's figures and the feed.
+        failure_proven_at = None
+        key = failure_key(trace[2])
+        if key is not None:
+            try:
+                failure_proven_at = (await first_proofs(fetchall)).get(key)
+            except Exception as exc:
+                if not is_older_schema(exc):
+                    raise
 
         status = report_status(
             frozen={"red_verdict": frozen_row[0]} if frozen_row else None,
             verifications=[{"verdict": r[0]} for r in verifications],
             links=[{"updated_at": r[0]} for r in links],
+            failure_proven=failure_proven_at is not None,
         )
         updated_at = newest_timestamp(
-            [trace[1], frozen_row[1] if frozen_row else None]
+            [trace[1], frozen_row[1] if frozen_row else None, failure_proven_at]
             + [r[1] for r in verifications] + [r[0] for r in links])
         await _audit("stepstitch.status_read",
                      _actor_id(admin) if admin_ok else str(reporter), {"trace_id": trace_id})
@@ -1712,8 +1730,10 @@ def create_stepstitch_router(
         All three reads are structural only — fingerprints, verdicts, fix refs — so nothing here
         can surface a trace body. The clustering itself lives in the pure `shapes` module.
         """
+        # app_id comes in the same read, so every shape's apps describe exactly the traces
+        # it was built from (a second read could see a different newest window).
         trace_rows = await fetchall(
-            "SELECT id, fingerprint, created_at FROM stepstitch_traces "
+            "SELECT id, fingerprint, created_at, app_id FROM stepstitch_traces "
             "WHERE fingerprint IS NOT NULL ORDER BY created_at DESC LIMIT ?",
             (limit,),
         )
@@ -1741,11 +1761,14 @@ def create_stepstitch_router(
                            "fingerprint": fp})
 
         traces: List[Dict[str, Any]] = []
+        app_of: Dict[Any, Any] = {}
         for row in trace_rows:
             try:
                 fp = _loads(row[1])
             except Exception:
                 continue
+            if row[3]:
+                app_of[row[0]] = row[3]
             created = row[2]
             traces.append({
                 "trace_id": row[0],
@@ -1755,7 +1778,7 @@ def create_stepstitch_router(
             })
         # Default match weights, same as /similar-fixes — one notion of "similar" everywhere.
         shapes = cluster_shapes(traces, corpus=corpus)
-        await _annotate_apps(shapes, limit)
+        await _annotate_apps(shapes, app_of)
         return shapes
 
     async def _read_app_labels() -> AppLabels:
@@ -1770,25 +1793,13 @@ def create_stepstitch_router(
             logger.debug("stepstitch: app labels unavailable; showing raw ids", exc_info=True)
         return AppLabels()
 
-    async def _annotate_apps(shapes: List[Dict[str, Any]], limit: int) -> None:
-        """Add ``apps`` (id, name, count) to each shape: one grouped read for the whole list,
-        over the same newest-first window the shapes were built from. A store that cannot
-        answer leaves ``apps`` empty."""
+    async def _annotate_apps(shapes: List[Dict[str, Any]], app_of: Dict[Any, Any]) -> None:
+        """Add ``apps`` (id, name, count) to each shape, from the app of each trace the
+        shapes were built from (read with them, in ``_load_shapes``)."""
         for shape in shapes:
             shape["apps"] = []
         if not shapes:
             return
-        try:
-            rows = await fetchall(
-                "SELECT id, app_id FROM stepstitch_traces "
-                "WHERE fingerprint IS NOT NULL ORDER BY created_at DESC LIMIT ?",
-                (limit,)) or []
-        except Exception as exc:
-            if not is_older_schema(exc):
-                raise
-            logger.debug("stepstitch: trace apps unavailable", exc_info=True)
-            return
-        app_of = {row[0]: row[1] for row in rows if row[1]}
         labels = await _read_app_labels()
         for shape in shapes:
             counts: Dict[str, int] = {}
@@ -1885,31 +1896,25 @@ def create_stepstitch_router(
                                         "status": row[4]}
 
     async def _leadership_inputs(app: Optional[str]) -> Any:
-        """The failures behind the leadership figures, read over the WHOLE store (three
-        aggregate reads, whatever ``limit`` the page used), and the oldest stored report.
+        """The failures behind the leadership figures, read over the WHOLE store (five
+        aggregate reads, whatever ``limit`` the page used). Returns three values: the
+        failures, the oldest stored report (``covered_since``) and the count of claimed,
+        unproven failures (None without a links table).
 
         One row per (failure, app): first and latest report, report count, first confirmed
         verification. Failures are keyed by their shape id so the same failure under different
         apps merges; with ``app`` only that app's rows are kept, so every count is that
-        app's own. A store that cannot answer gives no failures and no ``covered_since``."""
+        app's own. Proofs are store-wide: a failure proven on any app's report is proven.
+        A store that cannot answer gives no failures and no ``covered_since``."""
         try:
             traces = await fetchall(
                 "SELECT fingerprint, app_id, MIN(created_at), MAX(created_at), COUNT(*) "
                 "FROM stepstitch_traces WHERE fingerprint IS NOT NULL "
                 "GROUP BY fingerprint, app_id") or []
-            # A proof is read by the verification's OWN stored fingerprint, not through its
-            # trace: retention deletes trace rows and keeps verification rows, so a join would
-            # drop every proof of a purged trace and make a later proof look like the first.
-            proofs = await fetchall(
-                "SELECT fingerprint, MIN(created_at) FROM stepstitch_verifications "
-                "WHERE verdict = ? AND fingerprint IS NOT NULL GROUP BY fingerprint",
-                (VERDICT_CONFIRMED_FIXED,)) or []
-            # Older rows stored no fingerprint: those, and only those, go through the trace.
-            proofs += await fetchall(
-                "SELECT t.fingerprint, MIN(v.created_at) FROM stepstitch_verifications v "
-                "JOIN stepstitch_traces t ON t.id = v.trace_id "
-                "WHERE v.verdict = ? AND v.fingerprint IS NULL AND t.fingerprint IS NOT NULL "
-                "GROUP BY t.fingerprint", (VERDICT_CONFIRMED_FIXED,)) or []
+            # Each failure's first proof, by the one rule the status route and the events
+            # feed also read (proof.first_proofs): by the verification's own stored
+            # fingerprint, which survives a purge of its trace, and through its trace.
+            proven = await first_proofs(fetchall)
             oldest = await fetchall("SELECT MIN(created_at) FROM stepstitch_traces") or []
         except Exception as exc:
             if not is_older_schema(exc):
@@ -1921,12 +1926,7 @@ def create_stepstitch_router(
 
         def _key(fp_text: Any) -> Optional[str]:
             if fp_text not in key_of:
-                try:
-                    canon = canonical_fingerprint(_loads(fp_text))
-                    key_of[fp_text] = (None if all(v is None for v in canon.values())
-                                       else shape_key(canon))
-                except Exception:
-                    key_of[fp_text] = None
+                key_of[fp_text] = failure_key(fp_text)
             return key_of[fp_text]
 
         def _iso(value: Any) -> Any:
@@ -1955,12 +1955,6 @@ def create_stepstitch_router(
         # A proof belongs to the failure, whichever app's trace was verified (as on the
         # board, where the stage is decided per failure): every failure with reports in
         # scope gets its earliest proof.
-        proven: Dict[str, Any] = {}
-        for fp_text, first in proofs:
-            key = _key(fp_text)
-            if key is not None and first is not None and _before(
-                    first := _iso(first), proven.get(key)):
-                proven[key] = first
         for key, first in proven.items():
             if key in failures:
                 failures[key]["first_confirmed_at"] = first
@@ -2208,7 +2202,7 @@ def create_stepstitch_router(
         target_user_id: str,
         admin: Any = Depends(require_destructive),
     ) -> Dict[str, Any]:
-        # Right-to-delete: remove trace bodies AND their diagnostics. The diagnostics are
+        # Right-to-delete: remove trace bodies AND their diagnostics and links. The diagnostics are
         # keyed by trace_id with no foreign key, so without the explicit cascade this
         # endpoint audit-logged a deletion, returned ok, and left the single richest
         # per-trace record in the store — orphaned and unreachable by any code path, which
@@ -2221,6 +2215,10 @@ def create_stepstitch_router(
         except Exception:
             logger.debug("stepstitch: no diagnostics table to purge", exc_info=True)
         await execute("DELETE FROM stepstitch_traces WHERE user_id = ?", (target_user_id,))
+        # Then the links of the deleted traces (and any other link whose trace is gone):
+        # each carries an operator-written label and a URL that no read path reaches once
+        # its trace is deleted.
+        await delete_orphaned_links(execute)
         await _audit("stepstitch.delete_by_user", _actor_id(admin),
                      {"target_user_id": target_user_id})
         return {"status": "ok", "deleted_user_id": target_user_id}

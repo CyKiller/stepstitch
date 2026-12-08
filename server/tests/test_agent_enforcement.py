@@ -59,7 +59,8 @@ class FakeDB:
     async def fetchall(self, query, params=()):
         if "FROM stepstitch_agents" in " ".join(query.split()):
             return [
-                (a["id"], a["name"], a["scope"], a["revoked"], a["created_at"], a["created_by"])
+                (a["id"], a["name"], a["scope"], a["revoked"], a["created_at"], a["created_by"],
+                 a.get("last_used_at"))
                 for a in self.agents.values()
             ]
         return []
