@@ -14,9 +14,11 @@ import logging
 import os
 import re
 import secrets
+import threading
 import time
 import uuid
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, Awaitable, Callable, List, Optional
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
@@ -32,6 +34,7 @@ from stepstitch_service.ingest_limits import IngestGuard, IngestLimits
 from stepstitch_service.profiles import load_profile
 from stepstitch_service.replayability import score_trace
 from stepstitch_service.repro_config import ReproConfig, ReproConfigError, readiness
+from stepstitch_service.router import is_older_schema as _is_older_schema
 from stepstitch_service.scrubber import (
     ScrubPolicy,
     apply_scrub_overrides,
@@ -125,16 +128,16 @@ def _actor_name(admin: Any) -> str:
 # not per request; the TTL keeps "install it, then refresh" working without making a
 # status poll pay for a subprocess.
 _BROWSER_TTL_SECONDS = 60.0
-# (checked_at, result) — `checked` distinguishes "never probed" from "probed, and the
-# answer was genuinely unknown". Without it an unknown result is never cached, so a
-# machine where the probe cannot answer (no npx, sandboxed, parse failure) respawns a
-# 30-second subprocess on EVERY status poll — reintroducing exactly the cost this
-# cache was added to remove.
-_browser_cache: tuple[float, Optional[bool]] = (0.0, None)
-_browser_checked = False
+# {project_dir or "": (checked_at, result)} — a key being present distinguishes "never
+# probed" from "probed, and the answer was genuinely unknown". Without it an unknown result
+# is never cached, so a machine where the probe cannot answer (no npx, sandboxed, parse
+# failure) respawns a 30-second subprocess on EVERY status poll — reintroducing exactly the
+# cost this cache was added to remove. Keyed by folder because the demo's runner folder and
+# the normal working directory are different questions.
+_browser_cache: dict[str, tuple[float, Optional[bool]]] = {}
 
 
-def _browser_present_blocking() -> Optional[bool]:
+def _browser_present_blocking(project_dir: Optional[Path] = None) -> Optional[bool]:
     """Is the browser a reproduction would launch installed here? ``None`` = unknown.
 
     Never raises: a dashboard GET must not 500 because a probe misbehaved. Unknown
@@ -144,29 +147,113 @@ def _browser_present_blocking() -> Optional[bool]:
     try:
         from ..runner import _browser_identity
 
-        return _browser_identity(headless=True).present
+        if project_dir is None:
+            return _browser_identity(headless=True).present
+        return _browser_identity(headless=True, cwd=project_dir).present
     except Exception:
         return None
 
 
-async def _browser_present() -> Optional[bool]:
-    global _browser_cache, _browser_checked
-    checked_at, cached = _browser_cache
-    now = time.monotonic()
-    if _browser_checked and (now - checked_at) < _BROWSER_TTL_SECONDS:
-        return cached
-    present = await asyncio.to_thread(_browser_present_blocking)
-    _browser_cache = (now, present)
-    _browser_checked = True
-    return present
+def _browser_key(project_dir: Optional[Path]) -> str:
+    return str(project_dir) if project_dir is not None else ""
+
+
+# One probe at most per folder at a time. The probe is cold-start slow (npx can take 15 s
+# or more the first time), so a request never waits for it: it reads the cache, and when
+# there is nothing fresh it starts this thread and answers "not checked yet".
+_browser_inflight: dict[str, threading.Thread] = {}
+_browser_lock = threading.Lock()
+# Bumped when something changes the answer (the install). A probe that started before the
+# bump is describing the old world, so it must not write its result.
+_browser_generation: dict[str, int] = {}
+# A probe that failed or could not tell is cached too, but only briefly, so it is retried
+# soon and never reads as "not checked yet" forever.
+_BROWSER_UNKNOWN_TTL_SECONDS = 10.0
+
+
+def _browser_probe_run(key: str, project_dir: Optional[Path], generation: int) -> None:
+    try:
+        if project_dir is None:
+            present = _browser_present_blocking()
+        else:
+            present = _browser_present_blocking(project_dir)
+    except Exception:
+        logger.debug("browser probe failed", exc_info=True)
+        present = None
+    stamp = time.monotonic()
+    if present is None:
+        stamp -= _BROWSER_TTL_SECONDS - _BROWSER_UNKNOWN_TTL_SECONDS
+    with _browser_lock:
+        if _browser_generation.get(key, 0) == generation:
+            _browser_cache[key] = (stamp, present)
+        if _browser_inflight.get(key) is threading.current_thread():
+            _browser_inflight.pop(key, None)
+
+
+def warm_browser_probe(project_dir: Optional[Path] = None) -> None:
+    """Start the probe for this folder in the background, unless one is already running."""
+    key = _browser_key(project_dir)
+    with _browser_lock:
+        if key in _browser_inflight:
+            return
+        thread = threading.Thread(
+            target=_browser_probe_run,
+            args=(key, project_dir, _browser_generation.get(key, 0)),
+            name="stepstitch-browser-probe", daemon=True)
+        _browser_inflight[key] = thread
+    thread.start()
+
+
+def invalidate_browser_probe(project_dir: Optional[Path] = None) -> None:
+    """The browser may have just been installed: forget the answer and any probe in flight."""
+    key = _browser_key(project_dir)
+    with _browser_lock:
+        _browser_generation[key] = _browser_generation.get(key, 0) + 1
+        _browser_cache.pop(key, None)
+        _browser_inflight.pop(key, None)
+
+
+def _browser_lookup(project_dir: Optional[Path] = None) -> tuple[bool, Optional[bool]]:
+    """``(checked, answer)``. Never waits for the probe. ``checked`` is False only when no
+    probe has finished for this folder; ``answer`` None with ``checked`` True means the
+    probe ran and could not tell (or failed).
+
+    A stale answer is still returned while a fresh one is fetched in the background, so
+    the console does not flicker back to "checking" every minute.
+    """
+    key = _browser_key(project_dir)
+    hit = _browser_cache.get(key)
+    ttl = _BROWSER_TTL_SECONDS
+    if hit is None or (time.monotonic() - hit[0]) >= ttl:
+        warm_browser_probe(project_dir)
+    if hit is None:
+        return False, None
+    return True, hit[1]
+
+
+def _browser_present_nowait(project_dir: Optional[Path] = None) -> Optional[bool]:
+    """The cached answer; None for both "not checked yet" and "could not tell"."""
+    return _browser_lookup(project_dir)[1]
+
+
+async def _browser_present(project_dir: Optional[Path] = None) -> Optional[bool]:
+    return _browser_present_nowait(project_dir)
+
+
+def _wait_for_browser_probes(timeout: float = 10.0) -> None:
+    """Test seam: let background probes finish so no thread outlives its test."""
+    with _browser_lock:
+        threads = list(_browser_inflight.values())
+    for thread in threads:
+        thread.join(timeout)
 
 
 def _reset_browser_cache() -> None:
     """Test seam. The cache is a module global, so it would otherwise leak between
     tests in one process and make the second assertion about it meaningless."""
-    global _browser_cache, _browser_checked
-    _browser_cache = (0.0, None)
-    _browser_checked = False
+    _wait_for_browser_probes()
+    with _browser_lock:
+        _browser_cache.clear()
 
 
 def _iso(value: Any) -> Optional[str]:
@@ -313,6 +400,20 @@ def build_app(
     )
 
     app = FastAPI(title="StepStitch ingest API", lifespan=lifespan)
+    # Demo mode (host/demo_mode.enable_demo) sets app.state.demo and mounts its own routes.
+    app.state.require_admin = require_admin
+    app.state.audit = audit
+    app.state.actor_name = _actor_name
+    app.state.execute = execute
+    app.state.fetchall = fetchall
+
+    def _runner_project() -> Optional[Path]:
+        """The demo's own runner folder in demo mode; None (the cwd, as always) otherwise."""
+        if not getattr(app.state, "demo", False):
+            return None
+        from .demo_runner import runner_dir
+
+        return runner_dir()
     app.include_router(router, prefix="/api")
     # The ingest token ships in every customer's page, so anyone can post a report. Bound
     # what that costs — size and rate — before the body is parsed. Never unlimited by
@@ -377,6 +478,73 @@ def build_app(
             headers={"Content-Security-Policy": dashboard_csp(nonce)},
         )
 
+    @app.get("/admin/guide")
+    async def admin_guide(admin: Any = Depends(require_admin)) -> dict:
+        """The console guide's state. ``{"available": false}`` outside the demo."""
+        from .demo_mode import DEMO_APP_ID
+        from .guide import guide_state
+
+        repo_head: Optional[str] = None
+        root = getattr(app.state, "demo_repo_root", None)
+        if getattr(app.state, "demo", False) and root is not None:
+            from .demo_bank.repo import head_sha
+
+            try:
+                repo_head = await asyncio.to_thread(head_sha, Path(root))
+            except Exception:
+                repo_head = None
+        state = await guide_state(
+            fetchone=fetchone, fetchall=fetchall,
+            demo=({"app_id": DEMO_APP_ID} if getattr(app.state, "demo", False) else None),
+            repo_head=repo_head)
+        store_dir = getattr(app.state, "demo_store_dir", None)
+        if state.get("available") and store_dir is not None:
+            # Where proof-policy.json lives, so step 4 can say where to run the check.
+            state["folder"] = os.path.abspath(str(store_dir))
+        return state
+
+    @app.get("/admin/setup")
+    async def admin_setup(admin: Any = Depends(require_admin)) -> dict:
+        """The Setup page's four live-checked steps."""
+        from .setup_state import capture_filter, setup_state
+
+        where, params = capture_filter()
+        newest = await fetchone(
+            "SELECT footsteps, id, app_id FROM stepstitch_traces "
+            f"WHERE {where} ORDER BY created_at DESC LIMIT 1", params)
+        items: Optional[List[dict]] = None
+        footsteps: List[dict] = []
+        if newest:
+            raw = newest[0]
+            footsteps = json.loads(raw) if isinstance(raw, str) else (raw or [])
+            items = readiness(await _read_repro_config(), footsteps,
+                              fallback_base_url=effective_base_url)
+        state = await setup_state(
+            fetchone=fetchone, fetchall=fetchall,
+            readiness_of_newest=items, footsteps_of_newest=footsteps)
+        # Additive: which captured failure the page tests ("Save and test it" freezes it)
+        # and the app it came from (the page title). The exclusion stays here, in one place.
+        state["newest"] = ({"trace_id": str(newest[1]), "app_id": newest[2]}
+                           if newest else None)
+        return state
+
+    @app.get("/admin/setup/ci-workflow")
+    async def admin_setup_ci_workflow(admin: Any = Depends(require_admin)) -> Response:
+        """The CI workflow file, as a download."""
+        from stepstitch_service.github_bridge.workflow import STEPSTITCH_REPRO_WORKFLOW
+
+        return Response(
+            content=STEPSTITCH_REPRO_WORKFLOW,
+            media_type="application/x-yaml; charset=utf-8",
+            headers={"Content-Disposition": 'attachment; filename="stepstitch-repro.yml"'})
+
+    @app.get("/admin/blockers")
+    async def admin_blockers(admin: Any = Depends(require_admin)) -> dict:
+        """Setup blockers in plain words, for the console."""
+        from ..blockers import BLOCKERS
+
+        return {"blockers": BLOCKERS}
+
     @app.get("/admin/status")
     async def admin_status(admin: Any = Depends(require_admin)) -> dict:
         # Operator health strip: cheap counts + the active privacy posture. Admin-gated.
@@ -416,7 +584,7 @@ def build_app(
             # A generated test cannot run without a browser, and that is invisible from
             # the API until something fails. Checked here (cheap, no subprocess) so the
             # setup panel can name it like any other missing prerequisite.
-            "browser_available": await _browser_present(),
+            "browser_available": await _browser_present(_runner_project()),
             # Deny-by-default profiles refuse EVERY semantic selector and route until an
             # operator names static values. That is correct, and silently catastrophic if
             # nobody told the operator — so the strip says it outright.
@@ -574,6 +742,45 @@ def build_app(
         frozen = ({"red_verdict": frozen_row[0], "sha256": frozen_row[1],
                    "frozen_at": _iso(frozen_row[2])} if frozen_row else None)
 
+        # The referee's numbers (migration 0012), for the console's "Run the test 5 times"
+        # guard and its plain-words results. Additive and read defensively: a store that
+        # predates the columns, or a host whose freeze glue leaves them NULL, gives None,
+        # which the console shows as "not run yet", never as done.
+        referee = None
+        try:
+            ref_row = await fetchone(
+                "SELECT red_runs, red_failures, held_out_red_verdict "
+                "FROM stepstitch_frozen_repros WHERE trace_id = ?", (trace_id,))
+        except Exception as exc:
+            # Only a store without the 0012 columns reads as "not run yet". Any other
+            # failure would silently re-offer "Run the test 5 times" on a red trace.
+            if not _is_older_schema(exc):
+                raise
+            ref_row = None
+        if (ref_row and isinstance(ref_row[0], int) and isinstance(ref_row[1], int)
+                and not isinstance(ref_row[0], bool)):
+            referee = {"red_runs": ref_row[0], "red_failures": ref_row[1],
+                       "held_out_check": ("armed" if ref_row[2] == "reproduced"
+                                          else "not_applicable"),
+                       # Additive: rows frozen before a dead app stopped counting as red
+                       # can store 5/5 for a page that never opened. The console wants the
+                       # frozen verdict too before it calls a red unanimous.
+                       "red_verdict": frozen["red_verdict"] if frozen else None}
+        latest_fix = None
+        try:
+            fix_row = await fetchone(
+                "SELECT fixed_commit, runs, runs_passed, held_out_result, created_at "
+                "FROM stepstitch_verifications WHERE trace_id = ? AND verdict = ? "
+                "ORDER BY created_at DESC LIMIT 1", (trace_id, "confirmed_fixed"))
+        except Exception as exc:
+            if not _is_older_schema(exc):
+                raise
+            fix_row = None
+        if fix_row:
+            latest_fix = {"verdict": "confirmed_fixed", "fixed_commit": fix_row[0],
+                          "runs": fix_row[1], "runs_passed": fix_row[2],
+                          "held_out_result": fix_row[3], "created_at": _iso(fix_row[4])}
+
         verif_rows = await fetchall(
             "SELECT pre_passed, post_passed, verdict, evidence_grade, created_at "
             "FROM stepstitch_verifications WHERE trace_id = ? "
@@ -587,12 +794,23 @@ def build_app(
         await audit("stepstitch.execution_state", _actor_name(admin),
                     {"trace_id": trace_id})
         scrub = meta.get("_scrub") if isinstance(meta, dict) else None
+        summary = execution_summary(items, frozen=frozen, verifications=verifications)
+        # Additive: each blocker in plain words, from the one table (blockers.py), so the
+        # console says exactly what the Setup page, the agent packet and the CLI say.
+        from ..blockers import explain
+
+        for blocker in summary.get("blockers") or []:
+            words = explain(blocker, footsteps)
+            blocker["explained"] = {k: words[k] for k in ("sentence", "missing", "names",
+                                                          "field")}
         return {
             "status": "ok",
             "trace_id": trace_id,
-            **execution_summary(items, frozen=frozen, verifications=verifications),
+            **summary,
             "readiness": items,
             "verifications": verifications,
+            "referee": referee,
+            "latest_fix": latest_fix,
             # The evidence panel: the honest per-trace stamps, in one read.
             "profile": profile,
             "schema_status": (scrub or {}).get("schema_status"),
@@ -635,6 +853,7 @@ def build_app(
                     run_reproduction,
                     session_id=trace_id, script=script, base_url=app_url,
                     readiness=items, runs=req.runs, timeout_seconds=req.timeout_seconds,
+                    project_dir=_runner_project(),
                 )
             except (RunnerError, EnvelopeMismatch) as exc:
                 # A refusal is an answer, not a server fault: say what and why.
@@ -712,6 +931,7 @@ def build_app(
                     run_reproduction,
                     session_id=trace_id, script=script, base_url=app_url,
                     readiness=items, runs=runs, timeout_seconds=req.timeout_seconds,
+                    project_dir=_runner_project(),
                     # The red run is where the failure is actually present, so it is the
                     # run worth inspecting deeply — a green run has nothing to diagnose.
                     diagnostics=True,
@@ -755,6 +975,7 @@ def build_app(
                         run_reproduction,
                         session_id=trace_id, script=held_script, base_url=app_url,
                         readiness=items, runs=runs, timeout_seconds=req.timeout_seconds,
+                        project_dir=_runner_project(),
                     )
                     held_verdict = held.verdict
                 except (RunnerError, EnvelopeMismatch):
@@ -882,6 +1103,7 @@ def build_app(
                     expected_envelope_record=frozen_envelope_record,
                     readiness=readiness(cfg, [], fallback_base_url=effective_base_url),
                     runs=runs, timeout_seconds=req.timeout_seconds,
+                    project_dir=_runner_project(),
                 )
             except (RunnerError, EnvelopeMismatch) as exc:
                 return {"status": "refused", "detail": refusal_detail(exc)}
@@ -904,6 +1126,7 @@ def build_app(
                         expected_envelope_record=frozen_envelope_record,
                         readiness=readiness(cfg, [], fallback_base_url=effective_base_url),
                         runs=runs, timeout_seconds=req.timeout_seconds,
+                        project_dir=_runner_project(),
                     )
                 except (RunnerError, EnvelopeMismatch) as exc:
                     return {"status": "refused", "detail": refusal_detail(exc)}

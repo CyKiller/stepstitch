@@ -269,3 +269,79 @@ def test_admin_status_warns_when_a_strict_profile_has_no_allowlists():
     assert saved.status_code == 200
     body = _get(client, "/admin/status").json()
     assert body["strict_allowlists_configured"] is True
+
+
+class RefereeDB(FakeDB):
+    """FakeDB plus the referee columns (migration 0012) the console reads."""
+
+    def __init__(self, *, referee=None, fix=None, **kw):
+        super().__init__(**kw)
+        self.referee = referee
+        self.fix = fix
+
+    async def fetchone(self, query, params=()):
+        s = " ".join(query.split())
+        if "red_runs, red_failures" in s and "stepstitch_frozen_repros" in s:
+            return self.referee
+        if "FROM stepstitch_verifications" in s and "fixed_commit" in s:
+            return self.fix
+        return await super().fetchone(query, params)
+
+
+def test_execution_carries_the_referee_baseline_for_the_console():
+    # The console hides "Run the test 5 times" once red_runs == red_failures >= 5, so it
+    # needs those numbers. Additive fields on an existing admin read.
+    db = RefereeDB(frozen={"red_verdict": "reproduced"},
+                   referee=(5, 5, "reproduced"),
+                   fix=("b" * 40, 5, 5, "passed", "2026-08-04T00:00:00Z"))
+    body = _get(_client(db, base_url="https://staging.example.test"),
+                "/admin/session/trc-1/execution").json()
+    assert body["referee"] == {"red_runs": 5, "red_failures": 5, "held_out_check": "armed",
+                               "red_verdict": "reproduced"}
+    assert body["latest_fix"]["fixed_commit"] == "b" * 40
+    assert body["latest_fix"]["runs"] == 5 and body["latest_fix"]["runs_passed"] == 5
+    assert body["latest_fix"]["held_out_result"] == "passed"
+
+
+def test_null_referee_columns_read_as_not_run_never_as_done():
+    # A downstream host whose freeze glue predates 0012 writes NULL here. That is "not
+    # run by the referee yet", so the console must get no numbers to call done.
+    db = RefereeDB(frozen={"red_verdict": "reproduced"}, referee=(None, None, None))
+    body = _get(_client(db, base_url="https://staging.example.test"),
+                "/admin/session/trc-1/execution").json()
+    assert body["referee"] is None
+    assert body["latest_fix"] is None
+
+
+class FailingRefereeDB(FakeDB):
+    """The referee read fails with a given error; every other read behaves."""
+
+    def __init__(self, error, **kw):
+        super().__init__(**kw)
+        self.error = error
+
+    async def fetchone(self, query, params=()):
+        if "red_runs, red_failures" in " ".join(query.split()):
+            raise self.error
+        return await super().fetchone(query, params)
+
+
+def test_a_store_without_the_referee_columns_reads_as_not_run():
+    # SQLite before migration 0012: the column is missing, which is "not run yet".
+    import sqlite3
+    db = FailingRefereeDB(sqlite3.OperationalError("no such column: red_runs"),
+                          frozen={"red_verdict": "reproduced"})
+    body = _get(_client(db, base_url="https://staging.example.test"),
+                "/admin/session/trc-1/execution").json()
+    assert body["referee"] is None
+
+
+def test_any_other_referee_read_error_surfaces_instead_of_reoffering_the_freeze():
+    # A broken read must not turn into "not run yet": that would re-offer "Run the test 5
+    # times" on a trace that already has a unanimous red baseline.
+    import pytest
+    db = FailingRefereeDB(RuntimeError("connection reset"),
+                          frozen={"red_verdict": "reproduced"})
+    with pytest.raises(RuntimeError, match="connection reset"):
+        _get(_client(db, base_url="https://staging.example.test"),
+             "/admin/session/trc-1/execution")

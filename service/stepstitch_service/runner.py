@@ -32,8 +32,9 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlsplit
 
+from .blockers import unreachable_sentence
 from .diagnostics import (
     Diagnostics,
     ExecutionEnvelope,
@@ -145,7 +146,7 @@ _BROWSER_ENTRY = re.compile(
     r"\(playwright\s+(?P<name>chromium(?:-headless-shell)?)\s+v(?P<rev>\d+)\)\s*$")
 
 
-def _browser_identity(headless: bool = True) -> BrowserIdentity:
+def _browser_identity(headless: bool = True, cwd: Optional[Path] = None) -> BrowserIdentity:
     """The browser identity that goes in the envelope, asked of Playwright itself.
 
     This used to run ``playwright --version``, which reports the **npm package** version
@@ -167,7 +168,8 @@ def _browser_identity(headless: bool = True) -> BrowserIdentity:
     try:
         proc = subprocess.run(
             npx_argv("--no-install", "playwright", "install", "chromium", "--dry-run"),
-            capture_output=True, text=True, timeout=30)
+            capture_output=True, text=True, timeout=30,
+            cwd=str(cwd) if cwd is not None else None)
     except (OSError, subprocess.SubprocessError):
         return BrowserIdentity()
     if proc.returncode != 0:
@@ -193,6 +195,17 @@ def _browser_identity(headless: bool = True) -> BrowserIdentity:
     except OSError:
         present = None
     return BrowserIdentity(build=build[:60], install_location=location, present=present)
+
+
+def browser_readiness_item(identity: BrowserIdentity) -> Dict[str, Any]:
+    """The readiness item for a browser that is known to be absent."""
+    return {
+        "id": "browser", "ready": False, "blocking": True,
+        "title": "Playwright browser",
+        "detail": (f"{identity.build} is not installed"
+                   f" (expected at {identity.install_location})."
+                   " Run: npx playwright install chromium"),
+    }
 
 
 def _collect_diagnostics(artifacts_dir: Path) -> Optional["Diagnostics"]:
@@ -384,10 +397,16 @@ class ReproductionResult:
 
 def referee_counts(result: "ReproductionResult") -> Dict[str, Any]:
     """How many runs a result is made of, how many failed and passed, and whether they
-    all agreed across at least :data:`REFEREE_RUNS` runs (fewer is never unanimous)."""
+    all agreed across at least :data:`REFEREE_RUNS` runs (fewer is never unanimous).
+    A run that never ran (``errored``: a dead toolchain, an unreachable app) or that hit the
+    time limit (``timed_out``: no evidence either way) is neither a failure nor a pass.
+    Counting it as a failure is how "failed 5 of 5, unanimous" got
+    stored for an app that was never opened. It still counts toward ``runs``, so it can
+    never make the result unanimous."""
     runs = len(result.runs)
-    failed = sum(1 for attempt in result.runs if not attempt.passed)
-    passed = runs - failed
+    failed = sum(1 for attempt in result.runs
+                 if not attempt.passed and not attempt.errored and not attempt.timed_out)
+    passed = sum(1 for attempt in result.runs if attempt.passed)
     return {"runs": runs, "failed": failed, "passed": passed,
             "unanimous": runs >= REFEREE_RUNS and (failed == runs or passed == runs)}
 
@@ -447,7 +466,97 @@ _NEVER_RAN_MARKERS = (
 )
 
 
-def classify_run(exit_code: Optional[int], output: str) -> tuple[bool, bool, str]:
+# The app itself could not be reached. Chromium names the failure on the navigation
+# (`page.goto: net::ERR_CONNECTION_REFUSED at ...`) and Node names it on a raw socket
+# (`connect ECONNREFUSED 127.0.0.1:3000`). The run prints a "1 failed" summary too, so
+# without these a dead app was recorded as a reproduced bug: a red baseline for a page that
+# was never opened. The markers are scoped, not substrings of the whole transcript: a
+# `net::ERR_*` counts only on a `page.goto:` line, and only when that is the script's FIRST
+# navigation (see `_failing_line`); a refused raw socket counts only when it names the app's
+# own host and port. An app that answered the first page and then dropped the
+# connection crashed, and that is a real failure. An app that answers with HTTP 500 is
+# running, and stays a real failure too: it is the bug the demo reproduces.
+_APP_UNREACHABLE_NET_ERRORS = (
+    "net::ERR_CONNECTION_REFUSED",
+    "net::ERR_NAME_NOT_RESOLVED",
+    "net::ERR_CONNECTION_RESET",
+    "net::ERR_ADDRESS_UNREACHABLE",
+    "net::ERR_CONNECTION_TIMED_OUT",
+)
+# Node's raw-socket refusal names the address it tried. It counts only when that is the
+# app's own address: an app whose backend refuses it (a database, a cache) is running.
+_APP_UNREACHABLE_SOCKET = re.compile(r"connect ECONNREFUSED (\S+):(\d+)\b")
+# The first navigation timing out is the app not answering at all (a firewalled or
+# blackholed address prints no net::ERR_*). Scoped like the net errors: first goto only.
+_GOTO_TIMEOUT = re.compile(r"page\.goto: Timeout \d+ms exceeded")
+_SPEC_LINE = re.compile(r"repro\.spec\.ts:(\d+):\d+")
+_LOOPBACK = {"localhost", "127.0.0.1", "::1"}
+
+
+def first_goto_line(script: str) -> Optional[int]:
+    """The 1-based line of the script's first ``page.goto(``, or None if it has none."""
+    for number, line in enumerate((script or "").splitlines(), start=1):
+        if "page.goto(" in line:
+            return number
+    return None
+
+
+def _failing_line(lines: Sequence[str], index: int) -> Optional[int]:
+    """The spec line Playwright blames for the error printed at ``lines[index]``, read from
+    the stack frame (`repro.spec.ts:LINE:COL`) that follows it. None when not printed."""
+    for line in lines[index:index + 25]:
+        found = _SPEC_LINE.search(line)
+        if found:
+            return int(found.group(1))
+    return None
+
+
+def _base_address(base_url: str) -> Optional[tuple]:
+    """(host, port) of the app's address, or None when there is none to compare with."""
+    try:
+        parsed = urlsplit(base_url or "")
+        host = (parsed.hostname or "").lower()
+        port = parsed.port or {"http": 80, "https": 443}.get(parsed.scheme)
+    except ValueError:
+        return None
+    return (host, port) if host and port else None
+
+
+def _refused_the_app(text: str, base_url: str) -> bool:
+    want = _base_address(base_url)
+    if want is None:
+        return False
+    for found in _APP_UNREACHABLE_SOCKET.finditer(text):
+        host = found.group(1).strip("[]").lower()
+        if int(found.group(2)) != want[1]:
+            continue
+        # "localhost" resolves to a loopback address, so any loopback refusal is the app's.
+        if host == want[0] or (host in _LOOPBACK and want[0] in _LOOPBACK):
+            return True
+    return False
+
+
+def _app_unreachable(text: str, first_goto: Optional[int], base_url: str = "") -> bool:
+    if _refused_the_app(text, base_url):
+        return True
+    lines = text.splitlines()
+    for index, line in enumerate(lines):
+        if "page.goto:" not in line:
+            continue
+        if not (any(m in line for m in _APP_UNREACHABLE_NET_ERRORS)
+                or _GOTO_TIMEOUT.search(line)):
+            continue
+        blamed = _failing_line(lines, index)
+        # When the transcript does not say which navigation failed (or the script is not
+        # known), a `page.goto:` connection failure is read as unreachable.
+        if first_goto is None or blamed is None or blamed == first_goto:
+            return True
+    return False
+
+
+def classify_run(exit_code: Optional[int], output: str,
+                 base_url: str = "",
+                 first_goto: Optional[int] = None) -> tuple[bool, bool, str]:
     """Return ``(passed, errored, error_detail)`` for one execution.
 
     Evidence that a test actually ran is required before an exit code is read as a
@@ -462,6 +571,8 @@ def classify_run(exit_code: Optional[int], output: str) -> tuple[bool, bool, str
             line = next((ln.strip() for ln in text.splitlines()
                          if marker in ln), marker)
             return False, True, line[:200]
+    if _app_unreachable(text, first_goto, base_url):
+        return False, True, unreachable_sentence(base_url)
     ran = re.search(r"\b\d+\s+(passed|failed|flaky|did not run|skipped)\b", text)
     if not ran:
         first = next((ln.strip() for ln in text.splitlines() if ln.strip()), "")
@@ -593,8 +704,15 @@ def run_reproduction(
     # then leak (check_envelope used to fire after mkdtemp and outside the try/finally), and
     # nothing is spawned on a machine that cannot spawn it.
     spec = _config_spec(base_url, timeout * 1000, screenshots, diagnostics=diagnostics)
-    probe = browser_probe or _browser_identity
-    identity = probe(headless=bool(spec["use"].get("headless", True)))
+    headless = bool(spec["use"].get("headless", True))
+    # The default probe looks in the project dir the run will use (the demo's own runner
+    # folder has its own Playwright); an injected probe is called exactly as before.
+    if browser_probe is not None:
+        identity = browser_probe(headless=headless)
+    elif project_dir is not None:
+        identity = _browser_identity(headless=headless, cwd=Path(project_dir).absolute())
+    else:
+        identity = _browser_identity(headless=headless)
 
     # The observers are stripped from what gets hashed, for the reason argued at length in
     # ExecutionEnvelope.hashed_payload: red traces, green does not, and hashing that
@@ -623,13 +741,7 @@ def run_reproduction(
     # that function is pure, and a dashboard GET must not shell out.
     readiness = list(readiness)
     if identity.present is False:
-        readiness.append({
-            "id": "browser", "ready": False, "blocking": True,
-            "title": "Playwright browser",
-            "detail": (f"{identity.build} is not installed"
-                       f" (expected at {identity.install_location})."
-                       " Run: npx playwright install chromium"),
-        })
+        readiness.append(browser_readiness_item(identity))
 
     blockers = [item for item in readiness
                 if not item.get("ready") and item.get("blocking", True)]
@@ -709,7 +821,8 @@ def run_reproduction(
             if timed_out:
                 passed, errored, error_detail = False, False, ""
             else:
-                passed, errored, error_detail = classify_run(exit_code, output)
+                passed, errored, error_detail = classify_run(
+                    exit_code, output, base_url, first_goto_line(script))
             attempts.append(RunAttempt(
                 index=index,
                 exit_code=exit_code,

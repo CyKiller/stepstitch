@@ -127,3 +127,13 @@ def test_a_run_that_could_not_launch_is_unable_to_verify():
     assert verdict.verdict == UNABLE_TO_VERIFY
     assert "this machine cannot run the reproduction" in verdict.detail
     assert "npx playwright install chromium" in verdict.detail
+
+
+def test_a_dead_app_after_the_change_is_unable_to_verify_not_still_failing():
+    after = _after(INCONCLUSIVE, transcript="net::ERR_CONNECTION_REFUSED", passed=False)
+    after.runs[0].errored = True
+    after.detail = ("Couldn't reach the app at http://127.0.0.1:3000. "
+                    "Start it, then run the test again.")
+    v = derive_fix_verdict(red_verdict=REPRODUCED, red_signature=RED_SIG, after=after)
+    assert v.verdict == UNABLE_TO_VERIFY
+    assert "Couldn't reach the app" in v.detail

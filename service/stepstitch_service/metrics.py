@@ -11,6 +11,7 @@ plain dicts, so every figure on screen is covered by a test instead of by eyebal
 from __future__ import annotations
 
 from collections import Counter
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Iterable, List, Optional, Sequence
 
 FIXED = "fixed"
@@ -121,8 +122,166 @@ def summary(
         "total": len(shapes),
     }
 
+# ---- "Needs you" -------------------------------------------------------------------------
+# The overview groups every open failure by the next thing a person has to do. The router
+# annotates each shape (additive keys, see ``list_shapes``) with what this module needs:
+#
+#   frozen              a reproduction was frozen for one of the shape's traces
+#   red_runs            how many times the freeze ran the test (NULL on hosts that never write it)
+#   red_failures        how many of those runs failed (NULL likewise)
+#   red_verdict         what the freeze observed: "reproduced" when the failure was present
+#   held_out_failed     a verification's hidden (held-out) check failed
+#   readiness_blocking  the compiled test has a setting it cannot run without
+#   confirmed_at        when the shape's newest confirmed fix was recorded
+#
+# Any of them may be missing; a missing key reads as "not known", which never promotes a shape.
+
+GROUP_PROOF_FAILED = "proof_failed"
+GROUP_READY_FOR_FIX = "ready_for_fix"
+GROUP_NEEDS_SETTING = "needs_setting"
+GROUP_WAITING_FIRST_RUN = "waiting_first_run"
+GROUP_ORDER = (GROUP_PROOF_FAILED, GROUP_READY_FOR_FIX, GROUP_NEEDS_SETTING,
+               GROUP_WAITING_FIRST_RUN)
+
+# The machine key on each item. The console maps it to the same next action the failure page
+# shows as its primary one; StepStitch itself dispatches nothing.
+ACTION_REVIEW_FIX = "review_fix"          # a fix was attempted and failed its proof: look at it
+ACTION_COPY_FOR_AGENT = "copy_for_agent"  # reproduction is proven: copy what an agent may see
+ACTION_ADD_SETTING = "add_setting"        # one setting blocks the test: add it inline
+ACTION_RUN_TEST = "run_test"              # nothing has run yet: run the test
+GROUP_ACTION = {
+    GROUP_PROOF_FAILED: ACTION_REVIEW_FIX,
+    GROUP_READY_FOR_FIX: ACTION_COPY_FOR_AGENT,
+    GROUP_NEEDS_SETTING: ACTION_ADD_SETTING,
+    GROUP_WAITING_FIRST_RUN: ACTION_RUN_TEST,
+}
+
+# A frozen reproduction is ready for an agent only when it failed on every one of at least this
+# many runs. Mirrors ``host.guide.MIN_RED_RUNS``; that module is host code, so it is not imported.
+MIN_UNANIMOUS_RED_RUNS = 5
+
+# Verdicts that mean "a fix was tried and its proof did not hold". ``held_out_failed`` is the
+# hidden check's own verdict; ``tests_modified`` is the CI referee catching a fix that touched
+# the tests that judge it; ``not_fixed`` is a fix that was tried while the test still failed,
+# the plainest failed fix of all. ``repro_mismatch`` (CI ran another spec) and
+# ``unverified_template`` (an old workflow) say nothing about the fix either way, so they are
+# deliberately not here. Ordered, so a row names the most telling one.
+PROOF_FAILED_ORDER = ("held_out_failed", "tests_modified", "not_fixed")
+PROOF_FAILED_VERDICTS = frozenset(PROOF_FAILED_ORDER)
+
+PROVEN_WINDOW = timedelta(days=7)
+
+
+def _is_int(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _proof_failed(shape: Dict[str, Any]) -> bool:
+    return _proof_reason(shape) is not None
+
+
+def _proof_reason(shape: Dict[str, Any]) -> Optional[str]:
+    """Why the fix's proof did not hold, as the verdict that says so, or None."""
+    if shape.get("held_out_failed"):
+        return "held_out_failed"
+    verdicts = set(shape.get("verdicts") or ())
+    return next((v for v in PROOF_FAILED_ORDER if v in verdicts), None)
+
+
+def _unanimous_red(shape: Dict[str, Any]) -> bool:
+    """Frozen, and red on every one of at least five runs. NULL is not a number: a host that
+    does not write the referee columns never makes a shape look ready for an agent."""
+    runs: Any = shape.get("red_runs")
+    failures: Any = shape.get("red_failures")
+    if not (shape.get("frozen") and _is_int(runs) and _is_int(failures)):
+        return False
+    return bool(runs >= MIN_UNANIMOUS_RED_RUNS and runs == failures
+                and shape.get("red_verdict") == "reproduced")
+
+
+def _group_of(shape: Dict[str, Any]) -> str:
+    if _proof_failed(shape):
+        return GROUP_PROOF_FAILED
+    if _unanimous_red(shape):
+        return GROUP_READY_FOR_FIX
+    if not shape.get("frozen") and shape.get("readiness_blocking"):
+        return GROUP_NEEDS_SETTING
+    return GROUP_WAITING_FIRST_RUN
+
+
+def needs_you(shapes: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Open failures grouped by their next action, in the fixed order of ``GROUP_ORDER``.
+
+    Fixed shapes are not here. Groups with nothing in them are dropped. Within a group the
+    shapes keep the order they came in (most recently active first, from the router).
+    Each item is ``{shape_id, title, people, last_seen, action}`` plus the facts behind its
+    one-line reason, so a client never reads each row's execution to explain it:
+    ``stage``, ``red_runs``/``red_failures`` (None when not measured), ``held_out_check``
+    (``armed``, ``not_applicable`` or None), ``proof`` (the verdict that sank a fix, or None)
+    and ``blocker`` (``{sentence, field, names}`` for the first missing setting, or None).
+    """
+    buckets: Dict[str, List[Dict[str, Any]]] = {g: [] for g in GROUP_ORDER}
+    for shape in open_shapes(shapes):
+        group = _group_of(shape)
+        buckets[group].append({
+            "shape_id": shape.get("shape_id"),
+            "title": shape.get("plain_summary") or str(shape.get("shape_id") or ""),
+            "people": int(shape.get("occurrences") or 0),
+            "last_seen": shape.get("last_seen"),
+            "action": GROUP_ACTION[group],
+            "stage": shape.get("stage"),
+            "route": (shape.get("fingerprint") or {}).get("route"),
+            "red_runs": shape.get("red_runs") if _is_int(shape.get("red_runs")) else None,
+            "red_failures": (shape.get("red_failures")
+                             if _is_int(shape.get("red_failures")) else None),
+            "red_verdict": shape.get("red_verdict"),
+            "held_out_check": shape.get("held_out_check"),
+            "proof": _proof_reason(shape),
+            "blocker": shape.get("blocker") if isinstance(shape.get("blocker"), dict) else None,
+        })
+    return [{"group": g, "items": buckets[g]} for g in GROUP_ORDER if buckets[g]]
+
+
+def _as_utc(value: Any) -> Optional[datetime]:
+    """An ISO string or datetime as an aware UTC datetime; a naive one is taken as UTC."""
+    if isinstance(value, datetime):
+        parsed = value
+    else:
+        try:
+            parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        except ValueError:
+            return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+
+
+def headline(shapes: Sequence[Dict[str, Any]], *, now: datetime) -> Dict[str, int]:
+    """The three numbers on the overview's header line.
+
+    ``need_you``    open failures waiting on a person (every item in :func:`needs_you`)
+    ``proven_7d``   shapes whose fix was confirmed in the 7 days up to ``now`` (inclusive)
+    ``people_open`` people affected by open failures
+
+    ``now`` is passed in, never read here, so the router's injectable clock decides it.
+    """
+    upto = _as_utc(now) or datetime.now(timezone.utc)
+    since = upto - PROVEN_WINDOW
+    proven = 0
+    for shape in shapes:
+        if shape.get("stage") != FIXED:
+            continue
+        when = _as_utc(shape.get("confirmed_at")) if shape.get("confirmed_at") else None
+        if when is not None and since <= when <= upto:
+            proven += 1
+    opened = open_shapes(shapes)
+    return {
+        "need_you": sum(len(g["items"]) for g in needs_you(shapes)),
+        "proven_7d": proven,
+        "people_open": people_affected(opened),
+    }
+
 
 __all__ = [
     "open_shapes", "people_affected", "repeat_rate", "daily_series", "people_series",
-    "stage_breakdown", "worst_hit_pages", "summary",
+    "stage_breakdown", "worst_hit_pages", "summary", "needs_you", "headline",
+    "GROUP_ORDER", "GROUP_ACTION",
 ]

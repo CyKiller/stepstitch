@@ -3,8 +3,34 @@
 The fastest path from `npm install` to a compiled Playwright reproduction. Everything
 here is self-hosted and Apache-2.0 — no account, no SaaS, no credentials.
 
-> Prefer to watch first? The [red-to-green demo](https://stepstitch.vercel.app/demo) runs
-> the whole loop end-to-end in the browser.
+## Start here: the guided demo
+
+```bash
+npx stepstitch start --demo
+```
+
+This needs Node 20+, git and uv. `npx stepstitch` runs the engine through uv; if uv is not
+installed, the launcher stops and prints the one command that installs it, or add
+`--install-uv` and it installs uv for you (it downloads uv from astral.sh).
+
+It opens the console on a separate demo store in `.stepstitch/demo/`, so your real local
+store is untouched. Everything the demo writes stays in that folder, and a `.gitignore`
+there keeps it out of your commits. It serves a small demo bank app with one planted bug on
+its own loopback port (8322 by default). A guide in the console walks the loop: run the
+test 5 times (it fails 5 of 5), apply the fix (a real git commit in the demo repository),
+verify it (5 of 5 pass, and the hidden check passes), then download the signed proof and
+check it offline. Run this in the folder where `fixproof.json` was saved. The guide shows
+the command with the full path of the demo folder filled in:
+
+```bash
+npx stepstitch proof verify fixproof.json --policy "<demo folder>/proof-policy.json"
+```
+
+The first run may ask to install the test browser, about 150 MB, once. There are no
+fallbacks: without git it stops with a plain message.
+
+Prefer to watch first? The [red-to-green demo](https://stepstitch.vercel.app/demo) runs
+the whole loop end-to-end in the browser.
 
 ## The guided path
 
@@ -16,6 +42,12 @@ one sample report so you can see a trace in the console immediately:
 ```bash
 npx stepstitch init
 ```
+
+The console's **Setup** page shows the same path as four live steps and marks each one done
+once the host can see it is true (the agent step is done when a connected agent has read
+evidence): capture with `npx stepstitch init` and an ingest token on Local, test
+against your app, verify fixes in CI (it offers a downloadable `stepstitch-repro.yml` and a
+CI token that can only report results), and connect your coding agent.
 
 It never overwrites a file you have edited, never writes a credential into a file, and
 `npx stepstitch init --uninstall` removes exactly what it created. The manual steps

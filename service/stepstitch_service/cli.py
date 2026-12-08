@@ -853,7 +853,11 @@ def build_parser() -> argparse.ArgumentParser:
     start.add_argument("--port", type=int, default=None,
                        help="dashboard/API port (default 8321)")
     start.add_argument("--db", default=None,
-                       help="path for the local store (default .stepstitch/local.db)")
+                       help="path for the local store (default .stepstitch/local.db). "
+                            "Not allowed with --demo")
+    start.add_argument("--demo", action="store_true",
+                       help="use a separate demo store (.stepstitch/demo/demo.db) so your "
+                            "real local store is untouched; cannot be combined with --db")
     start.add_argument("--no-browser", action="store_true",
                        help="do not open the dashboard in a browser")
     start.add_argument("--connect", metavar="AGENT", default=None,
@@ -937,8 +941,6 @@ def _proof_export(args: Any, transport: Optional[Transport] = None) -> int:
 def _proof_keygen(args: Any) -> int:
     """Generate the host signing key. The seed is written, never printed: what the
     terminal (and its scrollback, and CI logs) sees is only the public half."""
-    import secrets as _secrets
-
     # Lazy import (module top stays stdlib-only-importable — it is stdlib, but the
     # doctor rule is "the top imports nothing that could be broken").
     from stepstitch_service import _ed25519
@@ -948,9 +950,7 @@ def _proof_keygen(args: Any) -> int:
         print(f"refusing to overwrite {out} — an existing signing key may already be "
               "trusted by a policy. Move it aside first if you really mean to rotate.")
         return 2
-    seed = _secrets.token_bytes(32)
-    out.touch(mode=0o600)
-    out.write_text(seed.hex() + "\n", encoding="utf-8")
+    seed = _ed25519.write_new_seed(out)
     public = "ed25519:" + _ed25519.public_key(seed).hex()
     print(f"wrote private signing seed to {out} (mode 0600) — never commit or share it")
     print(f"public key: {public}")
@@ -1228,7 +1228,9 @@ def run_init(
                 {"timestamp": "t", "type": "exception", "route": "/", "label": "[masked]",
                  "metadata": {"error_type": "TypeError"}},
             ],
-            "metadata": {},
+            # Marks it as init's own wiring check, so the console's Setup page never counts
+            # it as a report from the app (host/setup_state.py:INIT_SAMPLE_BUILD).
+            "metadata": {"sdk_build": "stepstitch-init-sample"},
         }
         status, payload = http(
             f"{base}/api/stepstitch/v1/session", "POST",
@@ -1289,6 +1291,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             db=args.db,
             open_browser=not args.no_browser,
             connect=args.connect,
+            demo=args.demo,
         )
     if args.command == "policy":
         return _policy_command(args, parser)
