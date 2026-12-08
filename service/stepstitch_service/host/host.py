@@ -26,6 +26,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Res
 from pydantic import BaseModel, field_validator
 
 from stepstitch_service import create_stepstitch_router, generate_playwright_test
+from stepstitch_service.app_labels import AppLabels
 from stepstitch_service.compiler import DEFAULT_BASE_URL
 from stepstitch_service.diagnostics import SOURCE_LOCAL_REPRODUCTION, EnvelopeMismatch
 from stepstitch_service.egress import REDACT, SCAN, UNTRUSTED_CONTENT_NOTICE, guard_outbound
@@ -43,7 +44,9 @@ from stepstitch_service.scrubber import (
 )
 
 from .agents import (
+    LAST_USED_EVERY,
     list_agents,
+    record_agent_use,
     register_agent,
     resolve_agent,
     revoke_agent,
@@ -52,6 +55,7 @@ from .agents import (
 from .auth import _bearer
 from .demo import dashboard_csp, render_dashboard
 from .metrics import Metrics
+from .posture import posture as build_posture
 
 _SERVICE_PREFIX = "/api/stepstitch/v1"
 # Signed artifacts: editing one breaks its signature, so the egress guard reports on them
@@ -102,6 +106,12 @@ class ReproduceRequest(BaseModel):
         if not re.fullmatch(r"[0-9a-f]{40}", v):
             raise ValueError("commit must be a full 40-hex git commit id")
         return v
+
+
+class AppLabelsBody(BaseModel):
+    """App names, keyed by app id. Validated by ``AppLabels.from_dict``."""
+
+    apps: dict = {}
 
 
 class ReproConfigBody(BaseModel):
@@ -292,11 +302,18 @@ def build_app(
     base_url: Optional[str] = None,
     local_mode: bool = False,
     ingest_limits: Optional[IngestLimits] = None,
+    purge_interval_hours: Optional[float] = None,
+    clock: Optional[Callable[[], datetime]] = None,
 ) -> FastAPI:
     """Build the ingest API. ``draft_adapters`` are the injected (Apache-2.0) adapters;
     ``record_writers`` enable the optional governed direct-write; ``audit`` is the audit
-    sink (defaults to logging — a deployment should pass a durable store)."""
+    sink (defaults to logging — a deployment should pass a durable store). ``clock`` is
+    the router's "now" (the overview windows and the events feed's settle wait); it
+    defaults to the real clock."""
 
+    # Whether the caller gave a durable audit sink. Without one the default below only logs,
+    # so the audit table never receives scrub refusals and the posture must not count them.
+    audit_is_durable = audit is not None
     if audit is None:
         async def audit(action: str, actor: str, detail: dict) -> None:
             # Default: audit to logs. PRODUCTION: pass a durable sink (server/audit.py)
@@ -397,6 +414,7 @@ def build_app(
         draft_adapters=draft_adapters,
         record_writers=record_writers,
         github_bridge=github_bridge,
+        clock=clock,
     )
 
     app = FastAPI(title="StepStitch ingest API", lifespan=lifespan)
@@ -607,6 +625,14 @@ def build_app(
             "local_ingest_token": ingest_token if local_mode else None,
         }
 
+    @app.get("/admin/posture")
+    async def admin_posture(admin: Any = Depends(require_admin)) -> dict:
+        # The Security page's facts. Admin-gated; keys the host cannot back are absent.
+        return await build_posture(
+            fetchone=fetchone, fetchall=fetchall, profile=profile,
+            retention_days=retention_days, purge_interval_hours=purge_interval_hours,
+            count_scrub_refusals=audit_is_durable)
+
     # --- Scrub-policy editor (operator config; only ever TIGHTENS the base profile) ---
     @app.get("/admin/config/scrub")
     async def get_scrub_config(admin: Any = Depends(require_admin)) -> dict:
@@ -702,6 +728,47 @@ def build_app(
                      "route_params": len(cfg.route_params),
                      "input_values": len(cfg.input_by_selector) + len(cfg.input_by_kind)})
         return {"status": "ok", "config": doc}
+
+    # --- App names (plain text; an app without one shows its raw id) ---
+    @app.get("/admin/config/apps")
+    async def get_app_labels(admin: Any = Depends(require_admin)) -> dict:
+        labels = AppLabels()
+        try:
+            row = await fetchone(
+                "SELECT value FROM stepstitch_config WHERE key = ?", ("app_labels",))
+            if row and row[0]:
+                labels = AppLabels.from_dict(json.loads(row[0]))
+        except Exception:
+            logger.warning("stepstitch: stored app_labels could not be read; showing none")
+        try:
+            rows = await fetchall(
+                "SELECT DISTINCT app_id FROM stepstitch_traces ORDER BY app_id LIMIT ?",
+                (500,)) or []
+        except Exception as exc:
+            if not _is_older_schema(exc):
+                raise
+            rows = []
+        return {"status": "ok", **labels.as_dict(), "seen": [r[0] for r in rows if r[0]]}
+
+    @app.put("/admin/config/apps")
+    async def put_app_labels(
+        req: AppLabelsBody, admin: Any = Depends(require_admin)
+    ) -> dict:
+        try:
+            labels = AppLabels.from_dict({"apps": req.apps})
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        doc = labels.as_dict()
+        await execute("DELETE FROM stepstitch_config WHERE key = ?", ("app_labels",))
+        await execute(
+            "INSERT INTO stepstitch_config (key, value, updated_at, updated_by) "
+            "VALUES (?, ?, ?, ?)",
+            ("app_labels", json.dumps(doc), datetime.now(timezone.utc), _actor_name(admin)),
+        )
+        # Audit the SHAPE of the change, never the names.
+        await audit("stepstitch.app_labels_update", _actor_name(admin),
+                    {"apps": len(labels.apps)})
+        return {"status": "ok", **doc}
 
     @app.post("/admin/scrub/preview")
     async def scrub_preview(req: ScrubPreview, admin: Any = Depends(require_admin)) -> dict:
@@ -1204,6 +1271,7 @@ def build_app(
                             "agent_id": agent["id"], "scope": agent["scope"],
                             "method": request.method, "path": path,
                         })
+                        await _note_agent_use(str(agent["id"]))
                         response = await call_next(request)
                         return await _guard_agent_response(agent, path, response)
                     else:
@@ -1219,6 +1287,29 @@ def build_app(
                             )},
                         )
         return await call_next(request)
+
+    # When each agent's last use was last written from this process. The statement itself
+    # also refuses to write more than once a minute per agent (across workers); this saves
+    # the round trip on the requests in between.
+    last_use_written: dict = {}
+
+    async def _note_agent_use(agent_id: str) -> None:
+        """Keep the agent's ``last_used_at`` true to within a minute. Best effort: a failed
+        write is logged and never fails the agent's request."""
+        now = clock() if clock is not None else datetime.now(timezone.utc)
+        written = last_use_written.get(agent_id)
+        if written is not None and now - written < LAST_USED_EVERY:
+            return
+        last_use_written[agent_id] = now
+        try:
+            await record_agent_use(execute, agent_id, now)
+        except Exception as exc:
+            from stepstitch_service.router import is_older_schema
+            if is_older_schema(exc):
+                logger.debug("stepstitch: agents table has no last_used_at yet",
+                             exc_info=True)
+            else:
+                logger.warning("stepstitch: could not record agent use", exc_info=True)
 
     async def _guard_agent_response(agent: dict, path: str, response: Any) -> Any:
         """The egress boundary for agent tokens: every JSON body an agent receives passes
@@ -1265,6 +1356,15 @@ def build_app(
     @app.post("/admin/agents")
     async def create_agent(req: AgentRegistration,
                            admin: Any = Depends(require_admin)) -> dict:
+        # A link written by the CI token is allowed by its agent NAME (the verification's
+        # verified_by), so two active agents may not share one: the second could otherwise
+        # link traces only the first verified.
+        if (req.name or "").strip() and await fetchone(
+                "SELECT id FROM stepstitch_agents WHERE name = ? AND revoked = ?",
+                (req.name.strip(), False)):
+            raise HTTPException(
+                status_code=409,
+                detail="an active agent already has this name; revoke it or choose another")
         try:
             agent_id, token = await register_agent(
                 execute, name=req.name, scope=req.scope, actor=_actor_name(admin),
@@ -1281,7 +1381,11 @@ def build_app(
 
     @app.get("/admin/agents")
     async def get_agents(admin: Any = Depends(require_admin)) -> dict:
-        return {"status": "ok", "agents": await list_agents(fetchall)}
+        # Each agent's ``last_used`` is stored on its own row (``last_used_at``, written on
+        # use at most once a minute), so one busy agent never pushes another's out of view.
+        # The audit log keeps every access as before.
+        agents = await list_agents(fetchall)
+        return {"status": "ok", "agents": agents}
 
     @app.post("/admin/agents/{agent_id}/revoke")
     async def revoke(agent_id: str, admin: Any = Depends(require_admin)) -> dict:

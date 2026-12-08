@@ -85,7 +85,10 @@ CREATE TABLE IF NOT EXISTS stepstitch_agents (
     scope       TEXT NOT NULL,
     revoked     BOOLEAN NOT NULL DEFAULT FALSE,
     created_at  TIMESTAMPTZ NOT NULL,
-    created_by  TEXT
+    created_by  TEXT,
+    -- When the token last made an allowed request (migration 0013), written at most once a
+    -- minute per agent. NULL: not used since the column existed, or never.
+    last_used_at TIMESTAMPTZ
 );
 CREATE INDEX IF NOT EXISTS ix_stepstitch_agents_token ON stepstitch_agents (token_hash);
 
@@ -140,6 +143,21 @@ CREATE TABLE IF NOT EXISTS stepstitch_diagnostics (
     created_at                TIMESTAMPTZ NOT NULL
 );
 CREATE INDEX IF NOT EXISTS ix_stepstitch_diag_trace ON stepstitch_diagnostics (trace_id, created_at DESC);
+
+-- Links from a failure's trace to the tickets, pull requests and CI runs that answer it.
+-- URLs are stored and returned as text; the host never fetches them (links.py validates).
+CREATE TABLE IF NOT EXISTS stepstitch_trace_links (
+    id          TEXT PRIMARY KEY,
+    trace_id    TEXT NOT NULL,
+    kind        TEXT NOT NULL,
+    label       TEXT NOT NULL,
+    url         TEXT NOT NULL,
+    status      TEXT NOT NULL,
+    created_by  TEXT NOT NULL,
+    created_at  TIMESTAMPTZ NOT NULL,
+    updated_at  TIMESTAMPTZ NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_stepstitch_trace_links_trace ON stepstitch_trace_links (trace_id, created_at DESC);
 
 -- Operator config (dashboard). A small per-key JSON store; today holds the scrub overrides
 -- (custom redaction patterns + extra forbidden keys) that only ever TIGHTEN the base

@@ -9,7 +9,6 @@ import json
 import uuid
 from datetime import datetime, timedelta, timezone
 
-import pytest
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
@@ -97,3 +96,89 @@ def test_audit_is_admin_gated():
 
     client, _ = _client(require_admin=deny)
     assert client.get(f"{_PFX}/audit").status_code == 401
+
+
+# --- paging -------------------------------------------------------------------------------
+# Real store (SQLite), because paging is a property of the query, not of a fake.
+
+def _paged_client(tmp_path, rows):
+    from stepstitch_service.host.localdb import build_local_db_callables, connect_local
+
+    conn = connect_local(tmp_path / "audit.db")
+    execute, fetchone, fetchall = build_local_db_callables(conn)
+
+    async def seed():
+        for rid, action, when in rows:
+            await execute(
+                "INSERT INTO stepstitch_audit (id, action, actor, detail, created_at) "
+                "VALUES (?, ?, ?, ?, ?)", (rid, action, "a", "{}", when))
+
+    import asyncio
+    asyncio.run(seed())
+
+    async def audit(action, actor, detail):
+        return None  # the read's own audit row must not join the pages under test
+
+    router = create_stepstitch_router(
+        get_user_id=lambda: "user-1", require_admin=lambda: {"user_id": "admin-1"},
+        execute=execute, fetchone=fetchone, fetchall=fetchall,
+        audit=audit, generate_playwright_test=generate_playwright_test)
+    app = FastAPI()
+    app.include_router(router, prefix="/api")
+    return TestClient(app), conn
+
+
+def test_audit_pages_back_to_the_first_row_without_repeats(tmp_path):
+    base = datetime(2026, 12, 1, tzinfo=timezone.utc)
+    # Runs of rows sharing one timestamp, straddling every page boundary of size 4.
+    rows = [(f"id{n:03d}", "x", base + timedelta(seconds=n // 5)) for n in range(23)]
+    client, conn = _paged_client(tmp_path, rows)
+    try:
+        seen, cursor, pages = [], None, 0
+        while True:
+            q = f"{_PFX}/audit?limit=4" + (f"&before={cursor}" if cursor else "")
+            out = client.get(q).json()
+            seen += [e["id"] for e in out["entries"]]
+            pages += 1
+            cursor = out["next"]
+            if cursor is None:
+                break
+            assert pages < 20
+        assert len(seen) == 23 and len(set(seen)) == 23
+        assert seen == sorted((r[0] for r in rows), key=lambda i: (
+            rows[int(i[2:])][2], i), reverse=True)
+    finally:
+        conn.close()
+
+
+def test_audit_without_before_is_unchanged(tmp_path):
+    base = datetime(2026, 12, 1, tzinfo=timezone.utc)
+    rows = [(f"id{n}", "x", base + timedelta(seconds=n)) for n in range(3)]
+    client, conn = _paged_client(tmp_path, rows)
+    try:
+        out = client.get(f"{_PFX}/audit").json()
+        assert [e["id"] for e in out["entries"]] == ["id2", "id1", "id0"]
+        assert set(out) == {"status", "entries", "next"} and out["next"] is None
+        assert set(out["entries"][0]) == {"id", "action", "actor", "detail", "created_at"}
+        # Exactly a full page is the end too: nothing follows it.
+        assert client.get(f"{_PFX}/audit?limit=3").json()["next"] is None
+        assert client.get(f"{_PFX}/audit?limit=2").json()["next"] is not None
+    finally:
+        conn.close()
+
+
+def test_a_malformed_cursor_is_a_plain_400(tmp_path):
+    client, conn = _paged_client(tmp_path, [])
+    try:
+        for bad in ("nope", "e30", "WyJ4Il0"):
+            assert client.get(f"{_PFX}/audit?before={bad}").status_code == 400, bad
+    finally:
+        conn.close()
+
+
+def test_an_overlong_cursor_is_refused_before_it_is_read(tmp_path):
+    client, conn = _paged_client(tmp_path, [])
+    try:
+        assert client.get(f"{_PFX}/audit?before={'A' * 513}").status_code == 422
+    finally:
+        conn.close()

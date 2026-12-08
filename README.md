@@ -357,6 +357,8 @@ for the self-host incident-response notes.
 
 ## Documentation
 
+The [docs index](docs/README.md) has one guide for each job, including [building your own console](docs/build-your-own-console.md) and [operating a host](docs/operate.md). The routes are in the [API reference](docs/api-reference.md).
+
 - **Getting started** — [`docs/getting-started.md`](docs/getting-started.md) (install → ingest host → first repro)
 - **0.6 features** — [`docs/fix-memory.md`](docs/fix-memory.md) (match a bug against the verified-fix corpus),
   [`docs/evidence-attestation.md`](docs/evidence-attestation.md) (signed, independently-verifiable evidence),

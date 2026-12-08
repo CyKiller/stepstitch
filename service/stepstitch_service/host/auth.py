@@ -28,6 +28,10 @@ def build_auth(
 
     Raises at build time if a token is empty — a deployment must set both, otherwise the
     surface would be unauthenticated.
+
+    Limit: ``get_user_id`` returns one constant identity for the shared ingest credential,
+    so that credential can read the status of any trace it can name. Per-reporter
+    isolation needs a host ``get_user_id`` that returns a real identity.
     """
     if not admin_token or not ingest_token:
         raise ValueError(

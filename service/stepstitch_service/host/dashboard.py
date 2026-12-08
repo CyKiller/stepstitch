@@ -158,7 +158,7 @@ DASHBOARD_HTML = r"""<!doctype html>
     font:inherit; font-size:13px; border-radius:var(--r); cursor:pointer; text-align:left;
     transition:background-color .12s var(--ease), color .12s var(--ease); }
   .snav:hover { background:var(--tint-2); color:var(--fg); }
-  .snav[aria-current="page"] { background:var(--tint-3); color:var(--fg); font-weight:500; }
+  .snav[aria-current="page"], .snav[aria-pressed="true"] { background:var(--tint-3); color:var(--fg); font-weight:500; }
   .snav .dot { width:7px; height:7px; border-radius:2px; flex:0 0 auto; background:var(--faint); }
   .snav .ct { margin-left:auto; font-size:11.5px; color:var(--faint); font-variant-numeric:tabular-nums; }
   .snav.on .ct { color:var(--muted); }
@@ -668,12 +668,23 @@ DASHBOARD_HTML = r"""<!doctype html>
   .ny-top h1 { margin:0; font-size:26px; font-weight:600; letter-spacing:-.03em; line-height:1.15; }
   .ny-top h1 b { color:var(--accent); font-weight:650; font-variant-numeric:tabular-nums;
     margin-right:1px; }
-  .ny-stats { list-style:none; margin:0; padding:0; display:flex; flex-wrap:wrap; gap:6px 0;
-    color:var(--muted); font-size:13.5px; }
-  .ny-stats li { display:flex; align-items:baseline; gap:6px; }
-  .ny-stats li + li::before { content:""; align-self:center; width:1px; height:13px;
-    background:var(--line-strong); margin:0 16px 0 18px; }
-  .ny-stats b { color:var(--fg); font-weight:600; font-size:15px; font-variant-numeric:tabular-nums; }
+  .ny-sub { flex:1 0 100%; margin:0; color:var(--muted); font-size:13.5px; max-width:72ch; }
+  /* The tiles: one number each, its words under it, a note only when the host can back it. */
+  .ny-stats { list-style:none; margin:0 0 16px; padding:0; display:grid; gap:10px;
+    grid-template-columns:repeat(auto-fit, minmax(170px, 1fr)); }
+  .ny-kpi { background:var(--surface); border:1px solid var(--line); border-radius:12px;
+    padding:12px 14px; box-shadow:var(--card-shadow); }
+  .ny-kpi b { display:block; font-size:24px; font-weight:600; letter-spacing:-.02em; line-height:1.15;
+    color:var(--fg); font-variant-numeric:tabular-nums; }
+  .ny-kpi span { display:block; color:var(--muted); font-size:13px; }
+  .ny-kpi small { display:block; margin-top:3px; color:var(--faint); font-size:12px; }
+  /* The role switch on a page, and the app filter: toggle buttons, the chosen one pressed. */
+  .rolebar { display:none; flex-wrap:wrap; gap:6px; margin-bottom:16px; }
+  .rolebtn, .afchip { border:1px solid var(--line-strong); background:none; color:var(--muted);
+    border-radius:99px; padding:5px 12px; font-size:12.5px; min-height:32px; }
+  .rolebtn[aria-pressed="true"], .afchip[aria-pressed="true"] { background:var(--tint-3);
+    color:var(--fg); font-weight:550; border-color:var(--accent); }
+  .afilter { display:flex; flex-wrap:wrap; gap:6px; margin:0 0 16px; }
   .ny-group { background:var(--surface); border:1px solid var(--line); border-radius:14px;
     margin-bottom:14px; box-shadow:var(--card-shadow); }
   .ny-gh { display:grid; grid-template-columns:auto auto minmax(0,1fr); align-items:center;
@@ -689,7 +700,7 @@ DASHBOARD_HTML = r"""<!doctype html>
     line-height:1.5; }
   .ny-rows { list-style:none; margin:0; padding:0; }
   /* A fixed button column keeps people and age aligned from one group to the next. */
-  .ny-row { display:grid; grid-template-columns:minmax(0,1fr) 76px 84px 152px; align-items:center;
+  .ny-row { display:grid; grid-template-columns:minmax(0,1fr) 200px 84px 152px; align-items:center;
     gap:16px; padding:12px 18px; border-top:1px solid var(--line);
     transition:background-color .12s var(--ease); }
   .ny-row:first-child { border-top:none; }
@@ -703,8 +714,13 @@ DASHBOARD_HTML = r"""<!doctype html>
   .ny-title:hover { background:none; text-decoration:underline; text-underline-offset:3px;
     text-decoration-color:var(--line-strong); }
   .ny-why { font-size:12.5px; color:var(--muted); line-height:1.45; }
-  .ny-people, .ny-age { font-size:12px; color:var(--faint); text-align:right; white-space:nowrap;
+  .ny-meta { font-size:12px; color:var(--muted); }
+  .ny-fix { display:flex; flex-direction:column; align-items:flex-start; gap:4px; min-width:0; }
+  .ny-link { font-size:12px; color:var(--muted); overflow-wrap:anywhere; }
+  .ny-link a { color:var(--accent); text-decoration:underline; text-underline-offset:2px; }
+  .ny-wait { font-size:12.5px; color:var(--fg); text-align:right; white-space:nowrap;
     font-variant-numeric:tabular-nums; }
+  .ny-wait small { display:block; font-size:11px; color:var(--faint); }
   .ny-row > button { border-radius:99px; padding:6px 14px; white-space:nowrap; justify-self:end; }
   .ny-lead { display:flex; align-items:center; gap:18px; margin-bottom:16px; padding:16px 18px;
     border-radius:14px; border:1px solid color-mix(in srgb, var(--accent) 30%, transparent);
@@ -718,19 +734,91 @@ DASHBOARD_HTML = r"""<!doctype html>
   .ny-lead button { flex:0 0 auto; border-radius:99px; padding:6px 14px; }
   .ny-empty { padding:6px 0; }
   .ny-empty p { margin:0 0 14px; color:var(--muted); font-size:14px; }
+  /* ---- Support, Security and Leadership pages ---- */
+  .ny-kpi b.long { font-size:18px; line-height:1.3; overflow-wrap:anywhere; }
+  .ny-kpi small + small { margin-top:1px; }
+  .rv-search { display:flex; flex-wrap:wrap; gap:8px; margin:0 0 16px; }
+  .rv-input { flex:1 1 260px; max-width:420px; padding:9px 12px; font-size:14px; border-radius:8px;
+    background:var(--surface); border-color:var(--line-strong); }
+  .rv-search button { border-radius:99px; padding:7px 18px; }
+  .rv-result { margin:0 0 16px; }
+  .rv-result > p { margin:0; font-size:13.5px; }
+  .rv-card { background:var(--surface); border:1px solid var(--line); border-radius:14px;
+    margin-bottom:14px; box-shadow:var(--card-shadow); overflow:hidden; }
+  .rv-ch { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:baseline;
+    gap:2px 14px; padding:11px 18px; background:var(--tint-2); font-size:12.5px;
+    color:var(--muted); }
+  .rv-ch h2 { margin:0; font-size:13.5px; font-weight:600; color:var(--fg);
+    letter-spacing:-.01em; overflow-wrap:anywhere; }
+  .rv-ch h2:focus-visible { outline-offset:3px; }
+  .rv-kv { display:grid; grid-template-columns:max-content minmax(0,1fr); gap:10px 22px;
+    margin:0; padding:14px 18px; font-size:13.5px; }
+  .rv-kv dt { color:var(--muted); }
+  .rv-kv dd { margin:0; color:var(--fg); }
+  .rv-say { margin:0 18px 16px; padding:10px 14px; border-left:3px solid var(--accent-solid);
+    background:var(--accent-dim); border-radius:0 8px 8px 0; font-size:13.5px; line-height:1.55; }
+  .rv-say b { font-weight:600; }
+  .rv-empty { margin:0; padding:14px 18px; color:var(--muted); font-size:13.5px; }
+  .rv-empty p { margin:0 0 8px; }
+  .rv-scroll { overflow-x:auto; }
+  .rv-table th, .rv-table td { padding:10px 18px; border-top:1px solid var(--line); font-size:13px;
+    vertical-align:middle; }
+  .rv-table th { border-top:none; font-size:12px; }
+  .rv-table td.n, .rv-table th.n { text-align:right; white-space:nowrap;
+    font-variant-numeric:tabular-nums; }
+  .rv-table .ny-title { white-space:normal; text-overflow:clip; }
+  .rv-table button.ghost { border-radius:99px; padding:5px 13px; white-space:nowrap; }
+  .rv-table button.ghost:disabled, .rv-block button.ghost:disabled { opacity:.55; cursor:not-allowed; }
+  .rv-cols { display:grid; grid-template-columns:minmax(0,1.55fr) minmax(0,1fr); gap:14px;
+    align-items:start; }
+  .rv-cols > .rv-card { margin-bottom:0; }
+  .rv-blocks { display:grid; }
+  .rv-block { padding:14px 18px; border-top:1px solid var(--line); }
+  .rv-blocks > :first-child { border-top:none; }
+  .rv-block h3 { margin:0 0 4px; font-size:13px; font-weight:600; }
+  .rv-label { display:block; margin:10px 0 4px; font-size:12.5px; color:var(--muted); }
+  .rv-block .rv-input { display:block; width:100%; max-width:none; }
+  .rv-block .row-actions { margin:12px 0 0; }
+  .rv-block button.ghost { border-radius:99px; padding:6px 14px; }
+  .rv-note { margin:6px 0 0; font-size:12.5px; color:var(--muted); line-height:1.5; }
+  .rv-card > .rv-note { padding:0 18px 14px; margin:0; }
+  .rv-pad { padding:4px 18px 14px; margin:0; }
+  .rv-live { margin:8px 0 0; font-size:12.5px; color:var(--muted); min-height:1px; }
+  .rv-card > .rv-live { padding:0 18px 12px; margin:0; }
+  .rv-live:empty { display:none; }
+  .rv-json-wrap { margin-top:10px; display:grid; gap:8px; justify-items:start; }
+  .rv-json-wrap button { border-radius:99px; padding:5px 13px; }
+  .rv-json { width:100%; max-height:300px; user-select:text; white-space:pre; word-break:normal;
+    overflow:auto; }
+  .rv-weeks { list-style:none; margin:0; padding:12px 18px 6px; display:grid; gap:9px; }
+  .rv-week { display:grid; grid-template-columns:96px minmax(0,1fr) 62px; gap:12px;
+    align-items:center; font-size:12.5px; color:var(--muted); }
+  .rv-wv { text-align:right; font-variant-numeric:tabular-nums; color:var(--fg); }
+  .rv-wv.muted { color:var(--muted); font-size:12px; }
+  .rv-track { height:12px; border-radius:99px; background:var(--tint-2); overflow:hidden; }
+  .rv-track i { display:block; height:100%; border-radius:99px; background:var(--accent-solid); }
+  .rv-track.nodata { background:none; border:1px dashed var(--line-strong); }
   @media (max-width: 640px) {
     .ny { padding-top:24px; }
     .ny-top { flex-direction:column; align-items:flex-start; gap:10px; padding-bottom:18px; }
     .ny-top h1 { font-size:22px; }
-    .ny-stats { flex-direction:column; gap:3px; }
-    .ny-stats li + li::before { display:none; }
+    .ny-stats { grid-template-columns:repeat(2, minmax(0,1fr)); }
     .ny-gh { padding:13px 14px 12px; }
-    .ny-row { grid-template-columns:auto auto minmax(0,1fr); gap:6px 12px; padding:13px 14px; }
+    .ny-row { grid-template-columns:minmax(0,1fr) auto; gap:8px 12px; padding:13px 14px; }
     .ny-row > button { justify-self:end; }
-    .ny-main { grid-column:1 / -1; }
+    .ny-main, .ny-fix { grid-column:1 / -1; }
     .ny-title { white-space:normal; }
-    .ny-people, .ny-age { text-align:left; }
+    .ny-wait { text-align:left; }
     .ny-lead { flex-direction:column; align-items:flex-start; gap:12px; padding:14px; }
+    .rv-hide-s { display:none; }
+    .rv-week { grid-template-columns:78px minmax(0,1fr) 56px; gap:9px; }
+    .rv-kv { grid-template-columns:minmax(0,1fr); gap:2px; }
+    .rv-kv dd { margin-bottom:10px; }
+    .rv-table th, .rv-table td { padding:10px 12px; }
+  }
+  @media (max-width: 900px) {
+    .rv-cols { grid-template-columns:minmax(0,1fr); }
+    .rv-cols > .rv-card { margin-bottom:14px; }
   }
 
   @media (max-width: 900px) {
@@ -763,6 +851,7 @@ DASHBOARD_HTML = r"""<!doctype html>
   }
 
   @media (max-width: 860px) {
+    .rolebar { display:flex; }
     body { overflow:auto; }
     aside.sidebar { display:none; }
     main.view { height:auto; }
@@ -782,6 +871,7 @@ DASHBOARD_HTML = r"""<!doctype html>
     <span class="env">operator console</span>
   </div>
 
+  <div class="sgroup" id="rolenav" role="group" aria-label="View as"></div>
   <div class="sgroup" id="nav" role="navigation" aria-label="Sections"></div>
   <div class="sgroup" id="stagenav"></div>
 
@@ -849,6 +939,7 @@ DASHBOARD_HTML = r"""<!doctype html>
   var DEMO = __DEMO_MODE__;
   var viewEl = document.getElementById("content");
   var navEl = document.getElementById("nav");
+  var roleNavEl = document.getElementById("rolenav");
   var stageNavEl = document.getElementById("stagenav");
   var crumbsEl = document.getElementById("crumbs");
   // The demo needs no credential; a placeholder keeps the transport code identical.
@@ -881,8 +972,15 @@ DASHBOARD_HTML = r"""<!doctype html>
     try { var v = localStorage.getItem("ss_" + key); return v === null ? fallback : v === "1"; }
     catch (e) { return fallback; }
   }
+  // A switch stores "1" or "0"; a text choice (the role, the app filter) stores its own text.
   function setPref(key, on) {
-    try { localStorage.setItem("ss_" + key, on ? "1" : "0"); } catch (e) { /* private mode */ }
+    try {
+      localStorage.setItem("ss_" + key, typeof on === "string" ? on : (on ? "1" : "0"));
+    } catch (e) { /* private mode */ }
+  }
+  function prefText(key, fallback) {
+    try { var v = localStorage.getItem("ss_" + key); return v === null ? fallback : v; }
+    catch (e) { return fallback; }
   }
   var tech = pref("tech", false);
   var query = "";
@@ -989,11 +1087,20 @@ DASHBOARD_HTML = r"""<!doctype html>
       // Forwarded so a long-running call (a local reproduction) can be cancelled.
       signal: o.signal
     });
-    if (!res.ok) throw new Error("HTTP " + res.status + " on " + path);
+    if (!res.ok) {
+      var err = new Error("HTTP " + res.status + " on " + path);
+      err.status = res.status;
+      throw err;
+    }
     return res.json();
   }
   function api(path, opts) { return req(API, path, opts); }
   function adminApi(path, opts) { return req(ADMIN, path, opts); }
+  // The host answers 409 when an active token already has the name asked for.
+  var NAME_TAKEN = "A token with that name already exists. Pick another name or revoke the old one.";
+  function registerError(e) {
+    return e && e.status === 409 ? new Error(NAME_TAKEN) : e;
+  }
   function jsonPost(body) {
     return { method: "POST", headers: { "Content-Type": "application/json" },
              body: JSON.stringify(body) };
@@ -1197,7 +1304,7 @@ DASHBOARD_HTML = r"""<!doctype html>
   // "Needs you" lands: what is waiting on a person comes before how things are trending.
   // Trends is the old overview, charts and all.
   var ROUTES = [
-    { id: "needs", label: "Needs you", render: renderNeedsYou },
+    { id: "needs", label: "Needs you", render: renderFrontPage },
     { id: "board", label: "Failures", render: renderBoard },
     { id: "trends", label: "Trends", render: renderOverview },
     { id: "setup", label: "Setup", render: renderSetup },
@@ -1210,7 +1317,103 @@ DASHBOARD_HTML = r"""<!doctype html>
   var lastOverview = null;     // the `overview` block of the newest /shapes read
   var stageFilter = null;      // null = all stages
 
+  // ---- role views ----------------------------------------------------------------------
+  // A role is a front page, not an access level: every route and every piece of data stays
+  // reachable from every role. The choice (and the app filter) is a preference kept in this
+  // browser, like the technical-detail switch. All four roles share the "needs" route, which
+  // opens the chosen role's page, so an old #/needs link keeps working.
+  var ROLES = ["engineering", "support", "security", "leadership"];
+  var ROLE_LABELS = { engineering: "Engineering", support: "Support", security: "Security",
+                      leadership: "Leadership" };
+  // Each role's page: (overview, shapes) -> a node, or a promise of one. A role with no entry
+  // says so on its own page rather than showing another role's data.
+  var ROLE_PAGES = { engineering: renderEngineering, support: renderSupport,
+                     security: renderSecurity, leadership: renderLeadership };
+
+  function currentRole() {
+    var r = prefText("role", "engineering");
+    return ROLES.indexOf(r) < 0 ? "engineering" : r;
+  }
+  function setRole(role) {
+    if (ROLES.indexOf(role) < 0) return;
+    setPref("role", role);
+  }
+  // null means every app.
+  function appFilter() {
+    var a = prefText("app", "");
+    return a ? a : null;
+  }
+  function setAppFilter(id) {
+    setPref("app", id ? String(id).slice(0, 200) : "");
+  }
+
+  // Where focus goes after a switch re-renders the page, so a keyboard user keeps their place.
+  var pendingFocus = null;
+  function restoreFocus(scope) {
+    var want = pendingFocus;
+    pendingFocus = null;
+    if (!want) return;
+    var all = scope.querySelectorAll(want.sel);
+    for (var i = 0; i < all.length; i++) {
+      if (all[i].getAttribute("data-key") === want.key) { all[i].focus(); return; }
+    }
+  }
+
+  function chooseRole(role, where) {
+    if (role === currentRole() && current === "needs" && !currentShapeId) return;
+    setRole(role);
+    if (where) pendingFocus = { sel: where, key: role };
+    return go("needs");
+  }
+  // The buttons of the switch: one per role, the chosen one pressed. `cls` is the look: the
+  // sidebar's row, or the pill bar at the top of a page on a narrow screen (where the sidebar
+  // is hidden).
+  function roleSwitch(cls) {
+    var now = currentRole();
+    return ROLES.map(function (role) {
+      return el("button", { class: cls, "data-key": role, "data-role": role,
+                            "aria-pressed": String(role === now), text: ROLE_LABELS[role],
+                            onclick: function () { chooseRole(role, "." + cls); } });
+    });
+  }
+  function renderRoleNav() {
+    if (!roleNavEl.firstChild) {
+      roleNavEl.appendChild(el("p", { class: "slabel", text: "View as" }));
+      roleSwitch("snav").forEach(function (b) { roleNavEl.appendChild(b); });
+    }
+    var now = currentRole();
+    var buttons = roleNavEl.querySelectorAll("button");
+    for (var i = 0; i < buttons.length; i++) {
+      buttons[i].setAttribute("aria-pressed", String(buttons[i].getAttribute("data-role") === now));
+    }
+  }
+  // The same switch at the top of a page, shown only where the sidebar is not.
+  function roleBar() {
+    return el("div", { class: "rolebar", role: "group", "aria-label": "View as" },
+              roleSwitch("rolebtn"));
+  }
+  function routeLabel(route) {
+    // The role's name lives under "View as"; the entry below it is its front page.
+    return route.id === "needs" && currentRole() !== "engineering" ? "Front page" : route.label;
+  }
+  function rolePending(role) {
+    return el("div", { class: "detail ny" }, [
+      roleBar(),
+      el("header", { class: "ny-top" }, [el("h1", { text: ROLE_LABELS[role] }),
+                                         el("div", { class: "guide-slot" })]),
+      el("div", { class: "ny-empty" }, [
+        el("p", { text: "This front page is not part of this build yet. Your choice is kept." }),
+        el("div", { class: "row-actions" }, [
+          el("button", { class: "ghost", text: "Back to Engineering",
+                         onclick: function () { chooseRole("engineering", ".rolebtn"); } })
+        ])
+      ])
+    ]);
+  }
+  // ---- end of role views ----------------------------------------------------------------
+
   function renderNav() {
+    renderRoleNav();
     clear(navEl);
     navEl.appendChild(el("p", { class: "slabel", text: "Console" }));
     ROUTES.forEach(function (r) {
@@ -1221,10 +1424,10 @@ DASHBOARD_HTML = r"""<!doctype html>
                 ? { id: "setupct", text: lastSetup ? lastSetup.done + " of 4" : "" } : null);
       var b = ct
         ? el("button", { class: "snav", onclick: function () { go(r.id); } }, [
-            el("span", { text: r.label }),
+            el("span", { text: routeLabel(r) }),
             el("span", { class: "ct", id: ct.id, text: ct.text })
           ])
-        : el("button", { class: "snav", text: r.label,
+        : el("button", { class: "snav", text: routeLabel(r),
                          onclick: function () { go(r.id); } });
       if (r.id === current) b.setAttribute("aria-current", "page");
       navEl.appendChild(b);
@@ -1284,10 +1487,27 @@ DASHBOARD_HTML = r"""<!doctype html>
 
   var currentShapeId = null;   // set while a shape detail is open, so re-renders return to it
 
+  // Whose turn it is to draw. Every page render waits on the host before it can mount, and
+  // the answers come back in any order: a slow read for the page the person just left (a
+  // cold Trends or Failures load, a role page) could land after the page they moved to and
+  // mount over it. They clicked Governance, the sidebar and the crumbs said Governance, and
+  // the page was the one they had left. So a render takes a ticket when it starts, for the
+  // route it draws; a newer navigation or render retires every older ticket, and mount()
+  // refuses a retired one. A render started for a route the person has already left (a save
+  // that answers after they moved on) gets a ticket that was never current. The newest
+  // navigation wins, on every page.
+  var viewSeq = 0;
+  function viewTicket(route) {
+    if (route && route !== current) return -1;
+    return ++viewSeq;
+  }
+  function stale(ticket) { return ticket !== viewSeq; }
+
   function go(id, opts) {
     // Keep the URL in step with the view unless we are already responding to a hash change.
     if (!(opts && opts.fromHash)) setHash("#/" + id);
     current = id;
+    viewSeq++;   // whatever was still loading for the last page is now out of date
     currentShapeId = null;
     selectedRow = -1;
     if (id !== "setup") ciToken = null;   // shown once: leaving the page forgets it
@@ -1300,10 +1520,12 @@ DASHBOARD_HTML = r"""<!doctype html>
       api("/shapes").then(function (d) { noteOverview(d.overview); }, function () {});
     }
     var route = ROUTES.filter(function (r) { return r.id === id; })[0] || ROUTES[0];
-    renderCrumbs([{ text: route.label }]);
+    renderCrumbs([{ text: routeLabel(route) }]);
     return route.render();
   }
-  function mount(node) {
+  // `ticket` is the render's own, from viewTicket(): a retired one mounts nothing.
+  function mount(node, ticket) {
+    if (stale(ticket)) return;
     clear(viewEl);
     viewEl.appendChild(node);
     viewEl.scrollTop = 0;
@@ -1312,9 +1534,11 @@ DASHBOARD_HTML = r"""<!doctype html>
     if (!node.hasAttribute("data-failure-page")) {
       pageShape = null; pageTrace = null; pageNext = null; selectTab = null;
     }
+    guideFolded = false;   // a new page opens with the guide as the person left it
     attachGuide();
   }
-  function mountLoading(node) {
+  function mountLoading(node, ticket) {
+    if (stale(ticket)) return;
     clear(viewEl);
     viewEl.appendChild(node);
     viewEl.setAttribute("aria-busy", "true");
@@ -1344,7 +1568,7 @@ DASHBOARD_HTML = r"""<!doctype html>
                                                            onclick: submit })]),
       el("p", { class: "note", text: "No agent ever receives this credential. Agents get their " +
                                      "own scoped, revocable tokens from the Agents tab." })
-    ]));
+    ]), viewTicket());
     input.focus();
   }
   document.getElementById("tokenbtn").onclick = function () {
@@ -1834,17 +2058,18 @@ DASHBOARD_HTML = r"""<!doctype html>
 
   async function renderSetup(state) {
     renderCrumbs([{ text: "Setup" }]);
-    if (DEMO) return mount(setupSample());
+    var ticket = viewTicket("setup");
+    if (DEMO) return mount(setupSample(), ticket);
     if (current !== "setup" || currentShapeId) return;     // the person moved on
     if (!state) {
-      mountLoading(skeleton("detail"));
-      try { state = await loadSetupData(); } catch (e) { return mount(fail(e)); }
-      if (current !== "setup" || currentShapeId) return;   // the person moved on
+      mountLoading(skeleton("detail"), ticket);
+      try { state = await loadSetupData(); } catch (e) { return mount(fail(e), ticket); }
+      if (current !== "setup" || currentShapeId || stale(ticket)) return;   // the person moved on
     }
     var ct = document.getElementById("setupct");
     if (ct) ct.textContent = state.setup.done + " of 4";
     var keep = viewEl.scrollTop;
-    mount(setupPage(state));
+    mount(setupPage(state), ticket);
     if (keep) viewEl.scrollTop = keep;
   }
 
@@ -2167,6 +2392,7 @@ DASHBOARD_HTML = r"""<!doctype html>
         setupNotes.ci = null;
         renderSetup(state);
       } catch (e) {
+        e = registerError(e);
         setupNotes.ci = { tone: "bad", text: e && e.message ? e.message : String(e) };
         renderSetup(state);
       }
@@ -2356,7 +2582,8 @@ DASHBOARD_HTML = r"""<!doctype html>
   }
 
   async function renderOverview() {
-    mountLoading(skeleton("board"));
+    var ticket = viewTicket("trends");
+    mountLoading(skeleton("board"), ticket);
     var shapes, status, overview;
     try {
       var data = await api("/shapes");
@@ -2366,11 +2593,12 @@ DASHBOARD_HTML = r"""<!doctype html>
       status = await adminApi("/status").catch(function () { return lastStatus || {}; });
       lastStatus = status;
       if (guideReady) await guideReady;
-    } catch (e) { return mount(fail(e)); }
+    } catch (e) { return mount(fail(e), ticket); }
+    if (stale(ticket)) return;   // the person moved on while this loaded
 
     lastShapes = shapes;
     renderStageNav();
-    if (!shapes.length) return mount(firstScreen(status));
+    if (!shapes.length) return mount(firstScreen(status), ticket);
     // With the guide open, its button is this page's one primary action.
     var guided = guideOn() && guideMode() === "open";
 
@@ -2516,7 +2744,7 @@ DASHBOARD_HTML = r"""<!doctype html>
       ])
     ]));
 
-    mount(root);
+    mount(root, ticket);
   }
 
   // "/accounts/:id/transfer" -> "Transfer". Mirrors humanize.page_name.
@@ -2614,13 +2842,15 @@ DASHBOARD_HTML = r"""<!doctype html>
   var selectedRow = -1;
 
   async function renderBoard() {
-    mountLoading(skeleton("board"));
+    var ticket = viewTicket("board");
+    mountLoading(skeleton("board"), ticket);
     var data, status;
     try {
       data = await api("/shapes");
       status = await adminApi("/status").catch(function () { return lastStatus || {}; });
       lastStatus = status;
-    } catch (e) { return mount(fail(e)); }
+    } catch (e) { return mount(fail(e), ticket); }
+    if (stale(ticket)) return;   // the person moved on while this loaded
     noteOverview(data.overview);
 
     var shapes = data.shapes || [];
@@ -2628,7 +2858,7 @@ DASHBOARD_HTML = r"""<!doctype html>
     renderStageNav();
 
     // Nothing to show yet is not an error — it means setup is unfinished. Say what to do next.
-    if (!shapes.length) return mount(firstScreen(status));
+    if (!shapes.length) return mount(firstScreen(status), ticket);
 
     var visible = shapes.filter(matchesQuery).filter(function (s) {
       return !stageFilter || s.stage === stageFilter;
@@ -2650,7 +2880,7 @@ DASHBOARD_HTML = r"""<!doctype html>
     if (!visible.length) {
       wrap.appendChild(el("p", { class: "listempty",
         text: "Nothing matches. Try a different search, or clear the filter." }));
-      return mount(wrap);
+      return mount(wrap, ticket);
     }
 
     // Grouped by stage with sticky headers — the pipeline is still legible, but vertically,
@@ -2691,7 +2921,7 @@ DASHBOARD_HTML = r"""<!doctype html>
       body.hidden = collapsed;
       wrap.appendChild(body);
     });
-    mount(wrap);
+    mount(wrap, ticket);
   }
 
   // ---- guide, next action and lifecycle (0.15.0) ------------------------------------------
@@ -2767,7 +2997,9 @@ DASHBOARD_HTML = r"""<!doctype html>
     try { data = await res.json(); } catch (e) { data = null; }
     if (!res.ok) {
       var d = data && data.detail;
-      throw new Error(typeof d === "string" && d ? d : "The host answered " + res.status + ".");
+      var err = new Error(typeof d === "string" && d ? d : "The host answered " + res.status + ".");
+      err.status = res.status;
+      throw err;
     }
     return data || {};
   }
@@ -3300,6 +3532,22 @@ DASHBOARD_HTML = r"""<!doctype html>
     setPref("guide_closed_" + guideKey(), mode === "closed");
     setPref("guide_min_" + guideKey(), mode === "min");
   }
+  // Folded for this page only: on a narrow screen the open guide is a sheet over the bottom
+  // half, so a page that has just shown its answer folds it to the chip. The saved choice is
+  // untouched; the next page mounts with it, and Show unfolds it at once.
+  var guideFolded = false;
+  function shownGuideMode() {
+    var m = guideMode();
+    return guideFolded && m === "open" ? "min" : m;
+  }
+  function narrowScreen() {
+    return !!(window.matchMedia && window.matchMedia("(max-width: 900px)").matches);
+  }
+  function foldGuideForAnswer() {
+    if (!narrowScreen() || guideMode() !== "open" || guideFolded) return;
+    guideFolded = true;
+    attachGuide();
+  }
   function guideSteps(state) {
     var steps = (state.steps || []).map(function (s) {
       return { id: s.id, done: !!s.done, detail: s.detail || "" };
@@ -3332,6 +3580,7 @@ DASHBOARD_HTML = r"""<!doctype html>
     if (hit) openShape(hit.shape_id, { tab: tab });
   }
   function reopenGuide() {
+    guideFolded = false;
     setGuideMode("open");
     attachGuide();
     var first = document.querySelector("#guide button");
@@ -3430,7 +3679,7 @@ DASHBOARD_HTML = r"""<!doctype html>
     var doneN = steps.filter(function (s) { return s.done; }).length;
     var cur = state.recorded ? null : steps.filter(function (s) { return !s.done; })[0] || null;
     var count = state.recorded ? "Recorded example" : doneN + " of 4";
-    if (guideMode() === "min") {
+    if (shownGuideMode() === "min") {
       return el("aside", { class: "guide-dock min", "aria-label": "Getting started" }, [
         el("button", { class: "gd-min", onclick: reopenGuide }, [
           el("b", { text: "Getting started" }),
@@ -3499,7 +3748,7 @@ DASHBOARD_HTML = r"""<!doctype html>
     var node = renderGuide(guide);
     node.id = "guide";
     (viewEl.querySelector(".guide-slot") || page).appendChild(node);
-    viewEl.classList.add(guideMode() === "open" ? "guided" : "guided-min");
+    viewEl.classList.add(shownGuideMode() === "open" ? "guided" : "guided-min");
     syncGuideTop();
   }
   function syncGuideTop() {
@@ -3594,53 +3843,236 @@ DASHBOARD_HTML = r"""<!doctype html>
     var ct = document.getElementById("needsct");
     if (ct) ct.textContent = needsCount();
   }
+  // The count is the Engineering queue's: under another role the entry is renamed, so it
+  // carries no number ("Security 4" would read as four security items).
   function needsCount() {
+    if (currentRole() !== "engineering") return "";
     var h = lastOverview && lastOverview.headline;
     return h && typeof h.need_you === "number" ? String(h.need_you) : "";
   }
 
-  async function renderNeedsYou() {
-    mountLoading(skeleton("board"));
-    var data, status;
+  // The "needs" route: the chosen role's front page. It reads /shapes once (for the chosen
+  // app when a filter is on) and hands the overview and the failures to that role's page.
+  // No prototype: an app id such as "__proto__" or "toString" is only an id.
+  var knownApps = Object.create(null);   // app id -> the name to show; the filter's chips
+  var frontShapes = [];    // the failures on screen, for a row's button
+  function noteApps(shapes) {
+    (shapes || []).forEach(function (s) {
+      (s.apps || []).forEach(function (a) { if (a && a.id) knownApps[a.id] = appName(a); });
+    });
+  }
+
+  // Engineering and Leadership can narrow to one app, with chips to show and clear it. Support
+  // and Security have no chip, so they never use the remembered choice: a page that is
+  // narrowed with nothing to say so would read as the whole host.
+  var FILTERED_ROLES = ["engineering", "leadership"];
+  function frontFilter(role) {
+    return FILTERED_ROLES.indexOf(role) >= 0 ? appFilter() : null;
+  }
+  var sawWholeHost = false;   // the sidebar count and the palette have been filled from every app
+
+  async function renderFrontPage() {
+    var role = currentRole();
+    var build = ROLE_PAGES[role];
+    var ticket = viewTicket("needs");
+    if (!build) { mount(rolePending(role), ticket); restoreFocus(viewEl); return; }
+    mountLoading(skeleton("board"), ticket);
+    var app = frontFilter(role);
+    var data, status, page;
     try {
-      data = await api("/shapes");
+      var path = app ? "/shapes?app=" + encodeURIComponent(app) : "/shapes";
+      // The leadership page also chooses how many weeks to cover.
+      if (role === "leadership") path += (app ? "&" : "?") + "weeks=" + weeksChoice();
+      try { data = await api(path); }
+      catch (e) {
+        // A filtered read that fails must not trap the person in the filter.
+        if (!app) throw e;
+        return mount(el("div", { class: "detail ny" }, [roleBar(), fail(e),
+          el("div", { class: "row-actions" }, [
+            el("button", { class: "ghost", text: "Show all apps",
+                           onclick: function () { setAppFilter(null); go("needs"); } })])]),
+          ticket);
+      }
+      if (app && !sawWholeHost) {
+        // A remembered filter on a fresh page: the other apps' chips, the sidebar count and the
+        // palette all describe the whole host, so they come from the whole list.
+        var all = await api("/shapes").catch(function () { return null; });
+        if (all) {
+          noteApps(all.shapes);
+          lastShapes = all.shapes || [];
+          noteOverview(all.overview);
+          sawWholeHost = true;
+          renderStageNav();
+        }
+      }
       status = await adminApi("/status").catch(function () { return lastStatus || {}; });
       lastStatus = status;
       if (guideReady) await guideReady;
-    } catch (e) { return mount(fail(e)); }
-    if (current !== "needs" || currentShapeId) return;   // the person moved on
-    var shapes = data.shapes || [];
-    lastShapes = shapes;
-    noteOverview(data.overview);
-    renderStageNav();
-    if (!shapes.length) return mount(firstScreen(status));
-    mount(needsPage(data.overview || {}, shapes));
+      var shapes = data.shapes || [];
+      noteApps(shapes);
+      // The sidebar's counts and the palette describe the whole host, never one app of it.
+      if (!app) {
+        lastShapes = shapes; noteOverview(data.overview); sawWholeHost = true; renderStageNav();
+      }
+      frontShapes = shapes;
+      page = await build(data.overview || {}, shapes);
+    } catch (e) { return mount(fail(e), ticket); }
+    if (current !== "needs" || currentShapeId || role !== currentRole() ||
+        app !== frontFilter(role) || stale(ticket)) return;   // the person moved on
+    mount(page, ticket);
+    restoreFocus(viewEl);
   }
 
-  function needsPage(overview, shapes) {
+  // A link is a pointer: its label is text, and its address is a real link only when safeUrl
+  // accepts it. The console never fetches it.
+  var LINK_KIND = { pull_request: "Pull request", ticket: "Ticket", ci_run: "CI run",
+                    other: "Link" };
+  var LINK_STATUS = {
+    open: { text: "Open", tone: "" },
+    claimed_fixed: { text: "Claimed fixed", tone: "warn" },
+    closed: { text: "Closed", tone: "" }
+  };
+  function linkLine(link) {
+    var kind = LINK_KIND[link.kind] || LINK_KIND.other;
+    var label = String(link.label || kind);
+    var anchor = extLink(link.url, label);
+    if (anchor) anchor.setAttribute("aria-label", label + " (opens in a new tab)");
+    return el("span", { class: "ny-link" }, [kind + ": ", anchor || label]);
+  }
+
+  // "40 min", "2 h", "1 day": how long a failure has been waiting. Nothing when the host
+  // holds no time for it.
+  function waitingText(iso, nowMs) {
+    var t = parseWhen(iso);
+    if (t === null || t > nowMs) return "";   // a time that has not come yet is not a wait
+    var mins = Math.max(1, Math.floor((nowMs - t) / 60000));
+    if (mins < 60) return mins + " min";
+    var hours = Math.floor(mins / 60);
+    if (hours < 24) return hours + " h";
+    var days = Math.floor(hours / 24);
+    return days + (days === 1 ? " day" : " days");
+  }
+  // A time the host wrote without a zone is UTC, as the host reads it.
+  function parseWhen(iso) {
+    if (!iso) return null;
+    var raw = String(iso).replace(" ", "T");
+    if (!(/(Z|[+-]\d\d:?\d\d)$/i).test(raw)) raw += "Z";
+    var t = Date.parse(raw);
+    return isNaN(t) ? null : t;
+  }
+  // The hosted sample was recorded at one moment, so "2 h ago" would be false there.
+  function sinceText(iso) {
+    var t = parseWhen(iso);
+    return t === null ? "" : "since " + new Date(t).toLocaleDateString(undefined,
+      { day: "numeric", month: "short", timeZone: "UTC" });
+  }
+  // The median as a person says it: minutes, hours, or days.
+  function hoursText(h) {
+    function one(x) { return String(Math.round(x * 10) / 10); }
+    function plural(x, unit) { return one(x) + " " + unit + (one(x) === "1" ? "" : "s"); }
+    if (h < 1) return Math.round(h * 60) + " min";
+    if (h < 24) return plural(h, "hour");
+    return plural(h / 24, "day");
+  }
+  // Fixes somebody says they made and nobody has proven. The host counts every one that is
+  // open now, from any week, so the note says it is not part of the week's figure.
+  function claimedNote(n) {
+    return n + " claimed fixed, not proven yet, from any week";
+  }
+  // An app shows by the name the host holds for it, and by its id when it holds none.
+  function appName(a) {
+    return (a && (a.name || a.id)) ? String(a.name || a.id) : "";
+  }
+
+  // The tiles under the title. A number the host cannot back is not shown: a missing or null
+  // value hides its tile or note, and is never drawn as 0 or a dash.
+  function engineeringTiles(h, filtered) {
+    var tiles = [];
+    function has(x) { return typeof x === "number" && isFinite(x); }
+    if (has(h.need_you)) tiles.push({ key: "need", value: String(h.need_you),
+                                       label: h.need_you === 1 ? "needs you" : "need you",
+                                       note: null });
+    if (has(h.proven_7d)) {
+      tiles.push({ key: "proven", value: String(h.proven_7d), label: "proven fixed this week",
+                   note: has(h.claimed_unproven) && h.claimed_unproven > 0
+                     ? claimedNote(h.claimed_unproven) : null });
+    }
+    if (has(h.median_report_to_proven_hours)) {
+      var n = h.proven_first_7d;
+      tiles.push({ key: "median", value: hoursText(h.median_report_to_proven_hours),
+                   label: "median report to proven fix",
+                   note: has(n) && n > 0 ? "over " + n + (n === 1 ? " failure" : " failures") +
+                                           " first proven this week" : null });
+    }
+    if (has(h.people_open)) {
+      tiles.push({ key: "reports", value: h.people_open.toLocaleString(),
+                   label: h.people_open === 1 ? "report in open failures"
+                                              : "reports in open failures",
+                   note: filtered ? "Includes reports from other apps" : null });
+    }
+    return tiles;
+  }
+
+  // The app filter: "All apps" and one button per app the host has seen, the chosen one
+  // pressed. It narrows the failures to those with at least one report from that app.
+  function engineeringFilter() {
+    var cur = appFilter();
+    var ids = Object.keys(knownApps);
+    if (cur && ids.indexOf(cur) < 0) ids.push(cur);
+    if (ids.length < 2 && !cur) return null;
+    ids.sort(function (x, y) {
+      var a = knownApps[x] || x, b = knownApps[y] || y;
+      return a < b ? -1 : a > b ? 1 : 0;
+    });
+    function chip(id, label) {
+      return el("button", { class: "afchip", "data-key": id || "", "aria-pressed": String(cur === id),
+                            text: label,
+                            onclick: function () {
+                              if (cur === id) return;
+                              setAppFilter(id);
+                              pendingFocus = { sel: ".afchip", key: id || "" };
+                              go("needs");
+                            } });
+    }
+    return el("div", { class: "afilter", role: "group", "aria-label": "Filter by app" },
+              [chip(null, "All apps")].concat(ids.map(function (id) {
+                return chip(id, knownApps[id] || id);
+              })));
+  }
+
+  // ---- Engineering: the queue ----
+  function renderEngineering(overview, shapes) {
+    var filter = appFilter();
+    if (!shapes.length && !filter) return firstScreen(lastStatus || {});
     var headline = overview.headline || {};
     var groups = overview.needs_you || [];
     var byId = {};
     shapes.forEach(function (s) { byId[s.shape_id] = s; });
-    var n = headline.need_you || 0;
-    var proven = headline.proven_7d || 0;
-    var people = headline.people_open || 0;
+    var n = typeof headline.need_you === "number" ? headline.need_you : 0;
+    var tiles = engineeringTiles(headline, !!filter);
+    var sub = "Grouped by what to do next, with the newest fix attempt beside each one.";
+    if (filter) {
+      sub += " Showing failures with at least one report from " +
+             (knownApps[filter] || filter) + ". Report counts include every app.";
+    }
 
     var root = el("div", { class: "detail ny" }, [
+      roleBar(),
       el("header", { class: "ny-top" }, [
         el("h1", {}, n
-          ? [el("b", { text: String(n) }), document.createTextNode(n === 1 ? " needs you"
-                                                                            : " need you")]
+          ? [el("b", { text: String(n) }), document.createTextNode(n === 1 ? " failure needs you"
+                                                                            : " failures need you")]
           : ["Nothing needs you"]),
         el("div", { class: "guide-slot" }),
-        el("ul", { class: "ny-stats" }, [
-          el("li", {}, [el("b", { text: String(proven) }),
-                        document.createTextNode(" proven fixed this week")]),
-          el("li", {}, [el("b", { text: people.toLocaleString() }),
-                        document.createTextNode((people === 1 ? " person" : " people") +
-                                                " affected by open failures")])
-        ])
-      ])
+        el("p", { class: "ny-sub", text: sub })
+      ]),
+      tiles.length ? el("ul", { class: "ny-stats ny-kpis" }, tiles.map(function (t) {
+        return el("li", { class: "ny-kpi" }, [
+          el("b", { text: t.value }), el("span", { text: t.label }),
+          t.note ? el("small", { text: t.note }) : null
+        ]);
+      })) : null,
+      engineeringFilter()
     ]);
     // The hosted sample console: its proven fix needs nobody, so it is not in a group. Lead
     // with it, so a visitor sees the whole loop before the queue.
@@ -3649,7 +4081,9 @@ DASHBOARD_HTML = r"""<!doctype html>
     if (provenShape) root.appendChild(provenLead(provenShape));
     if (!n) {
       root.appendChild(el("div", { class: "ny-empty" }, [
-        el("p", { text: "No open failure is waiting on a person right now." }),
+        el("p", { text: filter && !shapes.length
+          ? "No failure has a report from this app yet."
+          : "No open failure is waiting on a person right now." }),
         el("div", { class: "row-actions" }, [
           el("button", { class: "ghost", text: "See all failures",
                          onclick: function () { go("board"); } }),
@@ -3696,7 +4130,10 @@ DASHBOARD_HTML = r"""<!doctype html>
     ]);
   }
 
-  // One row: the failure, one short line on why it is here, people, age, one button.
+  // One row: the failure, why it is here and which apps it came from, its newest fix attempt,
+  // how long it has waited, one button.
+  var PROOF_PILL = { held_out_failed: VOCAB.held_out_failed, tests_modified: "Changed the tests",
+                     not_fixed: "Still fails after the fix" };
   function needsRow(g, item, shape) {
     var a = needsAction(item.action);
     var title = shape ? headlineFor(shape) : (item.title || "Untitled failure");
@@ -3704,16 +4141,36 @@ DASHBOARD_HTML = r"""<!doctype html>
     var btn = el("button", { class: g.id === "ready_for_fix" ? "primary" : "ghost",
                              text: a.label });
     btn.onclick = function () { runNeedsAction(item, btn); };
-    var people = item.people || 0;
+    // A kept failure still counts the reports from its other apps; with a filter on, say so.
+    var reports = item.people || 0;
+    var filtered = !!appFilter();
+    var reportsText = filtered
+      ? (reports === 1 ? "1 report in this failure"
+                       : reports.toLocaleString() + " reports in this failure")
+      : (reports === 1 ? "1 report" : reports.toLocaleString() + " reports");
+    var names = (item.apps || []).map(appName).filter(Boolean);
+    var meta = (names.length ? names.join(", ") + " \u00b7 " : "") + reportsText;
+    // The newest fix attempt. A proof that failed is the headline of its group, so it leads.
+    var link = item.newest_link;
+    var pill = g.id === "proof_failed"
+      ? { text: PROOF_PILL[item.proof] || "Failed its proof", tone: "bad" }
+      : link ? (LINK_STATUS[link.status] || { text: "Linked", tone: "" })
+             : { text: "No link yet", tone: "" };
+    var waited = item.waiting_since
+      ? (DEMO ? sinceText(item.waiting_since) : waitingText(item.waiting_since, Date.now()))
+      : "";
     return el("li", { class: "ny-row" }, [
       el("div", { class: "ny-main" }, [
         el("button", { class: "ny-title" + (tech ? " mono" : ""), text: title, title: title,
                        onclick: function () { openShape(item.shape_id); } }),
-        why
+        why,
+        el("span", { class: "ny-meta", text: meta })
       ]),
-      el("span", { class: "ny-people",
-                   text: people === 1 ? "1 person" : people.toLocaleString() + " people" }),
-      el("span", { class: "ny-age", text: relativeDay(item.last_seen) || "" }),
+      el("div", { class: "ny-fix" }, [
+        el("span", { class: "pill" + (pill.tone ? " " + pill.tone : ""), text: pill.text }),
+        link ? linkLine(link) : null
+      ]),
+      el("span", { class: "ny-wait" }, waited ? [el("small", { text: "Waiting" }), waited] : []),
       btn
     ]);
   }
@@ -3760,7 +4217,7 @@ DASHBOARD_HTML = r"""<!doctype html>
 
   // A row's button: the failure page's next action for this failure, read fresh.
   async function runNeedsAction(item, button) {
-    var shape = lastShapes.filter(function (s) { return s.shape_id === item.shape_id; })[0];
+    var shape = frontShapes.filter(function (s) { return s.shape_id === item.shape_id; })[0];
     var traceId = shape && shape.representative_trace_id;
     if (button.disabled) return;          // already on its way
     if (!traceId) return openShape(item.shape_id);
@@ -3781,6 +4238,615 @@ DASHBOARD_HTML = r"""<!doctype html>
   }
   // ---- end of the needs-you section ---------------------------------------------------------
 
+  // ---- role pages: shared ----
+  // The frame every role page shares: the switch for narrow screens, the title and one line
+  // under it. It has no guide slot: the guide's steps are for the engineer's loop, and on a
+  // phone its sheet would sit over the answer. A page puts at most one primary action in its
+  // body.
+  function rolePage(title, sub, kids) {
+    return el("div", { class: "detail ny" }, [
+      roleBar(),
+      el("header", { class: "ny-top" }, [
+        el("h1", { text: title }),
+        sub ? el("p", { class: "ny-sub", text: sub }) : null
+      ])
+    ].concat(kids || []));
+  }
+  function isCount(x) { return typeof x === "number" && isFinite(x); }
+  // When something happened, in the words of where the page runs: "20 min ago" on a host, a
+  // date on the hosted sample, whose clock stopped when it was recorded.
+  function whenText(iso, nowMs) {
+    var t = parseWhen(iso);
+    if (t === null) return "";
+    if (DEMO) {
+      return new Date(t).toLocaleDateString(undefined,
+        { day: "numeric", month: "short", timeZone: "UTC" });
+    }
+    var now = nowMs === undefined ? Date.now() : nowMs;
+    if (t <= now && now - t < 60000) return "just now";
+    var waited = waitingText(iso, now);
+    return waited ? waited + " ago" : "";   // a time that has not come yet is not "ago"
+  }
+  // Tiles: [{ value, label, note }], a note being one line or a list of lines.
+  function tileList(tiles) {
+    return el("ul", { class: "ny-stats ny-kpis" }, tiles.map(function (t) {
+      var notes = t.note ? (Array.isArray(t.note) ? t.note : [t.note]) : [];
+      return el("li", { class: "ny-kpi" }, [
+        el("b", { class: String(t.value).length > 12 ? "long" : "", text: t.value }),
+        el("span", { text: t.label })
+      ].concat(notes.map(function (n) { return el("small", { text: n }); })));
+    }));
+  }
+  // A titled card: a header line (the title, and a few words on the right), then the body.
+  function rvCard(title, aside, body, headingProps) {
+    return el("section", { class: "rv-card" }, [
+      el("div", { class: "rv-ch" }, [
+        el("h2", headingProps || {}, [title]),
+        aside ? el("span", { text: aside }) : null
+      ])
+    ].concat(body));
+  }
+  // ---- end of role page helpers ----
+
+  // ---- Support ----
+  // Where is one customer's report? The reference is the report's id, which the app showed
+  // the customer. The page reads the report's status, the failure's plain title and how many
+  // other reports that failure has, and only the plain title the failures list holds. It never reads or shows a test, code, or anything the
+  // reporter typed.
+  var SUPPORT_STATUS = {
+    received: { text: "Received", tone: "" },
+    in_progress: { text: "In progress", tone: "warn" },
+    fixed: { text: "Fixed and proven", tone: "ok" }
+  };
+  var SUPPORT_SAYS = {
+    received: "We have your report and it is in the queue.",
+    in_progress: "We are working on this. We will confirm when the fix has been verified.",
+    fixed: "This is fixed, and the fix has been verified."
+  };
+  var RECENT_REPORTS = 8;
+  function supportSays(status) {
+    return Object.prototype.hasOwnProperty.call(SUPPORT_SAYS, status) ? SUPPORT_SAYS[status] : null;
+  }
+  function moreReportsText(n, atLeast) {
+    var body = n === 1 ? "1 more report" : n.toLocaleString() + " more reports";
+    return atLeast ? "At least " + body : body;
+  }
+  // The host reads the newest SHAPES_READ reports into failures, and SHAPES_WIDE on a second
+  // look. A failure's count covers only the reports inside that window, so when the window is
+  // full the count is a floor.
+  var SHAPES_READ = 200;
+  var SHAPES_WIDE = 1000;
+  function windowFull(failures, limit) {
+    var seen = 0;
+    failures.forEach(function (f) { seen += f.occurrences || 0; });
+    return seen >= limit;
+  }
+  // The failure a report belongs to, from the failures already read: its plain title and how
+  // many other reports it has. A report in none of them has neither.
+  function failureOfReport(failures, ref, limit) {
+    for (var i = 0; i < failures.length; i++) {
+      var f = failures[i];
+      if ((f.trace_ids || []).indexOf(ref) >= 0) {
+        return { title: f.plain_summary ? String(f.plain_summary) : "",
+                 more: Math.max(0, (f.occurrences || 0) - 1),
+                 atLeast: windowFull(failures, limit || SHAPES_READ) };
+      }
+    }
+    return null;
+  }
+
+  // ---- Support page ----
+  function supportCard(ref, st, found) {
+    var meta = SUPPORT_STATUS[st.status];
+    var says = supportSays(st.status);
+    var when = whenText(st.updated_at);
+    var rows = [
+      el("dt", { text: "Status" }),
+      el("dd", {}, [el("span", { class: "pill" + (meta && meta.tone ? " " + meta.tone : ""),
+                                 text: meta ? meta.text : "Unknown" })])
+    ];
+    if (found && found.title) rows.push(el("dt", { text: "What happened" }),
+                                        el("dd", { text: found.title }));
+    if (found && typeof found.more === "number") {
+      rows.push(el("dt", { text: "Same problem" }),
+                el("dd", { text: found.more > 0 ? moreReportsText(found.more, found.atLeast)
+                                                : (found.atLeast ? "No other reports found"
+                                                                 : "No other reports") }));
+    }
+    return rvCard("Report " + ref, when ? "Last change " + when : null, [
+      el("dl", { class: "rv-kv" }, rows),
+      says ? el("p", { class: "rv-say" }, [el("b", { text: "What you can tell the customer: " }),
+                                           says]) : null
+    ]);
+  }
+  // The title is the failure's plain one, read only from the failures list: never the
+  // trace summary's title, which can carry a status code and a route. A report in none of the
+  // failures read gets a second, wider look when the first window was full. If it is still
+  // in none, the card has no title line.
+  async function lookupReport(ref, failures) {
+    var base = "/session/" + encodeURIComponent(ref);
+    var st = await api(base + "/status");
+    var found = failureOfReport(failures, ref, SHAPES_READ);
+    if (!found && windowFull(failures, SHAPES_READ)) {
+      var wide = await api("/shapes?limit=" + SHAPES_WIDE).catch(function () { return null; });
+      if (wide) found = failureOfReport(wide.shapes || [], ref, SHAPES_WIDE);
+    }
+    return supportCard(ref, st, found);
+  }
+  async function renderSupport(overview, shapes) {
+    var out = el("div", { class: "rv-result", role: "status", "aria-live": "polite" });
+    var input = el("input", { type: "text", class: "rv-input", id: "rv-ref", autocomplete: "off",
+                              spellcheck: "false", "aria-label": "Report reference",
+                              placeholder: "Report reference" });
+    var latest = 0;
+    function show(node) { clear(out); out.appendChild(node); }
+    async function find(ref) {
+      if (!ref) {
+        show(el("p", { class: "muted", text: "Type the report reference first." }));
+        input.focus();
+        return;
+      }
+      var mine = ++latest;
+      show(el("p", { class: "muted", text: "Looking it up…" }));
+      var node;
+      try { node = await lookupReport(ref, shapes); }
+      catch (e) {
+        node = el("p", { class: "err", text: /HTTP 404/.test(String(e && e.message))
+          ? "No report has that reference. Check it and try again."
+          : "Couldn't look that up. Try again." });
+      }
+      if (mine !== latest) return;      // a newer lookup is on its way
+      show(node);
+      foldGuideForAnswer();             // on a phone the open guide would cover the answer
+      if (out.scrollIntoView) out.scrollIntoView({ block: "start" });
+    }
+    var form = el("form", { class: "rv-search", onsubmit: function (ev) {
+      ev.preventDefault();
+      find(input.value.trim());
+    } }, [input, el("button", { class: "primary", type: "submit", text: "Find" })]);
+
+    // The newest report of each of the newest failures, with its status and nothing else.
+    var recent = shapes.filter(function (s) { return s.representative_trace_id; })
+                       .slice(0, RECENT_REPORTS);
+    var infos = await Promise.all(recent.map(function (s) {
+      return api("/session/" + encodeURIComponent(s.representative_trace_id) + "/status")
+        .catch(function () { return null; });
+    }));
+    var rows = recent.map(function (s, i) {
+      var info = infos[i];
+      var meta = info ? SUPPORT_STATUS[info.status] : null;
+      var ref = s.representative_trace_id;
+      return el("tr", {}, [
+        el("td", {}, [el("button", { class: "ny-title", type: "button",
+                                     text: s.plain_summary || "Report with no summary",
+                                     onclick: function () { input.value = ref; find(ref); } })]),
+        el("td", {}, [meta ? el("span", { class: "pill" + (meta.tone ? " " + meta.tone : ""),
+                                          text: meta.text })
+                           : el("span", { class: "muted", text: "Not available" })]),
+        el("td", { class: "n rv-hide-s", text: info ? whenText(info.updated_at) : "" })
+      ]);
+    });
+    var list = rows.length
+      ? el("div", { class: "rv-scroll" }, [el("table", { class: "rv-table" }, [
+          el("thead", {}, [el("tr", {}, [el("th", { text: "Report" }), el("th", { text: "Status" }),
+                                         el("th", { class: "n rv-hide-s", text: "Last change" })])]),
+          el("tbody", {}, rows)])])
+      : el("p", { class: "rv-empty", text: "No reports yet." });
+    return rolePage("Where is this customer's report?",
+      "For support. No tests, no code, and nothing the customer typed.",
+      [form, out, rvCard("Recent reports", "The newest report of each recent problem", [list])]);
+  }
+  // ---- end of Support ----
+
+  // ---- Security ----
+  // What StepStitch holds and who can reach it. Every figure is a fact the host reported: a
+  // fact it did not report has no tile, and is never drawn as 0 or "none".
+  var TOKEN_CAN = { none: "Nothing yet", summaries: "Read summaries and scores",
+                    repros: "Read evidence", drafts: "Read evidence and ticket drafts",
+                    verify: "Report results only" };
+  var CONFIRM_AFTER_MS = 400;
+  var AUDIT_PAGE = 500;
+  var AUDIT_MAX_PAGES = 100;
+  function profileText(name) {
+    var s = String(name).replace(/[-_]+/g, " ").trim();
+    return s ? s.charAt(0).toUpperCase() + s.slice(1) : "";
+  }
+  function securityTiles(p) {
+    var tiles = [];
+    function text(x) { return typeof x === "string" && x.trim() ? x.trim() : ""; }
+    if (isCount(p.retention_days)) {
+      var every = p.purge_interval_hours;
+      tiles.push({ key: "retention", label: "retention",
+                   value: p.retention_days + (p.retention_days === 1 ? " day" : " days"),
+                   note: isCount(every) && every > 0
+                     ? "expired reports are purged " + (every === 24 ? "daily"
+                                                                      : "every " + hoursText(every))
+                     : null });
+    }
+    if (text(p.profile)) {
+      tiles.push({ key: "profile", value: profileText(p.profile), label: "privacy profile",
+                   note: null });
+    }
+    var last = p.last_report_at ? whenText(p.last_report_at) : "";
+    if (last) tiles.push({ key: "last", value: last, label: "last report received", note: null });
+    if (isCount(p.scrub_refusals_7d)) {
+      tiles.push({ key: "refused", value: String(p.scrub_refusals_7d),
+                   label: p.scrub_refusals_7d === 1 ? "report refused in the last 7 days"
+                                                    : "reports refused in the last 7 days",
+                   note: "by the scrub policy" });
+    }
+    if (text(p.service_version)) {
+      tiles.push({ key: "service", value: text(p.service_version), label: "service version",
+                   note: null });
+    }
+    if (text(p.sdk_version)) {
+      tiles.push({ key: "sdk", value: text(p.sdk_version), label: "SDK version",
+                   note: "newest seen in stored reports" });
+    }
+    return tiles;
+  }
+  // Where the page's lines come from. The hosted sample is a recording and keeps no audit, so
+  // it never says that reading the log is recorded.
+  function securityCopy() {
+    return {
+      sub: "For security and compliance. " + (DEMO
+        ? "Recorded example: every line comes from the recorded host."
+        : "Every line here is read from the running host."),
+      note: "Every read and change of evidence, newest first." +
+            (DEMO ? "" : " Reading the log is recorded in it too.")
+    };
+  }
+  function lastUsedText(iso) {
+    var when = iso ? whenText(iso) : "";
+    return when || "No use recorded";
+  }
+  // Erasing one person's reports needs the host to tell people apart: with one identity there
+  // is no one to erase.
+  function canErase(p) { return isCount(p.distinct_users) && p.distinct_users > 1; }
+  // Every page of the audit log, newest first, until the host says there is no more. A cursor
+  // that does not move ends it, and so does a log longer than AUDIT_MAX_PAGES pages. A page
+  // that cannot be read stops it too, and what was read stays: `next` is the cursor to retry
+  // from, and `resume` (entries and cursor) carries on from there.
+  async function collectAudit(readPage, onPage, resume) {
+    var entries = resume ? resume.entries.slice() : [];
+    var before = resume ? resume.before : null;
+    var pages = 0, complete = false, failed = false;
+    while (pages < AUDIT_MAX_PAGES) {
+      var r;
+      try { r = await readPage(before); } catch (e) { failed = true; break; }
+      pages++;
+      entries = entries.concat(r.entries || []);
+      if (onPage) onPage(entries.length);
+      if (!r.next || r.next === before) { complete = true; break; }
+      before = r.next;
+    }
+    return { entries: entries, complete: complete, failed: failed, next: before };
+  }
+
+  // ---- Security page ----
+  function tokenRow(a, note, heading) {
+    var name = String(a.name || a.id);
+    var btn = el("button", { class: "ghost", type: "button", "data-key": a.id,
+                             text: a.revoked ? "Revoked" : "Revoke",
+                             "aria-label": a.revoked ? name + " is revoked" : "Revoke " + name,
+                             disabled: a.revoked || DEMO ? "disabled" : null,
+                             title: DEMO ? RECORDED_LABEL : null });
+    var armed = false, armedAt = 0, sending = false;
+    function disarm() {
+      armed = false;
+      btn.textContent = "Revoke";
+      btn.setAttribute("aria-label", "Revoke " + name);
+    }
+    btn.onblur = function () { if (armed) disarm(); };
+    btn.onclick = async function () {
+      if (btn.disabled || sending) return;
+      if (!armed) {
+        armed = true;
+        armedAt = Date.now();
+        btn.textContent = "Confirm revoke";
+        btn.setAttribute("aria-label", "Confirm revoking " + name);
+        return;
+      }
+      // A double-click is two quick clicks on one button: the second is not a confirmation.
+      if (Date.now() - armedAt < CONFIRM_AFTER_MS) return;
+      armed = false;
+      sending = true;
+      btn.disabled = true;
+      try {
+        await adminApi("/agents/" + encodeURIComponent(a.id) + "/revoke", { method: "POST" });
+        btn.textContent = "Revoked";
+        btn.setAttribute("aria-label", name + " is revoked");
+        note.textContent = name + " is revoked.";
+        heading.focus();
+      } catch (e) {
+        btn.disabled = false;
+        disarm();
+        note.textContent = "Couldn't revoke " + name + ". Try again.";
+        btn.focus();
+      }
+      sending = false;
+    };
+    return el("tr", {}, [
+      el("td", { text: name }),
+      el("td", { text: TOKEN_CAN[a.scope] || "Nothing yet" }),
+      el("td", { class: "n rv-hide-s", text: lastUsedText(a.last_used) }),
+      el("td", { class: "n" }, [btn])
+    ]);
+  }
+  function tokensCard(agents) {
+    var note = el("p", { class: "rv-live", role: "status", "aria-live": "polite" });
+    var heading = { tabindex: "-1", id: "rv-tokens-h" };
+    var h = el("h2", heading, ["Tokens and what they can do"]);
+    var body;
+    if (agents === null) {
+      body = el("p", { class: "rv-empty", text: "The list of tokens could not be read." });
+    } else if (!agents.length) {
+      body = el("div", { class: "rv-empty" }, [
+        el("p", { text: "No token has been issued, so nothing can read this host." }),
+        el("button", { class: "link", type: "button", text: "Open the Agents page",
+                       onclick: function () { go("agents"); } })
+      ]);
+    } else {
+      body = el("div", { class: "rv-scroll" }, [el("table", { class: "rv-table" }, [
+        el("thead", {}, [el("tr", {}, [el("th", { text: "Token" }), el("th", { text: "Can do" }),
+          el("th", { class: "n rv-hide-s", text: "Last used" }), el("th", {})])]),
+        el("tbody", {}, agents.map(function (a) { return tokenRow(a, note, h); }))])]);
+    }
+    var card = rvCard("Tokens and what they can do", "Tokens", [body, note]);
+    card.querySelector(".rv-ch h2").replaceWith(h);
+    if (DEMO) card.appendChild(el("p", { class: "rv-note", text: RECORDED_LABEL }));
+    return card;
+  }
+  // Erasing one person's reports is an administrator's job, done with the API, and the console
+  // has no control for it. The panel only says so, and only on a host that holds more than one
+  // user id, since with one identity there is no one person to erase.
+  function eraseCard(p) {
+    if (!canErase(p)) return null;
+    return el("div", { class: "rv-block" }, [
+      el("h3", { text: "Erase one user's reports" }),
+      el("p", { class: "rv-note", text: "An admin does this with the API, not from the console, " +
+        "so that evidence is never erased here by a slip. Each request is recorded in the audit log " +
+        "and cannot be undone." }),
+      el("p", { class: "rv-note", text: "Read the Maintenance section of docs/api-reference.md in the StepStitch repository " +
+        "first. Check that your host stores a real user id with each report: a host that stores " +
+        "every report under one shared identity would erase all of them." })
+    ]);
+  }
+  // With exactly one identity there is no one person to erase. With none (an empty host) or
+  // with no count at all, the host has nothing to say about it.
+  function singleIdentityNote(p) {
+    return p.distinct_users === 1
+      ? el("p", { class: "rv-note", text: "This host holds reports from one identity, so there is " +
+          "no one person to erase." }) : null;
+  }
+  // A long log goes to a file; the page shows its first lines only, so one huge text node
+  // never stalls the page.
+  var AUDIT_SHOWN_LINES = 400;
+  function saveJson(text, name) {
+    var url = URL.createObjectURL(new Blob([text], { type: "application/json" }));
+    var a = el("a", { href: url });
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(function () { URL.revokeObjectURL(url); }, 0);
+  }
+  function auditCard() {
+    var out = el("div", { class: "rv-audit" });
+    var status = el("p", { class: "rv-live", role: "status", "aria-live": "polite" });
+    var btn = el("button", { class: "ghost", type: "button", text: "Download the audit log" });
+    function readPage(before) {
+      return api("/audit?limit=" + AUDIT_PAGE +
+                 (before ? "&before=" + encodeURIComponent(before) : ""));
+    }
+    async function read(resume) {
+      btn.disabled = true;
+      clear(out);
+      status.textContent = resume ? "Reading on from where it stopped…" : "Reading the log…";
+      var all = await collectAudit(readPage, function (n) {
+        status.textContent = "Read " + n.toLocaleString() + " entries…";
+      }, resume);
+      var n = all.entries.length;
+      var retry = null;
+      if (all.failed && !n) {
+        status.textContent = "Couldn't read the audit log. Try again.";
+      } else {
+        var json = JSON.stringify(all.entries, null, 2);
+        var lines = json.split("\n");
+        var count = n.toLocaleString() + (n === 1 ? " entry" : " entries");
+        status.textContent = all.failed
+          ? "A page could not be read, so this is partial: " + count + ", newest first. " +
+            "Nothing older than these was read."
+          : count + ", newest first." + (all.complete ? ""
+              : " The log is longer than this reads, so these are the newest.");
+        var wrap = el("div", { class: "rv-json-wrap" }, [
+          copyBtn(function () { return json; }, "Copy the JSON"),
+          el("button", { class: "ghost", type: "button", text: "Save as a file",
+                         onclick: function () { saveJson(json, "stepstitch-audit-log.json"); } }),
+          el("pre", { class: "rv-json", tabindex: "0", "aria-label": "Audit log as JSON" },
+             [el("code", { text: lines.slice(0, AUDIT_SHOWN_LINES).join("\n") })])
+        ]);
+        if (lines.length > AUDIT_SHOWN_LINES) {
+          wrap.appendChild(el("p", { class: "rv-note", text: "Showing the first " +
+            AUDIT_SHOWN_LINES + " of " + lines.length.toLocaleString() + " lines. Copy it or " +
+            "save the file to get all of it." }));
+        }
+        out.appendChild(wrap);
+        if (all.failed) {
+          retry = el("button", { class: "ghost", type: "button",
+                                 text: "Read on from where it stopped",
+                                 onclick: function () { return read({ entries: all.entries,
+                                                                     before: all.next }); } });
+          out.appendChild(el("div", { class: "row-actions" }, [retry]));
+        }
+      }
+      btn.disabled = false;
+      (retry || btn).focus();
+    }
+    btn.onclick = function () { return read(null); };
+    return el("div", { class: "rv-block" }, [
+      el("h3", { text: "Audit log" }),
+      el("p", { class: "rv-note", text: securityCopy().note }),
+      el("div", { class: "row-actions" }, [btn]), status, out
+    ]);
+  }
+  async function renderSecurity() {
+    var p, agents = null;
+    try {
+      p = await adminApi("/posture");
+      agents = (await adminApi("/agents").catch(function () { return null; }) || {}).agents || null;
+    } catch (e) { return fail(e); }
+    var tiles = securityTiles(p);
+    var erase = eraseCard(p);
+    var schedule = isCount(p.purge_interval_hours)
+      ? el("p", { class: "rv-note", text: "Expired reports are purged on a schedule. " +
+          "There is no purge button here." }) : null;
+    return rolePage("What StepStitch holds, and who can reach it",
+      securityCopy().sub,
+      [tiles.length ? tileList(tiles) : null,
+       el("div", { class: "rv-cols" }, [
+         tokensCard(agents),
+         rvCard("Data requests", "Audited", [el("div", { class: "rv-blocks" },
+           [erase, singleIdentityNote(p), auditCard(), schedule])])
+       ])]);
+  }
+  // ---- end of Security ----
+
+  // ---- Leadership ----
+  // Are customer bugs getting fixed, and can we prove it? Every figure counts reports and
+  // fixes proven by a passing proof. A claim that nobody proved is a note, never a bar.
+  var WEEK_CHOICES = [4, 8, 12, 26];
+  function weeksChoice() {
+    // The sample holds a few days, so four weeks is the span that fills its chart.
+    var dflt = DEMO ? 4 : 8;
+    var w = parseInt(prefText("weeks", String(dflt)), 10);
+    return WEEK_CHOICES.indexOf(w) < 0 ? dflt : w;
+  }
+  function dateText(iso, withYear) {
+    var t = parseWhen(iso);
+    if (t === null) return "";
+    var o = { day: "numeric", month: "short", timeZone: "UTC" };
+    if (withYear) o.year = "numeric";
+    return new Date(t).toLocaleDateString(undefined, o);
+  }
+  // Where the figures start: the effective start of the window, which is the first week or
+  // the oldest report still held, whichever is later.
+  function dataSince(lead) {
+    var text = dateText(lead.window_start || lead.covered_since, true);
+    return text ? "data since " + text : null;
+  }
+  function leadershipTiles(lead, headline) {
+    var tiles = [];
+    var h = headline || {};
+    var counted = (lead.weeks || []).filter(function (w) { return isCount(w.proven); });
+    if (counted.length) {
+      var total = counted.reduce(function (sum, w) { return sum + w.proven; }, 0);
+      tiles.push({ key: "proven", value: String(total),
+                   label: total === 1 ? "fix proven" : "fixes proven",
+                   note: isCount(h.claimed_unproven) && h.claimed_unproven > 0
+                     ? claimedNote(h.claimed_unproven) : null });
+    }
+    if (isCount(lead.median_report_to_proven_hours)) {
+      var notes = ["from the first stored report"];
+      if (isCount(lead.previous_median_report_to_proven_hours)) {
+        notes.push("was " + hoursText(lead.previous_median_report_to_proven_hours) + " the " +
+                   (lead.weeks || []).length + " weeks before");
+      }
+      tiles.push({ key: "median", value: hoursText(lead.median_report_to_proven_hours),
+                   label: "median report to proven fix", note: notes });
+    }
+    if (isCount(lead.reports_fixed)) {
+      tiles.push({ key: "fixed", value: lead.reports_fixed.toLocaleString(),
+                   label: lead.reports_fixed === 1 ? "report whose bug was fixed"
+                                                   : "reports whose bug was fixed", note: null });
+    }
+    if (isCount(lead.came_back)) {
+      tiles.push({ key: "back", value: String(lead.came_back),
+                   label: "reported again after a proven fix", note: null });
+    }
+    return tiles;
+  }
+  // One bar per week. A week the host held no reports for has no value (null), which is not
+  // the same as a week with no fix (0): the first is drawn dashed, the second empty.
+  function weekRows(lead) {
+    var weeks = lead.weeks || [];
+    var top = Math.max(1, Math.max.apply(null, weeks.map(function (w) {
+      return isCount(w.proven) ? w.proven : 0;
+    })));
+    return weeks.map(function (w) {
+      var has = isCount(w.proven);
+      return { label: "Week of " + dateText(w.start, false), value: has ? w.proven : null,
+               nodata: !has, pct: has ? Math.round(w.proven / top * 100) : 0 };
+    });
+  }
+
+  // ---- Leadership page ----
+  function weeksSelector(now) {
+    return el("div", { class: "afilter", role: "group", "aria-label": "Weeks to cover" },
+      WEEK_CHOICES.map(function (n) {
+        return el("button", { class: "afchip", type: "button", "data-key": String(n),
+                              "aria-pressed": String(n === now), text: n + " weeks",
+                              onclick: function () {
+                                if (n === now) return;
+                                setPref("weeks", String(n));
+                                pendingFocus = { sel: ".afchip", key: String(n) };
+                                go("needs");
+                              } });
+      }));
+  }
+  function weeksCard(lead) {
+    var rows = weekRows(lead).map(function (r) {
+      return el("li", { class: "rv-week" }, [
+        el("span", { class: "rv-wl", text: r.label }),
+        el("div", { class: "rv-track" + (r.nodata ? " nodata" : ""), "aria-hidden": "true" },
+           [r.nodata ? null : el("i", { style: "width:" + r.pct + "%" })]),
+        el("span", { class: "rv-wv" + (r.nodata ? " muted" : ""),
+                     text: r.nodata ? "No data" : String(r.value) })
+      ]);
+    });
+    return rvCard("Fixes proven per week", "Proven fixes only", [
+      el("ul", { class: "rv-weeks" }, rows),
+      el("p", { class: "rv-note rv-pad", text: "Green is fixes proven by a passing proof. " +
+        "A dashed bar is a week the host held no reports for, which is not the same as zero." })
+    ]);
+  }
+  function byAppCard(lead) {
+    var apps = lead.by_app || [];
+    var body = apps.length
+      ? el("div", { class: "rv-scroll" }, [el("table", { class: "rv-table" }, [
+          el("thead", {}, [el("tr", {}, [el("th", { text: "App" }),
+            el("th", { class: "n", text: "Open" }), el("th", { class: "n", text: "Proven" })])]),
+          el("tbody", {}, apps.map(function (a) {
+            return el("tr", {}, [el("td", { text: appName(a) }),
+              el("td", { class: "n", text: String(a.open) }),
+              isCount(a.proven) ? el("td", { class: "n", text: String(a.proven) })
+                                : el("td", { class: "n muted", text: "No data" })]);
+          }))])])
+      : el("p", { class: "rv-empty", text: "No report is tagged with an app yet." });
+    return rvCard("By app", "Reports", [body]);
+  }
+  async function renderLeadership(overview) {
+    var lead = overview.leadership;
+    var now = weeksChoice();
+    var body, sub = "For leadership.";
+    if (!lead) {
+      body = [el("div", { class: "ny-empty" }, [
+        el("p", { text: "This host does not report these figures." })])];
+    } else if (!lead.covered_since) {
+      body = [el("div", { class: "ny-empty" }, [
+        el("p", { text: "No report is stored yet, so there is nothing to measure." })])];
+    } else {
+      var tiles = leadershipTiles(lead, overview.headline);
+      var since = dataSince(lead);
+      sub += " Last " + now + " weeks" + (since ? ", " + since : "") + ".";
+      body = [tiles.length ? tileList(tiles) : null,
+              engineeringFilter(), weeksSelector(now),
+              el("div", { class: "rv-cols" }, [weeksCard(lead), byAppCard(lead)])];
+    }
+    return rolePage("Are customer bugs getting fixed, and can we prove it?", sub, body);
+  }
+  // ---- end of Leadership ----
+
   // ---- shape detail ---------------------------------------------------------------------
   // Sections render IN PLACE. Nothing is ever injected above what the operator is reading.
   var GRADE_TONE = { A: "ok", B: "ok", C: "warn", D: "warn", E: "bad", F: "bad" };
@@ -3790,8 +4856,9 @@ DASHBOARD_HTML = r"""<!doctype html>
     if (!o.fromHash) setHash("#/shape/" + encodeURIComponent(shapeId));
     currentShapeId = shapeId;
     if (current !== "board") { current = "board"; renderNav(); syncChrome(); }
+    var ticket = viewTicket("board");
     // A refresh after an action keeps the page up until the new state arrives.
-    if (!o.refresh) mountLoading(skeleton("detail"));
+    if (!o.refresh) mountLoading(skeleton("detail"), ticket);
     var shape, trace;
     try {
       shape = (await api("/shapes/" + encodeURIComponent(shapeId))).shape;
@@ -3801,10 +4868,11 @@ DASHBOARD_HTML = r"""<!doctype html>
       }
       if (guideReady) await guideReady;
       await loadBlockers();   // the plain sentences for anything this test still needs
-    } catch (e) { return mount(fail(e)); }
-    if (currentShapeId !== shapeId) return;   // the person moved on while this loaded
+    } catch (e) { return mount(fail(e), ticket); }
+    // The person moved on while this loaded.
+    if (currentShapeId !== shapeId || stale(ticket)) return;
     var keep = o.refresh ? viewEl.scrollTop : 0;
-    mount(shapeDetail(shape, trace, o.tab));
+    mount(shapeDetail(shape, trace, o.tab), ticket);
     if (keep) viewEl.scrollTop = keep;
     if (o.then) followThrough(o.then, o.tab);
   }
@@ -4624,7 +5692,8 @@ DASHBOARD_HTML = r"""<!doctype html>
   ];
 
   async function renderAgents(justIssued) {
-    mount(spinner("Loading agents…"));
+    var ticket = viewTicket("agents");
+    mount(spinner("Loading agents…"), ticket);
     var agents = [], activity = {};
     try {
       agents = (await adminApi("/agents")).agents || [];
@@ -4637,7 +5706,8 @@ DASHBOARD_HTML = r"""<!doctype html>
         if (String(e.action).indexOf("denied") >= 0) a.denials++; else a.reads++;
         if (!a.last) a.last = e.created_at;
       });
-    } catch (e) { return mount(fail(e)); }
+    } catch (e) { return mount(fail(e), ticket); }
+    if (stale(ticket)) return;   // the person moved on while this loaded
 
     var root = el("div", { class: "detail" }, [el("div", { class: "guide-slot" })]);
     var name = el("input", { placeholder: "agent name (e.g. Claude Desktop)",
@@ -4655,7 +5725,7 @@ DASHBOARD_HTML = r"""<!doctype html>
         var r = await adminApi("/agents", jsonPost({ name: name.value.trim(), scope: scope.value }));
         loadStatus();
         renderAgents(r);
-      } catch (e) { clear(issued); issued.appendChild(fail(e)); }
+      } catch (e) { clear(issued); issued.appendChild(fail(registerError(e))); }
     };
 
     root.appendChild(box("Connect an agent", [
@@ -4726,17 +5796,19 @@ DASHBOARD_HTML = r"""<!doctype html>
           return el("span", { class: "chip strike", text: t });
         }))
     ]));
-    mount(root);
+    mount(root, ticket);
   }
 
   // ---- governance -----------------------------------------------------------------------
   async function renderGovernance() {
-    mount(spinner("Loading governance…"));
+    var ticket = viewTicket("governance");
+    mount(spinner("Loading governance…"), ticket);
     var cfg, audit;
     try {
       cfg = await adminApi("/config/scrub");
       audit = await api("/audit?limit=200");
-    } catch (e) { return mount(fail(e)); }
+    } catch (e) { return mount(fail(e), ticket); }
+    if (stale(ticket)) return;   // the person moved on while this loaded
 
     var root = el("div", { class: "detail" }, [el("div", { class: "guide-slot" })]);
     // Wire shape = the host's ScrubConfig document, verbatim: extra_redactions is a
@@ -4890,7 +5962,7 @@ DASHBOARD_HTML = r"""<!doctype html>
         ])
       ]));
     }
-    mount(root);
+    mount(root, ticket);
   }
 
   // ---- URL state ------------------------------------------------------------------------

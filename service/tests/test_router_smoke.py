@@ -17,6 +17,8 @@ class FakeDB:
         q = query.strip().upper()
         if q.startswith("INSERT"):
             self.rows[params[0]] = {"footsteps": params[5], "user_id": params[3]}
+        elif q.startswith("DELETE FROM STEPSTITCH_TRACE_LINKS"):
+            pass        # links of deleted traces: this fake stores none
         elif q.startswith("DELETE") and "RETENTION_EXPIRES_AT" in q:
             # purge path: simulate all rows being expired
             self.rows = {}

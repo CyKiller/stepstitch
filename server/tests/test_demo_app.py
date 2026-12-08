@@ -275,3 +275,277 @@ def test_hosted_needs_you_shows_the_proven_fix_and_the_failed_one(client):
     for items in groups.values():
         for item in items:
             assert "—" not in item["title"], item["title"]
+
+
+# --- the role pages in the hosted sample --------------------------------------------------------
+
+def _all_events(client, limit):
+    pages, cursor = [], None
+    while True:
+        url = f"{_API}/events?limit={limit}" + (f"&after={cursor}" if cursor else "")
+        page = client.get(url).json()
+        if not page["events"]:
+            return pages
+        pages.append(page["events"])
+        cursor = page["next"]
+
+
+def test_sample_overview_has_two_apps_and_a_claimed_fix(client):
+    overview = client.get(f"{_API}/shapes").json()["overview"]
+    lead = overview["leadership"]
+    # Real numbers, computed from the dataset rows by the host's own code path.
+    assert lead["covered_since"] and lead["window_start"]
+    assert lead["median_report_to_proven_hours"] == 2.0
+    assert lead["reports_fixed"] == 1 and lead["came_back"] == 0
+    assert sum(w["proven"] or 0 for w in lead["weeks"]) == 1
+    by_app = {a["id"]: a for a in lead["by_app"]}
+    assert set(by_app) == {"demo-bank-web", "demo-bank-mobile-web"}
+    assert by_app["demo-bank-web"]["name"] == "Online banking"
+    assert by_app["demo-bank-mobile-web"]["name"] == "Mobile web banking"
+    head = overview["headline"]
+    assert head["claimed_unproven"] == 1
+    assert head["proven_first_7d"] == 1
+    assert head["median_report_to_proven_hours"] == 2.0
+    # The app filter narrows the shapes, and the names come from the dataset.
+    mobile = client.get(f"{_API}/shapes?app=demo-bank-mobile-web").json()
+    assert mobile["shapes"]
+    assert all(any(a["id"] == "demo-bank-mobile-web" for a in s["apps"])
+               for s in mobile["shapes"])
+    apps = client.get("/admin/config/apps").json()
+    assert apps["apps"]["demo-bank-web"]["name"] == "Online banking"
+    assert apps["seen"] == ["demo-bank-mobile-web", "demo-bank-web"]
+    # A needs-you row carries when it started waiting and its newest link.
+    items = [i for g in overview["needs_you"] for i in g["items"]]
+    assert all(i["waiting_since"] for i in items)
+    claimed = [i for i in items if (i["newest_link"] or {}).get("status") == "claimed_fixed"]
+    assert len(claimed) == 1
+
+
+def test_sample_links_are_served_from_the_dataset(client):
+    fixed = client.get(f"{_API}/session/trc_demo_transfer_fixed/links").json()["links"]
+    assert [lk["status"] for lk in fixed] == ["closed"]
+    statuses = {}
+    for trace in load_dataset()["traces"]:
+        for lk in client.get(f"{_API}/session/{trace['id']}/links").json()["links"]:
+            statuses[lk["status"]] = statuses.get(lk["status"], 0) + 1
+    assert statuses == {"open": 1, "claimed_fixed": 1, "closed": 1}
+
+
+def test_sample_events_feed_pages(client):
+    whole = _all_events(client, 200)
+    assert len(whole) == 1
+    everything = whole[0]
+    kinds = {e["type"] for e in everything}
+    assert {"report.received", "fix.verified", "fix.failed_proof", "fix.claimed",
+            "link.updated"} <= kinds
+    # Paging by a small limit gives the same events in the same order, none twice.
+    paged = [e for page in _all_events(client, 3) for e in page]
+    assert [e["id"] for e in paged] == [e["id"] for e in everything]
+    assert len({e["id"] for e in paged}) == len(paged)
+    # An event never carries report text, labels or URLs.
+    for e in everything:
+        assert set(e) <= {"id", "type", "at", "trace_id", "app_id", "stage",
+                          "link_id", "status"}
+    assert client.get(f"{_API}/events?after=bad").status_code == 400
+
+
+def test_sample_status_route_reports_fixed_for_the_proven_example(client):
+    def status(trace_id):
+        r = client.get(f"{_API}/session/{trace_id}/status")
+        assert r.status_code == 200
+        assert set(r.json()) == {"trace_id", "status", "updated_at"}
+        return r.json()["status"]
+    assert status("trc_demo_transfer_fixed") == "fixed"
+    assert status("trc_demo_card_untriaged") == "received"
+    assert status("trc_demo_payee_fix_failed") == "in_progress"
+    assert client.get(f"{_API}/session/nope/status").status_code == 404
+
+
+def test_sample_refuses_link_and_config_writes(client):
+    body = {"label": "x", "url": "https://example.test/x", "kind": "ticket"}
+    for method, path in [
+        ("POST", f"{_API}/session/trc_demo_transfer_fixed/links"),
+        ("PUT", f"{_API}/links/lnk_demo_ticket_closed"),
+        ("PUT", "/admin/config/apps"),
+        ("DELETE", f"{_API}/session/by-user/demo-user-1"),
+        ("POST", "/admin/agents/agt_demo_ci/revoke"),
+        ("POST", "/admin/agents"),
+    ]:
+        r = client.request(method, path, json=body)
+        assert r.status_code == 403 and "read-only" in r.text, (method, path)
+    links = client.get(f"{_API}/session/trc_demo_transfer_fixed/links").json()["links"]
+    assert [lk["status"] for lk in links] == ["closed"]
+
+
+def test_sample_posture_facts_come_from_the_dataset_or_the_package(client):
+    dataset = load_dataset()
+    posture = client.get("/admin/posture").json()
+    assert posture["demo"] is True
+    assert client.get("/admin/config/apps").json()["demo"] is True
+    assert posture["profile"] == "financial-services-enterprise"
+    assert posture["retention_days"] == 30
+    assert posture["distinct_users"] == len({t["user_id"] for t in dataset["traces"]})
+    assert posture["last_report_at"] == max(t["created_at"] for t in dataset["traces"])
+    assert posture["sdk_version"] == "0.8.0"
+    # No fact without a source: the sample has no refusal rows and no purge job.
+    assert not any(a["action"] == "stepstitch.scrub_reject" for a in dataset["audit"])
+    assert "scrub_refusals_7d" not in posture
+    assert "purge_interval_hours" not in posture
+
+
+def test_sample_audit_pages_by_cursor(client):
+    first = client.get(f"{_API}/audit?limit=4").json()
+    assert len(first["entries"]) == 4 and first["next"]
+    seen = [e["id"] for e in first["entries"]]
+    cursor = first["next"]
+    while cursor:
+        page = client.get(f"{_API}/audit?limit=4&before={cursor}").json()
+        seen += [e["id"] for e in page["entries"]]
+        cursor = page["next"]
+    assert len(seen) == len(set(seen)) == len(load_dataset()["audit"])
+
+
+# --- review round: write guard, reserved hosts, unanswered queries ---------------------------
+
+def _urls(node):
+    if isinstance(node, str):
+        if node.startswith(("http://", "https://")):
+            yield node
+    elif isinstance(node, dict):
+        for value in node.values():
+            yield from _urls(value)
+    elif isinstance(node, list):
+        for value in node:
+            yield from _urls(value)
+
+
+def test_every_url_in_the_sample_is_on_a_reserved_test_host():
+    from urllib.parse import urlsplit
+    found = list(_urls(load_dataset()))
+    assert found
+    for url in found:
+        assert (urlsplit(url).hostname or "").endswith(".test"), url
+
+
+def _sample_ids():
+    data = load_dataset()
+    return {
+        "trace_id": [t["id"] for t in data["traces"]],
+        "link_id": [lk["id"] for lk in data["trace_links"]],
+        "target_user_id": ["demo-user-1"],
+        "user_id": ["demo-user-1"],
+        "correlation_id": ["corr-1"],
+        "shape_id": ["x"],
+    }
+
+
+def _routes(app, methods):
+    """(method, templated path) for every route the app mounts, from its own OpenAPI table."""
+    out = []
+    for path, ops in app.openapi()["paths"].items():
+        for method in ops:
+            if method.upper() in methods:
+                out.append((method.upper(), path))
+    return out
+
+
+_PREVIEW_IDS = ["export-preview", "financial-services-export-preview"]
+
+
+def _fill(path, values):
+    import re
+    names = re.findall(r"{(\w+)}", path)
+    for name in names:
+        path = path.replace("{" + name + "}", values)
+    return path
+
+
+def test_no_write_gets_past_the_guard_on_any_route():
+    import re
+    app = build_demo_app()
+    ids = _sample_ids()
+    # Every route, every non-GET method (not only the ones the route declares), with each
+    # path parameter filled by a sample id and by the preview suffixes themselves.
+    paths = sorted({p for _, p in _routes(app, {"GET", "POST", "PUT", "PATCH", "DELETE"})})
+    allowed = re.compile(r".*/session/[^/]+/(financial-services-)?export-preview")
+    client = TestClient(build_demo_app(), raise_server_exceptions=False)
+    checked = 0
+    for template in paths:
+        names = re.findall(r"{(\w+)}", template)
+        fills = [ids.get(names[0], ["x"])[0] if names else ""] + _PREVIEW_IDS if names else [""]
+        for fill in fills:
+            path = _fill(template, fill)
+            for method in ("POST", "PUT", "PATCH", "DELETE"):
+                r = client.request(method, path, json={})
+                checked += 1
+                if method == "POST" and allowed.fullmatch(path):
+                    assert r.status_code < 500, (method, path, r.status_code)
+                    continue
+                assert r.status_code in (403, 404, 405), (method, path, r.status_code)
+    assert checked > 100
+    # The two preview paths are the only writes-by-name the guard lets through, and only POST.
+    for suffix in ("export-preview", "financial-services-export-preview"):
+        trace = ids["trace_id"][0]
+        assert client.post(f"{_API}/session/{trace}/{suffix}", json={}).status_code == 200
+        for method in ("PUT", "PATCH", "DELETE"):
+            assert client.request(method, f"{_API}/session/{trace}/{suffix}").status_code == 403
+        assert client.delete(f"{_API}/session/by-user/{suffix}").status_code == 403
+
+
+def test_every_get_route_is_answered_by_the_recorded_store():
+    import re
+    app = build_demo_app(strict=True)
+    client = TestClient(app, raise_server_exceptions=False)
+    ids = _sample_ids()
+    data = load_dataset()
+    apps = sorted({t["app_id"] for t in data["traces"]})
+    extra = {
+        f"{_API}/shapes": ["", "?app=" + apps[0], "?weeks=4", "?app=" + apps[1] + "&weeks=8"],
+        f"{_API}/events": ["", "?limit=3", "?after=bad"],
+        f"{_API}/audit": ["", "?limit=4", "?action=x"],
+    }
+    seen = 0
+    for _, template in _routes(app, {"GET"}):
+        names = re.findall(r"{(\w+)}", template)
+        fills = ids[names[0]] if names and names[0] in ids else (["x"] if names else [""])
+        for fill in fills:
+            path = _fill(template, fill)
+            for query in extra.get(path, [""]):
+                r = client.get(path + query)
+                seen += 1
+                assert r.status_code < 500, (path + query, r.status_code, r.text[:200])
+    # Walk the event and audit cursors to their ends.
+    cursor = client.get(f"{_API}/events?limit=3").json()["next"]
+    while cursor:
+        page = client.get(f"{_API}/events?limit=3&after={cursor}").json()
+        assert page["events"] or page["next"] is None
+        cursor = page["next"] if page["events"] else None
+    cursor = client.get(f"{_API}/audit?limit=4").json()["next"]
+    while cursor:
+        cursor = client.get(f"{_API}/audit?limit=4&before={cursor}").json()["next"]
+    assert seen > 40
+    assert app.state.store.unanswered == set()
+
+
+def test_the_store_records_a_query_it_does_not_know_instead_of_answering_empty():
+    import asyncio
+
+    from server.demo import _ReadOnlyStore
+    store = _ReadOnlyStore(load_dataset(), strict=True)
+    known = "SELECT red_verdict, frozen_at FROM stepstitch_frozen_repros WHERE trace_id = ?"
+    assert asyncio.run(store.fetchone(known, ("t",))) is None
+    for query in (known + " AND 1 = 1",                                  # a longer query
+                  "SELECT count(*) FROM stepstitch_new_table",
+                  "SELECT footsteps, project_id, app_id FROM stepstitch_traces WHERE id = ?"):
+        with pytest.raises(LookupError):
+            asyncio.run(store.fetchone(query, (load_dataset()["traces"][0]["id"],)))
+    with pytest.raises(LookupError):
+        asyncio.run(store.fetchall("SELECT x FROM stepstitch_new_table", ()))
+    assert len(store.unanswered) == 4
+
+
+def test_the_sample_lists_tokens_with_the_keys_the_real_host_sends(client):
+    # The real host always sends last_used; the sample's Security page reads the same key.
+    for agent in client.get("/admin/agents").json()["agents"]:
+        assert {"id", "name", "scope", "revoked", "created_at", "created_by",
+                "last_used"} <= set(agent)

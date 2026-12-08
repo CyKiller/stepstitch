@@ -41,12 +41,81 @@ test.describe("public demo console", () => {
     // The header line's three numbers, and the open failures grouped by the next action.
     await expect(page.locator(".ny-top h1")).toContainText(/need(s)? you/)
     await expect(page.locator(".ny-stats")).toContainText("proven fixed this week")
-    await expect(page.locator(".ny-stats")).toContainText("affected by open failures")
+    await expect(page.locator(".ny-stats")).toContainText("reports in open failures")
     await expect(page.locator(".ny-group").first()).toBeVisible()
     await page.getByRole("button", { name: "Trends", exact: true }).first().click()
     await expect(page).toHaveURL(/#\/trends$/)
     await expect(page.locator(".hero")).toContainText("open right now")
     await expect(page.locator(".stripe")).toContainText("Proven fixed")
+  })
+
+  test("each role front page renders its heading, and the keyboard switches roles", async ({ page }) => {
+    await expect(page.locator(".ny-top h1")).toBeVisible()
+    await page.waitForLoadState("networkidle")
+    const heading = page.locator(".ny-top h1")
+    const pages: Array<[string, RegExp]> = [
+      ["support", /Where is this customer's report\?/],
+      ["security", /What StepStitch holds, and who can reach it/],
+      ["leadership", /Are customer bugs getting fixed, and can we prove it\?/],
+      ["engineering", /need(s)? you/],
+    ]
+    for (const [role, title] of pages) {
+      // Focus the role's button in the sidebar and press Enter: no mouse involved.
+      const button = page.locator(`#rolenav button[data-role="${role}"]`)
+      await button.focus()
+      await page.keyboard.press("Enter")
+      await expect(button).toHaveAttribute("aria-pressed", "true")
+      await expect(heading).toHaveText(title)
+      // The page re-renders; focus stays on the same role button.
+      await expect(page.locator(`#rolenav button[data-role="${role}"]`)).toBeFocused()
+    }
+  })
+
+  test("under 860px the pill bar is the role switch, and the sidebar names the role once", async ({ page }) => {
+    await page.setViewportSize({ width: 400, height: 800 })
+    await page.reload()
+    const bar = page.locator(".rolebar")
+    await expect(bar).toBeVisible()
+    const heading = page.locator(".ny-top h1")
+    await bar.getByRole("button", { name: "Leadership" }).click()
+    await expect(bar.getByRole("button", { name: "Leadership" })).toHaveAttribute("aria-pressed", "true")
+    await expect(heading).toHaveText(/Are customer bugs getting fixed/)
+    // The hosted sample holds a few days, so Leadership opens on the span that fills its chart.
+    await expect(page.locator(".ny-sub")).toContainText("Last 4 weeks")
+    // The role's name is under "View as" only; the Console entry is its front page.
+    await expect(page.locator("#nav .snav", { hasText: "Front page" })).toHaveCount(1)
+    await expect(page.locator("#nav .snav", { hasText: "Leadership" })).toHaveCount(0)
+    await bar.getByRole("button", { name: "Security" }).click()
+    await expect(heading).toHaveText(/What StepStitch holds/)
+    // The sample keeps no audit, and its page says it is a recording.
+    await expect(page.locator(".ny-sub")).toContainText("Recorded example: every line comes from the recorded host.")
+    await expect(page.locator("main")).not.toContainText("Reading the log is recorded in it too")
+    // These pages have no guide slot after the title.
+    await expect(page.locator(".ny-top .guide-slot")).toHaveCount(0)
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+  })
+
+  test("on a phone, a Support answer folds the guide so the customer sentence shows", async ({ page }) => {
+    await page.setViewportSize({ width: 400, height: 800 })
+    await page.reload()
+    const bar = page.locator(".rolebar")
+    await bar.getByRole("button", { name: "Support" }).click()
+    await expect(page.locator(".ny-top h1")).toHaveText(/Where is this customer's report\?/)
+    // The guide opens as a sheet over the bottom of the screen.
+    await expect(page.locator("#guide")).not.toHaveClass(/\bmin\b/)
+    await page.locator(".rv-table .ny-title").first().click()
+    const answer = page.locator(".rv-result .rv-card")
+    await expect(answer).toBeVisible()
+    // The answer folded the guide to its chip, and every line of the answer is on screen.
+    await expect(page.locator("#guide")).toHaveClass(/\bmin\b/)
+    const box = await answer.boundingBox()
+    const chip = await page.locator("#guide .gd-min").boundingBox()
+    expect(box && chip && box.y >= 0 && box.y + box.height <= chip.y).toBe(true)
+    // Show brings the sheet back; the saved choice was never changed.
+    await page.locator("#guide .gd-min").click()
+    await expect(page.locator("#guide")).not.toHaveClass(/\bmin\b/)
+    await bar.getByRole("button", { name: "Leadership" }).click()
+    await expect(page.locator("#guide")).not.toHaveClass(/\bmin\b/)
   })
 
   test("shows every lifecycle stage on the board", async ({ page }) => {

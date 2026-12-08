@@ -14,7 +14,7 @@ import os
 
 import pytest
 
-from server.tests.storage_suite import storage_roundtrip
+from server.tests.storage_suite import storage_new_sql, storage_roundtrip
 
 DB_URL = os.environ.get("STEPSTITCH_TEST_DATABASE_URL")
 pytestmark = pytest.mark.skipif(
@@ -22,7 +22,7 @@ pytestmark = pytest.mark.skipif(
 )
 
 
-async def _roundtrip() -> None:
+async def _roundtrip(suite=storage_roundtrip) -> None:
     import asyncpg
 
     from server.db import build_db_callables, ensure_schema
@@ -32,13 +32,17 @@ async def _roundtrip() -> None:
         await ensure_schema(pool)
         await pool.execute(
             "TRUNCATE stepstitch_traces, stepstitch_verifications, stepstitch_audit, "
-            "stepstitch_agents, stepstitch_config"
+            "stepstitch_agents, stepstitch_config, stepstitch_trace_links"
         )
         execute, fetchone, fetchall = build_db_callables(pool)
-        await storage_roundtrip(execute, fetchone, fetchall)
+        await suite(execute, fetchone, fetchall)
     finally:
         await pool.close()
 
 
 def test_pg_roundtrip_traces_verifications_audit():
     asyncio.run(_roundtrip())
+
+
+def test_pg_new_sql_paging_last_used_posture_links_events_leadership():
+    asyncio.run(_roundtrip(storage_new_sql))

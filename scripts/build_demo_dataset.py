@@ -47,9 +47,37 @@ from stepstitch_service.verification.verdict import (
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 OUT = ROOT / "server" / "demo_dataset.json"
+# The copy the packaged app loads; kept byte-identical to OUT (a test guards it).
+HOST_COPY = ROOT / "service" / "stepstitch_service" / "host" / "demo_dataset.json"
 
 # A fixed "now" so the committed file is stable. The console renders relative days from these.
 NOW = datetime(2026, 7, 20, 12, 0, 0, tzinfo=timezone.utc)
+
+
+DEFAULT_APP = "demo-bank-web"
+
+# Plain, generic names for the two recorded apps: what the role pages show instead of the ids.
+APP_LABELS = {"apps": {
+    "demo-bank-web": {"name": "Online banking", "owner": "Web team"},
+    "demo-bank-mobile-web": {"name": "Mobile web banking", "owner": "Mobile team"},
+}}
+
+# One link of each status, pointing at example hosts that do not exist. A link is a pointer
+# and carries no report text. ``*_days_ago`` count back from NOW; ``trace`` is the failure it is on.
+LINKS = [
+    {"id": "lnk_demo_ticket_closed", "trace": "trc_demo_transfer_fixed", "kind": "ticket",
+     "label": "DEMO-212 Transfer settlement error",
+     "url": "https://tracker.example.test/browse/DEMO-212", "status": "closed",
+     "created_by": "demo-operator", "created_days_ago": 0.1, "updated_days_ago": 0.05},
+    {"id": "lnk_demo_pr_claimed", "trace": "trc_demo_statement_reproduced",
+     "kind": "pull_request", "label": "PR #490 Stream the statement export",
+     "url": "https://git.example.test/bank/pull/490", "status": "claimed_fixed",
+     "created_by": "ci@demo-bank", "created_days_ago": 1.2, "updated_days_ago": 0.8},
+    {"id": "lnk_demo_ticket_open", "trace": "trc_demo_payee_fix_failed", "kind": "ticket",
+     "label": "DEMO-198 Payee save error",
+     "url": "https://tracker.example.test/browse/DEMO-198", "status": "open",
+     "created_by": "demo-operator", "created_days_ago": 2.9, "updated_days_ago": 2.9},
+]
 
 
 def ts(days_ago: float) -> datetime:
@@ -94,7 +122,7 @@ SCENARIOS = [
         # 5 of 5 times before the fix, the hidden check also reproduced it, and after the
         # fix it passed 5 of 5 with the hidden check passing. Only this row carries them.
         "verifications": [(False, True, "PR #482 — guard the settlement ledger call",
-                           "https://github.com/example/bank/actions/runs/1482",
+                           "https://ci.example.test/bank/runs/1482",
                            {"red_runs": 5, "red_failures": 5,
                             "held_out_red_verdict": "reproduced",
                             "runs": 5, "runs_passed": 5, "held_out_result": "passed"})],
@@ -106,6 +134,7 @@ SCENARIOS = [
         # fixed this before". Making it an exact match instead would merge the two traces
         # into one shape and the stage would never appear.
         "id": "trc_demo_transfer_repeat",
+        "app_id": "demo-bank-mobile-web",
         "route": "/accounts/:id/transfer",
         "selector": "[data-testid=confirm-and-send]",
         "endpoint": "/api/accounts/:id/transfers",
@@ -130,10 +159,11 @@ SCENARIOS = [
         "explanation": "Saving a payee returns an error. Call me on 555-012-3456.",
         "days_ago": 3.1,
         "verifications": [(False, False, "PR #468 — first attempt",
-                           "https://github.com/example/bank/actions/runs/1468")],
+                           "https://ci.example.test/bank/runs/1468")],
     },
     {
         "id": "trc_demo_search_repro_invalid",
+        "app_id": "demo-bank-mobile-web",
         "route": "/search",
         "selector": "[data-testid=run-search]",
         "endpoint": "/api/search",
@@ -143,10 +173,11 @@ SCENARIOS = [
         # The reproduction PASSED on the buggy build: it never reproduced. Honest, and a
         # first-class outcome rather than a hidden failure.
         "verifications": [(True, None, None,
-                           "https://github.com/example/bank/actions/runs/1455")],
+                           "https://ci.example.test/bank/runs/1455")],
     },
     {
         "id": "trc_demo_card_untriaged",
+        "app_id": "demo-bank-mobile-web",
         "route": "/cards/:id/freeze",
         "selector": "[data-testid=freeze-card]",
         "endpoint": "/api/cards/:id/freeze",
@@ -177,7 +208,7 @@ def build() -> dict:
         created = ts(scenario["days_ago"])
         traces.append({
             "id": scenario["id"],
-            "app_id": "demo-bank-web",
+            "app_id": scenario.get("app_id", DEFAULT_APP),
             "project_id": "demo-bank",
             "user_id": f"demo-user-{index + 1}",
             "explanation": scrubbed["explanation"],
@@ -231,12 +262,32 @@ def build() -> dict:
                 "created_at": reported.isoformat(),
             })
 
+    trace_links = []
+    for link in LINKS:
+        trace_links.append({
+            "id": link["id"], "trace_id": link["trace"], "kind": link["kind"],
+            "label": link["label"], "url": link["url"], "status": link["status"],
+            "created_by": link["created_by"],
+            "created_at": ts(link["created_days_ago"]).isoformat(),
+            "updated_at": ts(link["updated_days_ago"]).isoformat(),
+        })
+        audit.append({
+            "id": f"aud_{link['id']}",
+            "action": "stepstitch.link_created",
+            "actor": link["created_by"],
+            "detail": json.dumps({"link_id": link["id"], "trace_id": link["trace"],
+                                  "kind": link["kind"]}),
+            "created_at": ts(link["created_days_ago"]).isoformat(),
+        })
+
     return {
         "schema": "stepstitch.demo_dataset/v1",
         "generated_from": "scripts/build_demo_dataset.py",
         "note": "Synthetic. Produced by the real StepStitch pipeline. No real user data.",
         "profile": policy.name,
         "now": NOW.isoformat(),
+        "app_labels": APP_LABELS,
+        "trace_links": trace_links,
         "traces": traces,
         "verifications": verifications,
         "audit": audit,
@@ -247,9 +298,11 @@ def main() -> int:
     dataset = build()
     # bytes, not write_text: Windows would turn "\n" into CRLF and the file would differ from
     # the one CI regenerates on Linux.
-    OUT.write_bytes((json.dumps(dataset, indent=2, sort_keys=True) + "\n").encode("utf-8"))
+    payload = (json.dumps(dataset, indent=2, sort_keys=True) + "\n").encode("utf-8")
+    for target in (OUT, HOST_COPY):
+        target.write_bytes(payload)
     verdicts = sorted({v["verdict"] for v in dataset["verifications"]})
-    print(f"wrote {OUT.relative_to(ROOT)}")
+    print(f"wrote {OUT.relative_to(ROOT)} and {HOST_COPY.relative_to(ROOT)}")
     print(f"  {len(dataset['traces'])} traces, {len(dataset['verifications'])} verifications")
     print(f"  verdicts: {', '.join(verdicts)}")
     return 0
