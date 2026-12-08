@@ -14,7 +14,7 @@ nothing. The full CI gate is re-run as the release gate before any artifact is p
 | Suite | Tests | Command |
 |---|---|---|
 | Service (compiler, router, privacy, connectors) | **1498** (4 skipped) | `PYTHONPATH=service pytest service/tests/` |
-| Host (auth, dashboard, real Postgres) | **528** (1 skipped) | `PYTHONPATH=service pytest server/tests/` |
+| Host (auth, dashboard, real Postgres) | **531** (1 skipped) | `PYTHONPATH=service pytest server/tests/` |
 | SDK (type-check + redaction proof) | **41** | `npx vitest run` |
 | Web (marketing site + copy claims) | **233** | `cd web && npx vitest run` |
 

@@ -95,6 +95,29 @@ test.describe("public demo console", () => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
   })
 
+  test("on a phone, a Support answer folds the guide so the customer sentence shows", async ({ page }) => {
+    await page.setViewportSize({ width: 400, height: 800 })
+    await page.reload()
+    const bar = page.locator(".rolebar")
+    await bar.getByRole("button", { name: "Support" }).click()
+    await expect(page.locator(".ny-top h1")).toHaveText(/Where is this customer's report\?/)
+    // The guide opens as a sheet over the bottom of the screen.
+    await expect(page.locator("#guide")).not.toHaveClass(/\bmin\b/)
+    await page.locator(".rv-table .ny-title").first().click()
+    const answer = page.locator(".rv-result .rv-card")
+    await expect(answer).toBeVisible()
+    // The answer folded the guide to its chip, and every line of the answer is on screen.
+    await expect(page.locator("#guide")).toHaveClass(/\bmin\b/)
+    const box = await answer.boundingBox()
+    const chip = await page.locator("#guide .gd-min").boundingBox()
+    expect(box && chip && box.y >= 0 && box.y + box.height <= chip.y).toBe(true)
+    // Show brings the sheet back; the saved choice was never changed.
+    await page.locator("#guide .gd-min").click()
+    await expect(page.locator("#guide")).not.toHaveClass(/\bmin\b/)
+    await bar.getByRole("button", { name: "Leadership" }).click()
+    await expect(page.locator("#guide")).not.toHaveClass(/\bmin\b/)
+  })
+
   test("shows every lifecycle stage on the board", async ({ page }) => {
     await page.getByRole("button", { name: "Failures", exact: true }).first().click()
     const sidebar = page.locator("#stagenav")

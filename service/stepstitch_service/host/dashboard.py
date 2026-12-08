@@ -1534,6 +1534,7 @@ DASHBOARD_HTML = r"""<!doctype html>
     if (!node.hasAttribute("data-failure-page")) {
       pageShape = null; pageTrace = null; pageNext = null; selectTab = null;
     }
+    guideFolded = false;   // a new page opens with the guide as the person left it
     attachGuide();
   }
   function mountLoading(node, ticket) {
@@ -3531,6 +3532,22 @@ DASHBOARD_HTML = r"""<!doctype html>
     setPref("guide_closed_" + guideKey(), mode === "closed");
     setPref("guide_min_" + guideKey(), mode === "min");
   }
+  // Folded for this page only: on a narrow screen the open guide is a sheet over the bottom
+  // half, so a page that has just shown its answer folds it to the chip. The saved choice is
+  // untouched; the next page mounts with it, and Show unfolds it at once.
+  var guideFolded = false;
+  function shownGuideMode() {
+    var m = guideMode();
+    return guideFolded && m === "open" ? "min" : m;
+  }
+  function narrowScreen() {
+    return !!(window.matchMedia && window.matchMedia("(max-width: 900px)").matches);
+  }
+  function foldGuideForAnswer() {
+    if (!narrowScreen() || guideMode() !== "open" || guideFolded) return;
+    guideFolded = true;
+    attachGuide();
+  }
   function guideSteps(state) {
     var steps = (state.steps || []).map(function (s) {
       return { id: s.id, done: !!s.done, detail: s.detail || "" };
@@ -3563,6 +3580,7 @@ DASHBOARD_HTML = r"""<!doctype html>
     if (hit) openShape(hit.shape_id, { tab: tab });
   }
   function reopenGuide() {
+    guideFolded = false;
     setGuideMode("open");
     attachGuide();
     var first = document.querySelector("#guide button");
@@ -3661,7 +3679,7 @@ DASHBOARD_HTML = r"""<!doctype html>
     var doneN = steps.filter(function (s) { return s.done; }).length;
     var cur = state.recorded ? null : steps.filter(function (s) { return !s.done; })[0] || null;
     var count = state.recorded ? "Recorded example" : doneN + " of 4";
-    if (guideMode() === "min") {
+    if (shownGuideMode() === "min") {
       return el("aside", { class: "guide-dock min", "aria-label": "Getting started" }, [
         el("button", { class: "gd-min", onclick: reopenGuide }, [
           el("b", { text: "Getting started" }),
@@ -3730,7 +3748,7 @@ DASHBOARD_HTML = r"""<!doctype html>
     var node = renderGuide(guide);
     node.id = "guide";
     (viewEl.querySelector(".guide-slot") || page).appendChild(node);
-    viewEl.classList.add(guideMode() === "open" ? "guided" : "guided-min");
+    viewEl.classList.add(shownGuideMode() === "open" ? "guided" : "guided-min");
     syncGuideTop();
   }
   function syncGuideTop() {
@@ -4379,6 +4397,7 @@ DASHBOARD_HTML = r"""<!doctype html>
       }
       if (mine !== latest) return;      // a newer lookup is on its way
       show(node);
+      foldGuideForAnswer();             // on a phone the open guide would cover the answer
       if (out.scrollIntoView) out.scrollIntoView({ block: "start" });
     }
     var form = el("form", { class: "rv-search", onsubmit: function (ev) {
