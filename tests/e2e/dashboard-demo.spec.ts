@@ -71,6 +71,30 @@ test.describe("public demo console", () => {
     }
   })
 
+  test("under 860px the pill bar is the role switch, and the sidebar names the role once", async ({ page }) => {
+    await page.setViewportSize({ width: 400, height: 800 })
+    await page.reload()
+    const bar = page.locator(".rolebar")
+    await expect(bar).toBeVisible()
+    const heading = page.locator(".ny-top h1")
+    await bar.getByRole("button", { name: "Leadership" }).click()
+    await expect(bar.getByRole("button", { name: "Leadership" })).toHaveAttribute("aria-pressed", "true")
+    await expect(heading).toHaveText(/Are customer bugs getting fixed/)
+    // The hosted sample holds a few days, so Leadership opens on the span that fills its chart.
+    await expect(page.locator(".ny-sub")).toContainText("Last 4 weeks")
+    // The role's name is under "View as" only; the Console entry is its front page.
+    await expect(page.locator("#nav .snav", { hasText: "Front page" })).toHaveCount(1)
+    await expect(page.locator("#nav .snav", { hasText: "Leadership" })).toHaveCount(0)
+    await bar.getByRole("button", { name: "Security" }).click()
+    await expect(heading).toHaveText(/What StepStitch holds/)
+    // The sample keeps no audit, and its page says it is a recording.
+    await expect(page.locator(".ny-sub")).toContainText("Recorded example: every line comes from the recorded host.")
+    await expect(page.locator("main")).not.toContainText("Reading the log is recorded in it too")
+    // These pages have no guide slot after the title.
+    await expect(page.locator(".ny-top .guide-slot")).toHaveCount(0)
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+  })
+
   test("shows every lifecycle stage on the board", async ({ page }) => {
     await page.getByRole("button", { name: "Failures", exact: true }).first().click()
     const sidebar = page.locator("#stagenav")

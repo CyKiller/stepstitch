@@ -714,7 +714,7 @@ DASHBOARD_HTML = r"""<!doctype html>
   .ny-title:hover { background:none; text-decoration:underline; text-underline-offset:3px;
     text-decoration-color:var(--line-strong); }
   .ny-why { font-size:12.5px; color:var(--muted); line-height:1.45; }
-  .ny-meta { font-size:12px; color:var(--faint); }
+  .ny-meta { font-size:12px; color:var(--muted); }
   .ny-fix { display:flex; flex-direction:column; align-items:flex-start; gap:4px; min-width:0; }
   .ny-link { font-size:12px; color:var(--muted); overflow-wrap:anywhere; }
   .ny-link a { color:var(--accent); text-decoration:underline; text-underline-offset:2px; }
@@ -1087,11 +1087,20 @@ DASHBOARD_HTML = r"""<!doctype html>
       // Forwarded so a long-running call (a local reproduction) can be cancelled.
       signal: o.signal
     });
-    if (!res.ok) throw new Error("HTTP " + res.status + " on " + path);
+    if (!res.ok) {
+      var err = new Error("HTTP " + res.status + " on " + path);
+      err.status = res.status;
+      throw err;
+    }
     return res.json();
   }
   function api(path, opts) { return req(API, path, opts); }
   function adminApi(path, opts) { return req(ADMIN, path, opts); }
+  // The host answers 409 when an active token already has the name asked for.
+  var NAME_TAKEN = "A token with that name already exists. Pick another name or revoke the old one.";
+  function registerError(e) {
+    return e && e.status === 409 ? new Error(NAME_TAKEN) : e;
+  }
   function jsonPost(body) {
     return { method: "POST", headers: { "Content-Type": "application/json" },
              body: JSON.stringify(body) };
@@ -1384,8 +1393,8 @@ DASHBOARD_HTML = r"""<!doctype html>
               roleSwitch("rolebtn"));
   }
   function routeLabel(route) {
-    return route.id === "needs" && currentRole() !== "engineering"
-      ? ROLE_LABELS[currentRole()] : route.label;
+    // The role's name lives under "View as"; the entry below it is its front page.
+    return route.id === "needs" && currentRole() !== "engineering" ? "Front page" : route.label;
   }
   function rolePending(role) {
     return el("div", { class: "detail ny" }, [
@@ -2382,6 +2391,7 @@ DASHBOARD_HTML = r"""<!doctype html>
         setupNotes.ci = null;
         renderSetup(state);
       } catch (e) {
+        e = registerError(e);
         setupNotes.ci = { tone: "bad", text: e && e.message ? e.message : String(e) };
         renderSetup(state);
       }
@@ -2986,7 +2996,9 @@ DASHBOARD_HTML = r"""<!doctype html>
     try { data = await res.json(); } catch (e) { data = null; }
     if (!res.ok) {
       var d = data && data.detail;
-      throw new Error(typeof d === "string" && d ? d : "The host answered " + res.status + ".");
+      var err = new Error(typeof d === "string" && d ? d : "The host answered " + res.status + ".");
+      err.status = res.status;
+      throw err;
     }
     return data || {};
   }
@@ -4209,15 +4221,15 @@ DASHBOARD_HTML = r"""<!doctype html>
   // ---- end of the needs-you section ---------------------------------------------------------
 
   // ---- role pages: shared ----
-  // The frame every role page shares: the switch for narrow screens, the title, the slot the
-  // guide docks into, and one line under them. A page puts at most one primary action in its
+  // The frame every role page shares: the switch for narrow screens, the title and one line
+  // under it. It has no guide slot: the guide's steps are for the engineer's loop, and on a
+  // phone its sheet would sit over the answer. A page puts at most one primary action in its
   // body.
   function rolePage(title, sub, kids) {
     return el("div", { class: "detail ny" }, [
       roleBar(),
       el("header", { class: "ny-top" }, [
         el("h1", { text: title }),
-        el("div", { class: "guide-slot" }),
         sub ? el("p", { class: "ny-sub", text: sub }) : null
       ])
     ].concat(kids || []));
@@ -4225,14 +4237,16 @@ DASHBOARD_HTML = r"""<!doctype html>
   function isCount(x) { return typeof x === "number" && isFinite(x); }
   // When something happened, in the words of where the page runs: "20 min ago" on a host, a
   // date on the hosted sample, whose clock stopped when it was recorded.
-  function whenText(iso) {
+  function whenText(iso, nowMs) {
     var t = parseWhen(iso);
     if (t === null) return "";
     if (DEMO) {
       return new Date(t).toLocaleDateString(undefined,
         { day: "numeric", month: "short", timeZone: "UTC" });
     }
-    var waited = waitingText(iso, Date.now());
+    var now = nowMs === undefined ? Date.now() : nowMs;
+    if (t <= now && now - t < 60000) return "just now";
+    var waited = waitingText(iso, now);
     return waited ? waited + " ago" : "";   // a time that has not come yet is not "ago"
   }
   // Tiles: [{ value, label, note }], a note being one line or a list of lines.
@@ -4269,7 +4283,7 @@ DASHBOARD_HTML = r"""<!doctype html>
   var SUPPORT_SAYS = {
     received: "We have your report and it is in the queue.",
     in_progress: "We are working on this. We will confirm when the fix has been verified.",
-    fixed: "This is fixed, and the fix has been verified against your report."
+    fixed: "This is fixed, and the fix has been verified."
   };
   var RECENT_REPORTS = 8;
   function supportSays(status) {
@@ -4365,7 +4379,7 @@ DASHBOARD_HTML = r"""<!doctype html>
       }
       if (mine !== latest) return;      // a newer lookup is on its way
       show(node);
-      if (out.scrollIntoView) out.scrollIntoView({ block: "nearest" });
+      if (out.scrollIntoView) out.scrollIntoView({ block: "start" });
     }
     var form = el("form", { class: "rv-search", onsubmit: function (ev) {
       ev.preventDefault();
@@ -4452,9 +4466,20 @@ DASHBOARD_HTML = r"""<!doctype html>
     }
     return tiles;
   }
+  // Where the page's lines come from. The hosted sample is a recording and keeps no audit, so
+  // it never says that reading the log is recorded.
+  function securityCopy() {
+    return {
+      sub: "For security and compliance. " + (DEMO
+        ? "Recorded example: every line comes from the recorded host."
+        : "Every line here is read from the running host."),
+      note: "Every read and change of evidence, newest first." +
+            (DEMO ? "" : " Reading the log is recorded in it too.")
+    };
+  }
   function lastUsedText(iso) {
     var when = iso ? whenText(iso) : "";
-    return when || "Not seen recently";
+    return when || "No use recorded";
   }
   // Erasing one person's reports needs the host to tell people apart: with one identity there
   // is no one to erase.
@@ -4563,7 +4588,7 @@ DASHBOARD_HTML = r"""<!doctype html>
       el("p", { class: "rv-note", text: "An admin does this with the API, not from the console, " +
         "so that evidence is never erased here by a slip. Each request is recorded in the audit log " +
         "and cannot be undone." }),
-      el("p", { class: "rv-note", text: "Read the Maintenance section of docs/api-reference.md " +
+      el("p", { class: "rv-note", text: "Read the Maintenance section of docs/api-reference.md in the StepStitch repository " +
         "first. Check that your host stores a real user id with each report: a host that stores " +
         "every report under one shared identity would erase all of them." })
     ]);
@@ -4642,8 +4667,7 @@ DASHBOARD_HTML = r"""<!doctype html>
     btn.onclick = function () { return read(null); };
     return el("div", { class: "rv-block" }, [
       el("h3", { text: "Audit log" }),
-      el("p", { class: "rv-note", text: "Every read and change of evidence, newest first. " +
-        "Reading the log is recorded in it too." }),
+      el("p", { class: "rv-note", text: securityCopy().note }),
       el("div", { class: "row-actions" }, [btn]), status, out
     ]);
   }
@@ -4659,7 +4683,7 @@ DASHBOARD_HTML = r"""<!doctype html>
       ? el("p", { class: "rv-note", text: "Expired reports are purged on a schedule. " +
           "There is no purge button here." }) : null;
     return rolePage("What StepStitch holds, and who can reach it",
-      "For security and compliance. Every line here is read from the running host.",
+      securityCopy().sub,
       [tiles.length ? tileList(tiles) : null,
        el("div", { class: "rv-cols" }, [
          tokensCard(agents),
@@ -4674,8 +4698,10 @@ DASHBOARD_HTML = r"""<!doctype html>
   // fixes proven by a passing proof. A claim that nobody proved is a note, never a bar.
   var WEEK_CHOICES = [4, 8, 12, 26];
   function weeksChoice() {
-    var w = parseInt(prefText("weeks", "8"), 10);
-    return WEEK_CHOICES.indexOf(w) < 0 ? 8 : w;
+    // The sample holds a few days, so four weeks is the span that fills its chart.
+    var dflt = DEMO ? 4 : 8;
+    var w = parseInt(prefText("weeks", String(dflt)), 10);
+    return WEEK_CHOICES.indexOf(w) < 0 ? dflt : w;
   }
   function dateText(iso, withYear) {
     var t = parseWhen(iso);
@@ -5680,7 +5706,7 @@ DASHBOARD_HTML = r"""<!doctype html>
         var r = await adminApi("/agents", jsonPost({ name: name.value.trim(), scope: scope.value }));
         loadStatus();
         renderAgents(r);
-      } catch (e) { clear(issued); issued.appendChild(fail(e)); }
+      } catch (e) { clear(issued); issued.appendChild(fail(registerError(e))); }
     };
 
     root.appendChild(box("Connect an agent", [
