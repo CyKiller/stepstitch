@@ -4,12 +4,12 @@ This is the HTTP API of a StepStitch host, written from the code in `service/ste
 
 Two files go with this page:
 
-- `docs/api/openapi.json` is generated from the router by `scripts/build_api_reference.py`. It lists every path, method, parameter and request body of the public v1 API.
-- `service/tests/test_api_reference.py` fails when that file no longer matches the router, when a route has no row on this page, and when the credential or the agent scopes stated here differ from the code.
+- `docs/api/openapi.json` is generated from the router by `scripts/build_api_reference.py`. It lists every path, method, parameter and request body of the public v1 API. It also carries the auth: one bearer scheme, and on each operation the credential the route asks for (`x-stepstitch-credential`), the agent scopes it lets through (`x-stepstitch-agent-scopes`) and a `security` entry. A client generated from the file can tell which token each call needs.
+- `service/tests/test_api_reference.py` fails when that file no longer matches the router (including the credential and agent scopes of each route), when a route has no row on this page, and when the credential or the agent scopes stated here differ from the code.
 
 This is not the same file as `copilot/openapi-v2.json`. That one is the 13-path contract an agent platform imports, and it has its own drift guard.
 
-The generated file describes parameters and request bodies. It does not describe response bodies, because the handlers return plain dictionaries. The response examples on this page come from running the router over a real SQLite store. Ids and times in them are made up.
+The generated file describes parameters, request bodies and auth. It does not describe response bodies, because the handlers return plain dictionaries. The body of the two link routes shows as an open object there; the field rules are on this page, and a test checks them against the link code. The response examples on this page come from running the router over a real SQLite store. Ids and times in them are made up.
 
 ## Base path and credentials
 
@@ -27,7 +27,7 @@ An agent token is checked against a fixed scope table before the route runs, and
 - `summaries` can list reports and read structural summaries.
 - `repros` adds the Playwright reproduction and the reads that contain or describe it.
 - `drafts` adds the export drafts.
-- `verify` is not on the ladder. It is the CI credential: it can fetch a reproduction, post a measured outcome, write links to traces it verified, and export the proof. A `drafts` agent cannot write a verdict, and a `verify` agent cannot draft.
+- `verify` is not on the ladder. It is the CI credential: it can fetch a reproduction, report an outcome, write links to traces it verified, and read the proof when one exists. A proof needs a frozen reproduction, which only StepStitch Local records. A `drafts` agent cannot write a verdict, and a `verify` agent cannot draft.
 - `none` is a registered agent with no access.
 
 In the tables below, the second column lists every scope the table lets through. `none` there means an agent token is always refused. The test compares that column to `scope_allows`, so it cannot go stale.
@@ -38,15 +38,16 @@ Everything an agent receives as JSON passes the host's outbound guard. On most r
 
 | Status | Meaning |
 | --- | --- |
-| 400 | A cursor or an id in a form the route does not accept. |
+| 400 | A cursor or an id in a form the route does not accept. Also a `deliver` target that has no draft or no writer, and a scope `POST /admin/agents` does not know. |
 | 401 | The credential is missing or wrong. |
-| 403 | An agent scope the table does not allow, or an agent writing a link on a trace it did not verify. |
+| 403 | An agent scope the table does not allow, or an agent writing a link on a trace it did not verify. With OIDC sign-in, also a valid token that lacks the role the route needs. |
 | 404 | The trace, link or shape does not exist. Also returned by routes that are switched off on this host (see delivery below). |
-| 409 | The proof cannot be made yet. |
-| 413 | A report larger than the ingest size cap (256 KiB unless the host sets another). |
+| 409 | The proof cannot be made yet. On a deployed host the FixProof routes always answer this (see Proof). |
+| 413 | `POST /session` only: a report larger than the ingest size cap (256 KiB unless the host sets another). |
 | 422 | The body failed validation or the scrub policy refused it. |
-| 429 | Too many reports. The reply carries a `Retry-After` header. The defaults are 60 a minute per client and 600 a minute in all. |
-| 503 | Capture is switched off on this host, or the database needs a migration before links can be saved. |
+| 429 | `POST /session` only: too many reports. The reply carries a `Retry-After` header. The defaults are 60 a minute per client and 600 a minute in all. |
+| 502 | `deliver` with `dry_run=false`: the receiving system refused or failed. |
+| 503 | The database needs a migration before links can be saved. Also, on a host that embeds the router with its own capture kill switch, `POST /session` answers 503 while capture is switched off. The shipped host has no such switch. |
 
 ## Reports
 
@@ -193,7 +194,7 @@ The test is compiled from the stored report every time it is requested. The comp
 
 ## Drafts and delivery
 
-Drafts are tickets and cases built from the sanitized summary. Nothing is sent by the preview routes. Direct delivery and the GitHub routes exist only when the host was given writers or a GitHub bridge, and answer 404 otherwise. None of them is an agent tool.
+Drafts are tickets and cases built from the sanitized summary. Nothing is sent by the preview routes. Direct delivery and the GitHub routes exist only when the host was given writers or a GitHub bridge, and answer 404 otherwise. Delivery and the GitHub routes are not agent tools. The two export previews are, for the `drafts` scope.
 
 | Route | Credential | Agent scopes | What it does |
 | --- | --- | --- | --- |
@@ -211,8 +212,8 @@ Proof is the measured claim that a reproduction failed before a change and passe
 | --- | --- | --- | --- |
 | `POST /session/{trace_id}/verify` | admin | verify | Record an outcome. Body: `pre_passed` (required), `post_passed`, `fix_ref`, `run_url`, `base_commit`, `fixed_commit`, `script_sha256`, `changed_test_paths`, `template_version`. |
 | `GET /session/{trace_id}/verifications` | admin | none | Every verification recorded for the report, newest first. |
-| `GET /session/{trace_id}/fixproof` | admin | summaries, repros, drafts, verify | The FixProof statement for the report. It answers 409 until a verification names a full 40-character `fixed_commit`. |
-| `GET /session/{trace_id}/fixproof/download` | admin | summaries, repros, drafts, verify | The same statement as a file. |
+| `GET /session/{trace_id}/fixproof` | admin | summaries, repros, drafts, verify | The FixProof statement for the report. It answers 409 until a verification names a full 40-character `fixed_commit`. It also needs a frozen reproduction, and only StepStitch Local records one. On a deployed host it always answers 409. |
+| `GET /session/{trace_id}/fixproof/download` | admin | summaries, repros, drafts, verify | The same statement as a file. The same 409 rules apply. |
 
 The verdict is derived on the server. A red-then-green report that does not carry `script_sha256`, a current `template_version` and a `changed_test_paths` list is recorded as `unverified_template`. A reported hash that differs from the recompiled one is `repro_mismatch`, and any changed test path is `tests_modified`. The evidence grade of a verification posted this way is `asserted`, because StepStitch did not observe the run.
 
@@ -272,13 +273,13 @@ Response of `POST /session/{trace_id}/links`:
 
 ## Status
 
-One report's status, safe to show to the person who filed it. It has three keys and no report text. The status is `fixed` when a verification has the verdict `confirmed_fixed`. It is `in_progress` when a reproduction failed as reported, or any link or verification exists. Otherwise it is `received`.
+One report's status, safe to show to the person who filed it. It has three keys and no report text. The status is `fixed` when a verification has the verdict `confirmed_fixed`. It is `in_progress` when a reproduction failed as reported (only StepStitch Local measures that), or any link or verification exists. Otherwise it is `received`.
 
 | Route | Credential | Agent scopes | What it does |
 | --- | --- | --- | --- |
 | `GET /session/{trace_id}/status` | admin or ingest | none | The status of one report. |
 
-An operator can read any report. The ingest credential reads a report whose submitting identity matches it. In the shared-token host every report was submitted by the same identity, so the ingest token can read the status of any trace id it can name. A report that does not exist and a report the caller may not read both answer 404. Without a credential the answer is 401.
+An operator can read any report. The ingest credential reads a report whose submitting identity matches it. In both hosts StepStitch ships, the shared-token host and the OIDC host, every report is stored under one ingest identity, so the ingest token can read the status of any trace id it can name. There is no per-reporter protection unless the host that embeds the router supplies a `get_user_id` that returns a real identity. A report that does not exist and a report the caller may not read both answer 404. Without a credential the answer is 401.
 
 ```json
 {
@@ -303,15 +304,15 @@ The feed emits these event types. The stage is the column the failure board uses
 | Type | Stage | When it is emitted |
 | --- | --- | --- |
 | `report.received` | untriaged | A report was stored. |
-| `test.failed_as_reported` | reproduced | A frozen reproduction was recorded with a red run that reproduced the failure. |
+| `test.failed_as_reported` | reproduced | StepStitch Local only. A frozen reproduction was recorded with a red run that reproduced the failure. A deployed host has no frozen reproductions, so it never emits this. |
 | `fix.claimed` | reproduced | A link was saved with the status `claimed_fixed`. Not yet proved. |
 | `fix.verified` | fixed | A verification with the verdict `confirmed_fixed` was recorded. |
 | `fix.failed_proof` | fix_failed | A verification with the verdict `held_out_failed`, `tests_modified` or `not_fixed` was recorded. |
 | `link.updated` | none | A link was added or changed. |
 
-Every event has `id`, `type`, `at`, `trace_id`, `app_id` and `stage`. A link event adds `link_id` and `status`. The `id` is the type and the row id, and it is unique and stable.
+Every event has `id`, `type`, `at`, `trace_id`, `app_id` and `stage`. A link event adds `link_id` and `status`. The `id` is the type and the row id. For a link, the row id is the link id, so every change to the same link repeats the same `id` with a new `at`. A consumer that drops duplicates should key on `id` plus `at`, or just follow the cursor. The feed shows each row as it is now, not a history: a link that was `claimed_fixed` and was then closed no longer produces `fix.claimed`. A link saved as `claimed_fixed` produces both `fix.claimed` and `link.updated`, with the same `at`.
 
-There is no `test.written` event. A test is compiled from the stored report each time it is requested, and nothing is saved when that happens, so the store does not record when a test was written. The feed is read from reports, frozen reproductions, verifications and links, and none of those marks the moment of writing. The nearest event is `test.failed_as_reported`, which marks the first measured failure of a frozen reproduction.
+There is no `test.written` event. A test is compiled from the stored report each time it is requested, and no test is stored when that happens (the request is written to the audit trail, which is not an event source), so the store does not record when a test was written. The feed is read from reports, frozen reproductions, verifications and links, and none of those marks the moment of writing. The nearest event is `test.failed_as_reported`, which marks the first measured failure of a frozen reproduction.
 
 ```json
 {
@@ -323,6 +324,16 @@ There is no `test.written` event. A test is compiled from the stored report each
       "trace_id": "11111111-1111-4111-8111-111111111111",
       "app_id": "checkout-web",
       "stage": "untriaged"
+    },
+    {
+      "id": "fix.claimed:22222222-2222-4222-8222-222222222222",
+      "type": "fix.claimed",
+      "at": "2026-12-03T09:02:00+00:00",
+      "trace_id": "11111111-1111-4111-8111-111111111111",
+      "app_id": "checkout-web",
+      "stage": "reproduced",
+      "link_id": "22222222-2222-4222-8222-222222222222",
+      "status": "claimed_fixed"
     },
     {
       "id": "link.updated:22222222-2222-4222-8222-222222222222",
@@ -357,7 +368,7 @@ The durable trail of who read or changed what. Reading it is itself recorded. It
       "id": "33333333-3333-4333-8333-333333333333",
       "action": "stepstitch.events_read",
       "actor": "admin",
-      "detail": {"after": false, "count": 2},
+      "detail": {"after": false, "count": 3},
       "created_at": "2026-12-03T09:02:00+00:00"
     }
   ],
@@ -383,8 +394,21 @@ Both routes remove data. Each is audited.
 
 | Route | Credential | Agent scopes | What it does |
 | --- | --- | --- | --- |
-| `DELETE /session/by-user/{target_user_id}` | destructive admin | none | Delete every report filed by one user id, and the diagnostics kept for them. |
+| `DELETE /session/by-user/{target_user_id}` | destructive admin | none | Delete every report stored under one user id, and the diagnostics kept for them. Read the note below first. |
 | `POST /maintenance/purge-expired` | destructive admin | none | Delete report bodies older than the retention window. The audit trail keeps its own clock. |
+
+In the shipped host every report is stored under the same ingest identity, `ingest-client`, in both auth modes. So erasing a real person's user id deletes nothing and still answers 200, and erasing `ingest-client` deletes every report. The route is useful when the host embeds the router with its own `get_user_id` that returns a real identity per user.
+
+Response of `DELETE /session/by-user/{target_user_id}`. It names the user id and gives no count:
+
+```json
+{
+  "status": "ok",
+  "deleted_user_id": "example-user-id"
+}
+```
+
+Response of `POST /maintenance/purge-expired`:
 
 ```json
 {
@@ -405,6 +429,7 @@ These are mounted by the host itself, not by `create_stepstitch_router`, so they
 | `GET /admin/status` | admin | none | Counts and the active privacy posture. |
 | `GET /admin/posture` | admin | none | The facts shown on the Security page. A key the host cannot back is left out. |
 | `GET /admin/setup` | admin | none | The Setup page steps, each checked live. |
+| `GET /admin/setup/ci-workflow` | admin | none | The CI workflow file as a download. |
 | `GET /admin/blockers` | admin | none | Setup blockers in plain words. |
 | `GET /admin/guide` | admin | none | The console guide state. It is unavailable outside the demo. |
 | `GET /admin/config/scrub` | admin | none | The scrub overrides on top of the base profile. |
@@ -454,7 +479,7 @@ These exist only when the host runs in local mode, on the developer's own machin
 
 ### Demo only
 
-These are mounted only by the demo console. A normal host does not have them.
+These are mounted only under `stepstitch start --demo`, the guided local demo, on StepStitch Local. A normal host does not have them, and neither does the hosted read-only sample.
 
 | Route | Credential | Agent scopes | What it does |
 | --- | --- | --- | --- |

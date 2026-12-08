@@ -387,11 +387,18 @@
         "title": "VerifyPayload",
         "type": "object"
       }
+    },
+    "securitySchemes": {
+      "bearerAuth": {
+        "description": "Send Authorization: Bearer <token>. Which token a route takes is in x-stepstitch-credential: the ingest token, the admin token, or the destructive admin token. A named agent token (it starts with ssa_) is accepted only on the routes whose x-stepstitch-agent-scopes list is not empty.",
+        "scheme": "bearer",
+        "type": "http"
+      }
     }
   },
   "info": {
     "title": "StepStitch API",
-    "version": "0.14.0"
+    "version": "1"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -433,10 +440,17 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Verify Attestation",
         "tags": [
           "StepStitch"
-        ]
+        ],
+        "x-stepstitch-agent-scopes": [],
+        "x-stepstitch-credential": "admin"
       }
     },
     "/api/stepstitch/v1/audit": {
@@ -528,10 +542,17 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "List Audit",
         "tags": [
           "StepStitch"
-        ]
+        ],
+        "x-stepstitch-agent-scopes": [],
+        "x-stepstitch-credential": "admin"
       }
     },
     "/api/stepstitch/v1/corpus": {
@@ -585,10 +606,21 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Get Corpus",
         "tags": [
           "StepStitch"
-        ]
+        ],
+        "x-stepstitch-agent-scopes": [
+          "summaries",
+          "repros",
+          "drafts"
+        ],
+        "x-stepstitch-credential": "admin"
       }
     },
     "/api/stepstitch/v1/correlation/{correlation_id}/summary": {
@@ -629,10 +661,21 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Get Summary By Correlation",
         "tags": [
           "StepStitch"
-        ]
+        ],
+        "x-stepstitch-agent-scopes": [
+          "summaries",
+          "repros",
+          "drafts"
+        ],
+        "x-stepstitch-credential": "admin"
       }
     },
     "/api/stepstitch/v1/events": {
@@ -694,10 +737,20 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Get Events",
         "tags": [
           "StepStitch"
-        ]
+        ],
+        "x-stepstitch-agent-scopes": [
+          "repros",
+          "drafts"
+        ],
+        "x-stepstitch-credential": "admin"
       }
     },
     "/api/stepstitch/v1/links/{link_id}": {
@@ -750,10 +803,19 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Put Link",
         "tags": [
           "StepStitch"
-        ]
+        ],
+        "x-stepstitch-agent-scopes": [
+          "verify"
+        ],
+        "x-stepstitch-credential": "admin"
       }
     },
     "/api/stepstitch/v1/maintenance/purge-expired": {
@@ -773,10 +835,17 @@
             "description": "Successful Response"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Purge Expired",
         "tags": [
           "StepStitch"
-        ]
+        ],
+        "x-stepstitch-agent-scopes": [],
+        "x-stepstitch-credential": "destructive admin"
       }
     },
     "/api/stepstitch/v1/session": {
@@ -816,10 +885,17 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Save Session Trace",
         "tags": [
           "StepStitch"
-        ]
+        ],
+        "x-stepstitch-agent-scopes": [],
+        "x-stepstitch-credential": "ingest"
       }
     },
     "/api/stepstitch/v1/session/by-user/{target_user_id}": {
@@ -860,10 +936,17 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Delete User Traces",
         "tags": [
           "StepStitch"
-        ]
+        ],
+        "x-stepstitch-agent-scopes": [],
+        "x-stepstitch-credential": "destructive admin"
       }
     },
     "/api/stepstitch/v1/session/{trace_id}": {
@@ -904,10 +987,17 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Get Session",
         "tags": [
           "StepStitch"
-        ]
+        ],
+        "x-stepstitch-agent-scopes": [],
+        "x-stepstitch-credential": "admin"
       }
     },
     "/api/stepstitch/v1/session/{trace_id}/agent-packet": {
@@ -948,10 +1038,20 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Get Agent Packet",
         "tags": [
           "StepStitch"
-        ]
+        ],
+        "x-stepstitch-agent-scopes": [
+          "repros",
+          "drafts"
+        ],
+        "x-stepstitch-credential": "admin"
       }
     },
     "/api/stepstitch/v1/session/{trace_id}/attestation": {
@@ -992,10 +1092,21 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Get Attestation",
         "tags": [
           "StepStitch"
-        ]
+        ],
+        "x-stepstitch-agent-scopes": [
+          "summaries",
+          "repros",
+          "drafts"
+        ],
+        "x-stepstitch-credential": "admin"
       }
     },
     "/api/stepstitch/v1/session/{trace_id}/attestation/download": {
@@ -1033,10 +1144,17 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Download Attestation",
         "tags": [
           "StepStitch"
-        ]
+        ],
+        "x-stepstitch-agent-scopes": [],
+        "x-stepstitch-credential": "admin"
       }
     },
     "/api/stepstitch/v1/session/{trace_id}/deliver": {
@@ -1097,10 +1215,17 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Post Deliver",
         "tags": [
           "StepStitch"
-        ]
+        ],
+        "x-stepstitch-agent-scopes": [],
+        "x-stepstitch-credential": "destructive admin"
       }
     },
     "/api/stepstitch/v1/session/{trace_id}/diagnostic-summary": {
@@ -1141,10 +1266,21 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Get Diagnostic Summary",
         "tags": [
           "StepStitch"
-        ]
+        ],
+        "x-stepstitch-agent-scopes": [
+          "summaries",
+          "repros",
+          "drafts"
+        ],
+        "x-stepstitch-credential": "admin"
       }
     },
     "/api/stepstitch/v1/session/{trace_id}/export-preview": {
@@ -1185,10 +1321,19 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Post Export Preview",
         "tags": [
           "StepStitch"
-        ]
+        ],
+        "x-stepstitch-agent-scopes": [
+          "drafts"
+        ],
+        "x-stepstitch-credential": "admin"
       }
     },
     "/api/stepstitch/v1/session/{trace_id}/financial-services-export-preview": {
@@ -1229,10 +1374,19 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Post Financial Services Export Preview",
         "tags": [
           "StepStitch"
-        ]
+        ],
+        "x-stepstitch-agent-scopes": [
+          "drafts"
+        ],
+        "x-stepstitch-credential": "admin"
       }
     },
     "/api/stepstitch/v1/session/{trace_id}/fixproof": {
@@ -1273,10 +1427,22 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Get Fixproof",
         "tags": [
           "StepStitch"
-        ]
+        ],
+        "x-stepstitch-agent-scopes": [
+          "summaries",
+          "repros",
+          "drafts",
+          "verify"
+        ],
+        "x-stepstitch-credential": "admin"
       }
     },
     "/api/stepstitch/v1/session/{trace_id}/fixproof/download": {
@@ -1314,10 +1480,22 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Download Fixproof",
         "tags": [
           "StepStitch"
-        ]
+        ],
+        "x-stepstitch-agent-scopes": [
+          "summaries",
+          "repros",
+          "drafts",
+          "verify"
+        ],
+        "x-stepstitch-credential": "admin"
       }
     },
     "/api/stepstitch/v1/session/{trace_id}/fragility": {
@@ -1358,10 +1536,20 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Get Fragility",
         "tags": [
           "StepStitch"
-        ]
+        ],
+        "x-stepstitch-agent-scopes": [
+          "repros",
+          "drafts"
+        ],
+        "x-stepstitch-credential": "admin"
       }
     },
     "/api/stepstitch/v1/session/{trace_id}/github/issue": {
@@ -1412,10 +1600,17 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Post Github Issue",
         "tags": [
           "StepStitch"
-        ]
+        ],
+        "x-stepstitch-agent-scopes": [],
+        "x-stepstitch-credential": "admin"
       }
     },
     "/api/stepstitch/v1/session/{trace_id}/github/pr": {
@@ -1476,10 +1671,17 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Post Github Pr",
         "tags": [
           "StepStitch"
-        ]
+        ],
+        "x-stepstitch-agent-scopes": [],
+        "x-stepstitch-credential": "admin"
       }
     },
     "/api/stepstitch/v1/session/{trace_id}/links": {
@@ -1520,10 +1722,20 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Get Links",
         "tags": [
           "StepStitch"
-        ]
+        ],
+        "x-stepstitch-agent-scopes": [
+          "repros",
+          "drafts"
+        ],
+        "x-stepstitch-credential": "admin"
       },
       "post": {
         "operationId": "post_link_api_stepstitch_v1_session__trace_id__links_post",
@@ -1574,10 +1786,19 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Post Link",
         "tags": [
           "StepStitch"
-        ]
+        ],
+        "x-stepstitch-agent-scopes": [
+          "verify"
+        ],
+        "x-stepstitch-credential": "admin"
       }
     },
     "/api/stepstitch/v1/session/{trace_id}/minimal-repro": {
@@ -1618,10 +1839,20 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Get Minimal Repro",
         "tags": [
           "StepStitch"
-        ]
+        ],
+        "x-stepstitch-agent-scopes": [
+          "repros",
+          "drafts"
+        ],
+        "x-stepstitch-credential": "admin"
       }
     },
     "/api/stepstitch/v1/session/{trace_id}/playwright": {
@@ -1658,10 +1889,21 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Get Compiled Repro",
         "tags": [
           "StepStitch"
-        ]
+        ],
+        "x-stepstitch-agent-scopes": [
+          "repros",
+          "drafts",
+          "verify"
+        ],
+        "x-stepstitch-credential": "admin"
       }
     },
     "/api/stepstitch/v1/session/{trace_id}/playwright/download": {
@@ -1699,10 +1941,17 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Download Compiled Repro",
         "tags": [
           "StepStitch"
-        ]
+        ],
+        "x-stepstitch-agent-scopes": [],
+        "x-stepstitch-credential": "admin"
       }
     },
     "/api/stepstitch/v1/session/{trace_id}/privacy-posture": {
@@ -1743,10 +1992,21 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Get Privacy Posture",
         "tags": [
           "StepStitch"
-        ]
+        ],
+        "x-stepstitch-agent-scopes": [
+          "summaries",
+          "repros",
+          "drafts"
+        ],
+        "x-stepstitch-credential": "admin"
       }
     },
     "/api/stepstitch/v1/session/{trace_id}/replayability": {
@@ -1787,10 +2047,21 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Get Replayability",
         "tags": [
           "StepStitch"
-        ]
+        ],
+        "x-stepstitch-agent-scopes": [
+          "summaries",
+          "repros",
+          "drafts"
+        ],
+        "x-stepstitch-credential": "admin"
       }
     },
     "/api/stepstitch/v1/session/{trace_id}/similar-fixes": {
@@ -1843,10 +2114,21 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Get Similar Fixes",
         "tags": [
           "StepStitch"
-        ]
+        ],
+        "x-stepstitch-agent-scopes": [
+          "summaries",
+          "repros",
+          "drafts"
+        ],
+        "x-stepstitch-credential": "admin"
       }
     },
     "/api/stepstitch/v1/session/{trace_id}/status": {
@@ -1888,10 +2170,17 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Get Report Status",
         "tags": [
           "StepStitch"
-        ]
+        ],
+        "x-stepstitch-agent-scopes": [],
+        "x-stepstitch-credential": "admin or ingest"
       }
     },
     "/api/stepstitch/v1/session/{trace_id}/summary": {
@@ -1932,10 +2221,21 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Get Summary",
         "tags": [
           "StepStitch"
-        ]
+        ],
+        "x-stepstitch-agent-scopes": [
+          "summaries",
+          "repros",
+          "drafts"
+        ],
+        "x-stepstitch-credential": "admin"
       }
     },
     "/api/stepstitch/v1/session/{trace_id}/verifications": {
@@ -1976,10 +2276,17 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Get Verifications",
         "tags": [
           "StepStitch"
-        ]
+        ],
+        "x-stepstitch-agent-scopes": [],
+        "x-stepstitch-credential": "admin"
       }
     },
     "/api/stepstitch/v1/session/{trace_id}/verify": {
@@ -2030,10 +2337,19 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Post Verify",
         "tags": [
           "StepStitch"
-        ]
+        ],
+        "x-stepstitch-agent-scopes": [
+          "verify"
+        ],
+        "x-stepstitch-credential": "admin"
       }
     },
     "/api/stepstitch/v1/sessions": {
@@ -2109,10 +2425,21 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "List Sessions",
         "tags": [
           "StepStitch"
-        ]
+        ],
+        "x-stepstitch-agent-scopes": [
+          "summaries",
+          "repros",
+          "drafts"
+        ],
+        "x-stepstitch-credential": "admin"
       }
     },
     "/api/stepstitch/v1/shapes": {
@@ -2185,10 +2512,17 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "List Shapes",
         "tags": [
           "StepStitch"
-        ]
+        ],
+        "x-stepstitch-agent-scopes": [],
+        "x-stepstitch-credential": "admin"
       }
     },
     "/api/stepstitch/v1/shapes/{shape_id}": {
@@ -2241,10 +2575,17 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Get Shape",
         "tags": [
           "StepStitch"
-        ]
+        ],
+        "x-stepstitch-agent-scopes": [],
+        "x-stepstitch-credential": "admin"
       }
     }
   }
