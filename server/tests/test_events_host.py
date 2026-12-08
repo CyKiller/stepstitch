@@ -7,6 +7,7 @@ sample.
 import json
 
 from fastapi.testclient import TestClient
+from stepstitch_service.events import EVENT_TYPES
 
 from server.audit import make_db_audit
 from server.auth import build_auth
@@ -96,7 +97,7 @@ def test_the_hosted_sample_feed_is_recorded_events_with_ids_and_times_only(tmp_p
     assert events
     kinds = {e["type"] for e in events}
     assert {"report.received", "fix.claimed", "fix.verified", "link.updated"} <= kinds
-    assert "test.written" not in kinds
+    assert kinds <= set(EVENT_TYPES)
     allowed = {"id", "type", "at", "trace_id", "app_id", "stage", "status", "link_id"}
     for event in events:
         assert set(event) <= allowed, sorted(set(event) - allowed)

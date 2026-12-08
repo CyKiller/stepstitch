@@ -368,7 +368,7 @@ def test_sample_refuses_link_and_config_writes(client):
         ("PUT", f"{_API}/links/lnk_demo_ticket_closed"),
         ("PUT", "/admin/config/apps"),
         ("DELETE", f"{_API}/session/by-user/demo-user-1"),
-        ("DELETE", "/admin/agents/agt_demo_ci"),
+        ("POST", "/admin/agents/agt_demo_ci/revoke"),
         ("POST", "/admin/agents"),
     ]:
         r = client.request(method, path, json=body)
@@ -380,6 +380,8 @@ def test_sample_refuses_link_and_config_writes(client):
 def test_sample_posture_facts_come_from_the_dataset_or_the_package(client):
     dataset = load_dataset()
     posture = client.get("/admin/posture").json()
+    assert posture["demo"] is True
+    assert client.get("/admin/config/apps").json()["demo"] is True
     assert posture["profile"] == "financial-services-enterprise"
     assert posture["retention_days"] == 30
     assert posture["distinct_users"] == len({t["user_id"] for t in dataset["traces"]})
@@ -401,3 +403,142 @@ def test_sample_audit_pages_by_cursor(client):
         seen += [e["id"] for e in page["entries"]]
         cursor = page["next"]
     assert len(seen) == len(set(seen)) == len(load_dataset()["audit"])
+
+
+# --- review round: write guard, reserved hosts, unanswered queries ---------------------------
+
+def _urls(node):
+    if isinstance(node, str):
+        if node.startswith(("http://", "https://")):
+            yield node
+    elif isinstance(node, dict):
+        for value in node.values():
+            yield from _urls(value)
+    elif isinstance(node, list):
+        for value in node:
+            yield from _urls(value)
+
+
+def test_every_url_in_the_sample_is_on_a_reserved_test_host():
+    from urllib.parse import urlsplit
+    found = list(_urls(load_dataset()))
+    assert found
+    for url in found:
+        assert (urlsplit(url).hostname or "").endswith(".test"), url
+
+
+def _sample_ids():
+    data = load_dataset()
+    return {
+        "trace_id": [t["id"] for t in data["traces"]],
+        "link_id": [lk["id"] for lk in data["trace_links"]],
+        "target_user_id": ["demo-user-1"],
+        "user_id": ["demo-user-1"],
+        "correlation_id": ["corr-1"],
+        "shape_id": ["x"],
+    }
+
+
+def _routes(app, methods):
+    """(method, templated path) for every route the app mounts, from its own OpenAPI table."""
+    out = []
+    for path, ops in app.openapi()["paths"].items():
+        for method in ops:
+            if method.upper() in methods:
+                out.append((method.upper(), path))
+    return out
+
+
+_PREVIEW_IDS = ["export-preview", "financial-services-export-preview"]
+
+
+def _fill(path, values):
+    import re
+    names = re.findall(r"{(\w+)}", path)
+    for name in names:
+        path = path.replace("{" + name + "}", values)
+    return path
+
+
+def test_no_write_gets_past_the_guard_on_any_route():
+    import re
+    app = build_demo_app()
+    ids = _sample_ids()
+    # Every route, every non-GET method (not only the ones the route declares), with each
+    # path parameter filled by a sample id and by the preview suffixes themselves.
+    paths = sorted({p for _, p in _routes(app, {"GET", "POST", "PUT", "PATCH", "DELETE"})})
+    allowed = re.compile(r".*/session/[^/]+/(financial-services-)?export-preview")
+    client = TestClient(build_demo_app(), raise_server_exceptions=False)
+    checked = 0
+    for template in paths:
+        names = re.findall(r"{(\w+)}", template)
+        fills = [ids.get(names[0], ["x"])[0] if names else ""] + _PREVIEW_IDS if names else [""]
+        for fill in fills:
+            path = _fill(template, fill)
+            for method in ("POST", "PUT", "PATCH", "DELETE"):
+                r = client.request(method, path, json={})
+                checked += 1
+                if method == "POST" and allowed.fullmatch(path):
+                    assert r.status_code < 500, (method, path, r.status_code)
+                    continue
+                assert r.status_code in (403, 404, 405), (method, path, r.status_code)
+    assert checked > 100
+    # The two preview paths are the only writes-by-name the guard lets through, and only POST.
+    for suffix in ("export-preview", "financial-services-export-preview"):
+        trace = ids["trace_id"][0]
+        assert client.post(f"{_API}/session/{trace}/{suffix}", json={}).status_code == 200
+        for method in ("PUT", "PATCH", "DELETE"):
+            assert client.request(method, f"{_API}/session/{trace}/{suffix}").status_code == 403
+        assert client.delete(f"{_API}/session/by-user/{suffix}").status_code == 403
+
+
+def test_every_get_route_is_answered_by_the_recorded_store():
+    import re
+    app = build_demo_app(strict=True)
+    client = TestClient(app, raise_server_exceptions=False)
+    ids = _sample_ids()
+    data = load_dataset()
+    apps = sorted({t["app_id"] for t in data["traces"]})
+    extra = {
+        f"{_API}/shapes": ["", "?app=" + apps[0], "?weeks=4", "?app=" + apps[1] + "&weeks=8"],
+        f"{_API}/events": ["", "?limit=3", "?after=bad"],
+        f"{_API}/audit": ["", "?limit=4", "?action=x"],
+    }
+    seen = 0
+    for _, template in _routes(app, {"GET"}):
+        names = re.findall(r"{(\w+)}", template)
+        fills = ids[names[0]] if names and names[0] in ids else (["x"] if names else [""])
+        for fill in fills:
+            path = _fill(template, fill)
+            for query in extra.get(path, [""]):
+                r = client.get(path + query)
+                seen += 1
+                assert r.status_code < 500, (path + query, r.status_code, r.text[:200])
+    # Walk the event and audit cursors to their ends.
+    cursor = client.get(f"{_API}/events?limit=3").json()["next"]
+    while cursor:
+        page = client.get(f"{_API}/events?limit=3&after={cursor}").json()
+        assert page["events"] or page["next"] is None
+        cursor = page["next"] if page["events"] else None
+    cursor = client.get(f"{_API}/audit?limit=4").json()["next"]
+    while cursor:
+        cursor = client.get(f"{_API}/audit?limit=4&before={cursor}").json()["next"]
+    assert seen > 40
+    assert app.state.store.unanswered == set()
+
+
+def test_the_store_records_a_query_it_does_not_know_instead_of_answering_empty():
+    import asyncio
+
+    from server.demo import _ReadOnlyStore
+    store = _ReadOnlyStore(load_dataset(), strict=True)
+    known = "SELECT red_verdict, frozen_at FROM stepstitch_frozen_repros WHERE trace_id = ?"
+    assert asyncio.run(store.fetchone(known, ("t",))) is None
+    for query in (known + " AND 1 = 1",                                  # a longer query
+                  "SELECT count(*) FROM stepstitch_new_table",
+                  "SELECT footsteps, project_id, app_id FROM stepstitch_traces WHERE id = ?"):
+        with pytest.raises(LookupError):
+            asyncio.run(store.fetchone(query, (load_dataset()["traces"][0]["id"],)))
+    with pytest.raises(LookupError):
+        asyncio.run(store.fetchall("SELECT x FROM stepstitch_new_table", ()))
+    assert len(store.unanswered) == 4
