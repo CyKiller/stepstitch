@@ -1396,7 +1396,7 @@ DASHBOARD_HTML = r"""<!doctype html>
         el("p", { text: "This front page is not part of this build yet. Your choice is kept." }),
         el("div", { class: "row-actions" }, [
           el("button", { class: "ghost", text: "Back to Engineering",
-                         onclick: function () { chooseRole("engineering"); } })
+                         onclick: function () { chooseRole("engineering", ".rolebtn"); } })
         ])
       ])
     ]);
@@ -3788,14 +3788,18 @@ DASHBOARD_HTML = r"""<!doctype html>
     var ct = document.getElementById("needsct");
     if (ct) ct.textContent = needsCount();
   }
+  // The count is the Engineering queue's: under another role the entry is renamed, so it
+  // carries no number ("Security 4" would read as four security items).
   function needsCount() {
+    if (currentRole() !== "engineering") return "";
     var h = lastOverview && lastOverview.headline;
     return h && typeof h.need_you === "number" ? String(h.need_you) : "";
   }
 
   // The "needs" route: the chosen role's front page. It reads /shapes once (for the chosen
   // app when a filter is on) and hands the overview and the failures to that role's page.
-  var knownApps = {};      // app id -> the name to show, from every read; the filter's chips
+  // No prototype: an app id such as "__proto__" or "toString" is only an id.
+  var knownApps = Object.create(null);   // app id -> the name to show; the filter's chips
   var frontShapes = [];    // the failures on screen, for a row's button
   function noteApps(shapes) {
     (shapes || []).forEach(function (s) {
@@ -3803,22 +3807,46 @@ DASHBOARD_HTML = r"""<!doctype html>
     });
   }
 
+  // Engineering and Leadership can narrow to one app, with chips to show and clear it. Support
+  // and Security have no chip, so they never use the remembered choice: a page that is
+  // narrowed with nothing to say so would read as the whole host.
+  var FILTERED_ROLES = ["engineering", "leadership"];
+  function frontFilter(role) {
+    return FILTERED_ROLES.indexOf(role) >= 0 ? appFilter() : null;
+  }
+  var sawWholeHost = false;   // the sidebar count and the palette have been filled from every app
+
   async function renderFrontPage() {
     var role = currentRole();
     var build = ROLE_PAGES[role];
     if (!build) { mount(rolePending(role)); restoreFocus(viewEl); return; }
     mountLoading(skeleton("board"));
-    var app = appFilter();
+    var app = frontFilter(role);
     var data, status, page;
     try {
       var path = app ? "/shapes?app=" + encodeURIComponent(app) : "/shapes";
       // The leadership page also chooses how many weeks to cover.
       if (role === "leadership") path += (app ? "&" : "?") + "weeks=" + weeksChoice();
-      data = await api(path);
-      if (app && !Object.keys(knownApps).length) {
-        // A remembered filter on a fresh page: the other apps' chips come from the whole list.
+      try { data = await api(path); }
+      catch (e) {
+        // A filtered read that fails must not trap the person in the filter.
+        if (!app) throw e;
+        return mount(el("div", { class: "detail ny" }, [roleBar(), fail(e),
+          el("div", { class: "row-actions" }, [
+            el("button", { class: "ghost", text: "Show all apps",
+                           onclick: function () { setAppFilter(null); go("needs"); } })])]));
+      }
+      if (app && !sawWholeHost) {
+        // A remembered filter on a fresh page: the other apps' chips, the sidebar count and the
+        // palette all describe the whole host, so they come from the whole list.
         var all = await api("/shapes").catch(function () { return null; });
-        if (all) noteApps(all.shapes);
+        if (all) {
+          noteApps(all.shapes);
+          lastShapes = all.shapes || [];
+          noteOverview(all.overview);
+          sawWholeHost = true;
+          renderStageNav();
+        }
       }
       status = await adminApi("/status").catch(function () { return lastStatus || {}; });
       lastStatus = status;
@@ -3826,12 +3854,14 @@ DASHBOARD_HTML = r"""<!doctype html>
       var shapes = data.shapes || [];
       noteApps(shapes);
       // The sidebar's counts and the palette describe the whole host, never one app of it.
-      if (!app) { lastShapes = shapes; noteOverview(data.overview); renderStageNav(); }
+      if (!app) {
+        lastShapes = shapes; noteOverview(data.overview); sawWholeHost = true; renderStageNav();
+      }
       frontShapes = shapes;
       page = await build(data.overview || {}, shapes);
     } catch (e) { return mount(fail(e)); }
     if (current !== "needs" || currentShapeId || role !== currentRole() ||
-        app !== appFilter()) return;   // the person moved on
+        app !== frontFilter(role)) return;   // the person moved on
     mount(page);
     restoreFocus(viewEl);
   }
@@ -3857,7 +3887,7 @@ DASHBOARD_HTML = r"""<!doctype html>
   // holds no time for it.
   function waitingText(iso, nowMs) {
     var t = parseWhen(iso);
-    if (t === null) return "";
+    if (t === null || t > nowMs) return "";   // a time that has not come yet is not a wait
     var mins = Math.max(1, Math.floor((nowMs - t) / 60000));
     if (mins < 60) return mins + " min";
     var hours = Math.floor(mins / 60);
@@ -3877,7 +3907,7 @@ DASHBOARD_HTML = r"""<!doctype html>
   function sinceText(iso) {
     var t = parseWhen(iso);
     return t === null ? "" : "since " + new Date(t).toLocaleDateString(undefined,
-      { day: "numeric", month: "short" });
+      { day: "numeric", month: "short", timeZone: "UTC" });
   }
   // The median as a person says it: minutes, hours, or days.
   function hoursText(h) {
@@ -3886,6 +3916,11 @@ DASHBOARD_HTML = r"""<!doctype html>
     if (h < 1) return Math.round(h * 60) + " min";
     if (h < 24) return plural(h, "hour");
     return plural(h / 24, "day");
+  }
+  // Fixes somebody says they made and nobody has proven. The host counts every one that is
+  // open now, from any week, so the note says it is not part of the week's figure.
+  function claimedNote(n) {
+    return n + " claimed fixed, not proven yet, from any week";
   }
   // An app shows by the name the host holds for it, and by its id when it holds none.
   function appName(a) {
@@ -3897,12 +3932,13 @@ DASHBOARD_HTML = r"""<!doctype html>
   function engineeringTiles(h, filtered) {
     var tiles = [];
     function has(x) { return typeof x === "number" && isFinite(x); }
-    if (has(h.need_you)) tiles.push({ key: "need", value: String(h.need_you), label: "need you",
+    if (has(h.need_you)) tiles.push({ key: "need", value: String(h.need_you),
+                                       label: h.need_you === 1 ? "needs you" : "need you",
                                        note: null });
     if (has(h.proven_7d)) {
       tiles.push({ key: "proven", value: String(h.proven_7d), label: "proven fixed this week",
                    note: has(h.claimed_unproven) && h.claimed_unproven > 0
-                     ? h.claimed_unproven + " more claimed, not proven" : null });
+                     ? claimedNote(h.claimed_unproven) : null });
     }
     if (has(h.median_report_to_proven_hours)) {
       var n = h.proven_first_7d;
@@ -3913,7 +3949,8 @@ DASHBOARD_HTML = r"""<!doctype html>
     }
     if (has(h.people_open)) {
       tiles.push({ key: "reports", value: h.people_open.toLocaleString(),
-                   label: "reports in open failures",
+                   label: h.people_open === 1 ? "report in open failures"
+                                              : "reports in open failures",
                    note: filtered ? "Includes reports from other apps" : null });
     }
     return tiles;
@@ -4061,7 +4098,7 @@ DASHBOARD_HTML = r"""<!doctype html>
     var pill = g.id === "proof_failed"
       ? { text: PROOF_PILL[item.proof] || "Failed its proof", tone: "bad" }
       : link ? (LINK_STATUS[link.status] || { text: "Linked", tone: "" })
-             : { text: "No attempt yet", tone: "" };
+             : { text: "No link yet", tone: "" };
     var waited = item.waiting_since
       ? (DEMO ? sinceText(item.waiting_since) : waitingText(item.waiting_since, Date.now()))
       : "";
@@ -4164,8 +4201,12 @@ DASHBOARD_HTML = r"""<!doctype html>
   function whenText(iso) {
     var t = parseWhen(iso);
     if (t === null) return "";
-    if (DEMO) return new Date(t).toLocaleDateString(undefined, { day: "numeric", month: "short" });
-    return waitingText(iso, Date.now()) + " ago";
+    if (DEMO) {
+      return new Date(t).toLocaleDateString(undefined,
+        { day: "numeric", month: "short", timeZone: "UTC" });
+    }
+    var waited = waitingText(iso, Date.now());
+    return waited ? waited + " ago" : "";   // a time that has not come yet is not "ago"
   }
   // Tiles: [{ value, label, note }], a note being one line or a list of lines.
   function tileList(tiles) {
@@ -4191,7 +4232,7 @@ DASHBOARD_HTML = r"""<!doctype html>
   // ---- Support ----
   // Where is one customer's report? The reference is the report's id, which the app showed
   // the customer. The page reads the report's status, the failure's plain title and how many
-  // other reports that failure has. It never reads or shows a test, code, or anything the
+  // other reports that failure has, and only the plain title the failures list holds. It never reads or shows a test, code, or anything the
   // reporter typed.
   var SUPPORT_STATUS = {
     received: { text: "Received", tone: "" },
@@ -4200,25 +4241,36 @@ DASHBOARD_HTML = r"""<!doctype html>
   };
   var SUPPORT_SAYS = {
     received: "We have your report and it is in the queue.",
-    in_progress: "We have reproduced the problem and a fix is being verified. " +
-                 "We will confirm when it is proven fixed.",
+    in_progress: "We are working on this. We will confirm when the fix has been verified.",
     fixed: "This is fixed, and the fix has been verified against your report."
   };
   var RECENT_REPORTS = 8;
   function supportSays(status) {
     return Object.prototype.hasOwnProperty.call(SUPPORT_SAYS, status) ? SUPPORT_SAYS[status] : null;
   }
-  function moreReportsText(n) {
-    return n === 1 ? "1 more report" : n.toLocaleString() + " more reports";
+  function moreReportsText(n, atLeast) {
+    var body = n === 1 ? "1 more report" : n.toLocaleString() + " more reports";
+    return atLeast ? "At least " + body : body;
+  }
+  // The host reads the newest SHAPES_READ reports into failures, and SHAPES_WIDE on a second
+  // look. A failure's count covers only the reports inside that window, so when the window is
+  // full the count is a floor.
+  var SHAPES_READ = 200;
+  var SHAPES_WIDE = 1000;
+  function windowFull(failures, limit) {
+    var seen = 0;
+    failures.forEach(function (f) { seen += f.occurrences || 0; });
+    return seen >= limit;
   }
   // The failure a report belongs to, from the failures already read: its plain title and how
   // many other reports it has. A report in none of them has neither.
-  function failureOfReport(failures, ref) {
+  function failureOfReport(failures, ref, limit) {
     for (var i = 0; i < failures.length; i++) {
       var f = failures[i];
       if ((f.trace_ids || []).indexOf(ref) >= 0) {
         return { title: f.plain_summary ? String(f.plain_summary) : "",
-                 more: Math.max(0, (f.occurrences || 0) - 1) };
+                 more: Math.max(0, (f.occurrences || 0) - 1),
+                 atLeast: windowFull(failures, limit || SHAPES_READ) };
       }
     }
     return null;
@@ -4238,7 +4290,9 @@ DASHBOARD_HTML = r"""<!doctype html>
                                         el("dd", { text: found.title }));
     if (found && typeof found.more === "number") {
       rows.push(el("dt", { text: "Same problem" }),
-                el("dd", { text: found.more > 0 ? moreReportsText(found.more) : "No other reports" }));
+                el("dd", { text: found.more > 0 ? moreReportsText(found.more, found.atLeast)
+                                                : (found.atLeast ? "No other reports found"
+                                                                 : "No other reports") }));
     }
     return rvCard("Report " + ref, when ? "Last change " + when : null, [
       el("dl", { class: "rv-kv" }, rows),
@@ -4246,15 +4300,17 @@ DASHBOARD_HTML = r"""<!doctype html>
                                            says]) : null
     ]);
   }
+  // The title is the failure's plain one, read only from the failures list: never the
+  // trace summary's title, which can carry a status code and a route. A report in none of the
+  // failures read gets a second, wider look when the first window was full. If it is still
+  // in none, the card has no title line.
   async function lookupReport(ref, failures) {
     var base = "/session/" + encodeURIComponent(ref);
     var st = await api(base + "/status");
-    var found = failureOfReport(failures, ref);
-    if (!found || !found.title) {
-      // A report in none of the failures read: the summary's headline is its plain title.
-      var sum = await api(base + "/summary").catch(function () { return null; });
-      var line = sum && sum.summary && sum.summary.headline ? String(sum.summary.headline) : "";
-      found = { title: line, more: found ? found.more : null };
+    var found = failureOfReport(failures, ref, SHAPES_READ);
+    if (!found && windowFull(failures, SHAPES_READ)) {
+      var wide = await api("/shapes?limit=" + SHAPES_WIDE).catch(function () { return null; });
+      if (wide) found = failureOfReport(wide.shapes || [], ref, SHAPES_WIDE);
     }
     return supportCard(ref, st, found);
   }
@@ -4328,6 +4384,7 @@ DASHBOARD_HTML = r"""<!doctype html>
   var TOKEN_CAN = { none: "Nothing yet", summaries: "Read summaries and scores",
                     repros: "Read evidence", drafts: "Read evidence and ticket drafts",
                     verify: "Report results only" };
+  var CONFIRM_AFTER_MS = 400;
   var AUDIT_PAGE = 500;
   var AUDIT_MAX_PAGES = 100;
   function profileText(name) {
@@ -4354,7 +4411,9 @@ DASHBOARD_HTML = r"""<!doctype html>
     if (last) tiles.push({ key: "last", value: last, label: "last report received", note: null });
     if (isCount(p.scrub_refusals_7d)) {
       tiles.push({ key: "refused", value: String(p.scrub_refusals_7d),
-                   label: "reports refused in the last 7 days", note: "by the scrub policy" });
+                   label: p.scrub_refusals_7d === 1 ? "report refused in the last 7 days"
+                                                    : "reports refused in the last 7 days",
+                   note: "by the scrub policy" });
     }
     if (text(p.service_version)) {
       tiles.push({ key: "service", value: text(p.service_version), label: "service version",
@@ -4374,18 +4433,23 @@ DASHBOARD_HTML = r"""<!doctype html>
   // is no one to erase.
   function canErase(p) { return isCount(p.distinct_users) && p.distinct_users > 1; }
   // Every page of the audit log, newest first, until the host says there is no more. A cursor
-  // that does not move ends it, and so does a log longer than AUDIT_MAX_PAGES pages.
-  async function collectAudit(readPage, onPage) {
-    var entries = [], before = null, pages = 0, complete = false;
+  // that does not move ends it, and so does a log longer than AUDIT_MAX_PAGES pages. A page
+  // that cannot be read stops it too, and what was read stays: `next` is the cursor to retry
+  // from, and `resume` (entries and cursor) carries on from there.
+  async function collectAudit(readPage, onPage, resume) {
+    var entries = resume ? resume.entries.slice() : [];
+    var before = resume ? resume.before : null;
+    var pages = 0, complete = false, failed = false;
     while (pages < AUDIT_MAX_PAGES) {
-      var r = await readPage(before);
+      var r;
+      try { r = await readPage(before); } catch (e) { failed = true; break; }
       pages++;
       entries = entries.concat(r.entries || []);
       if (onPage) onPage(entries.length);
       if (!r.next || r.next === before) { complete = true; break; }
       before = r.next;
     }
-    return { entries: entries, complete: complete };
+    return { entries: entries, complete: complete, failed: failed, next: before };
   }
 
   // ---- Security page ----
@@ -4393,10 +4457,10 @@ DASHBOARD_HTML = r"""<!doctype html>
     var name = String(a.name || a.id);
     var btn = el("button", { class: "ghost", type: "button", "data-key": a.id,
                              text: a.revoked ? "Revoked" : "Revoke",
-                             "aria-label": "Revoke " + name,
+                             "aria-label": a.revoked ? name + " is revoked" : "Revoke " + name,
                              disabled: a.revoked || DEMO ? "disabled" : null,
                              title: DEMO ? RECORDED_LABEL : null });
-    var armed = false;
+    var armed = false, armedAt = 0, sending = false;
     function disarm() {
       armed = false;
       btn.textContent = "Revoke";
@@ -4404,14 +4468,18 @@ DASHBOARD_HTML = r"""<!doctype html>
     }
     btn.onblur = function () { if (armed) disarm(); };
     btn.onclick = async function () {
-      if (btn.disabled) return;
+      if (btn.disabled || sending) return;
       if (!armed) {
         armed = true;
+        armedAt = Date.now();
         btn.textContent = "Confirm revoke";
         btn.setAttribute("aria-label", "Confirm revoking " + name);
         return;
       }
+      // A double-click is two quick clicks on one button: the second is not a confirmation.
+      if (Date.now() - armedAt < CONFIRM_AFTER_MS) return;
       armed = false;
+      sending = true;
       btn.disabled = true;
       try {
         await adminApi("/agents/" + encodeURIComponent(a.id) + "/revoke", { method: "POST" });
@@ -4425,6 +4493,7 @@ DASHBOARD_HTML = r"""<!doctype html>
         note.textContent = "Couldn't revoke " + name + ". Try again.";
         btn.focus();
       }
+      sending = false;
     };
     return el("tr", {}, [
       el("td", { text: name }),
@@ -4436,7 +4505,7 @@ DASHBOARD_HTML = r"""<!doctype html>
   function tokensCard(agents) {
     var note = el("p", { class: "rv-live", role: "status", "aria-live": "polite" });
     var heading = { tabindex: "-1", id: "rv-tokens-h" };
-    var h = el("h2", heading, ["Who can read evidence"]);
+    var h = el("h2", heading, ["Tokens and what they can do"]);
     var body;
     if (agents === null) {
       body = el("p", { class: "rv-empty", text: "The list of tokens could not be read." });
@@ -4452,7 +4521,7 @@ DASHBOARD_HTML = r"""<!doctype html>
           el("th", { class: "n rv-hide-s", text: "Last used" }), el("th", {})])]),
         el("tbody", {}, agents.map(function (a) { return tokenRow(a, note, h); }))])]);
     }
-    var card = rvCard("Who can read evidence", "Tokens", [body, note]);
+    var card = rvCard("Tokens and what they can do", "Tokens", [body, note]);
     card.querySelector(".rv-ch h2").replaceWith(h);
     if (DEMO) card.appendChild(el("p", { class: "rv-note", text: RECORDED_LABEL }));
     return card;
@@ -4472,35 +4541,78 @@ DASHBOARD_HTML = r"""<!doctype html>
         "every report under one shared identity would erase all of them." })
     ]);
   }
+  // With exactly one identity there is no one person to erase. With none (an empty host) or
+  // with no count at all, the host has nothing to say about it.
+  function singleIdentityNote(p) {
+    return p.distinct_users === 1
+      ? el("p", { class: "rv-note", text: "This host holds reports from one identity, so there is " +
+          "no one person to erase." }) : null;
+  }
+  // A long log goes to a file; the page shows its first lines only, so one huge text node
+  // never stalls the page.
+  var AUDIT_SHOWN_LINES = 400;
+  function saveJson(text, name) {
+    var url = URL.createObjectURL(new Blob([text], { type: "application/json" }));
+    var a = el("a", { href: url });
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(function () { URL.revokeObjectURL(url); }, 0);
+  }
   function auditCard() {
     var out = el("div", { class: "rv-audit" });
     var status = el("p", { class: "rv-live", role: "status", "aria-live": "polite" });
     var btn = el("button", { class: "ghost", type: "button", text: "Download the audit log" });
-    btn.onclick = async function () {
+    function readPage(before) {
+      return api("/audit?limit=" + AUDIT_PAGE +
+                 (before ? "&before=" + encodeURIComponent(before) : ""));
+    }
+    async function read(resume) {
       btn.disabled = true;
       clear(out);
-      status.textContent = "Reading the log…";
-      try {
-        var all = await collectAudit(function (before) {
-          return api("/audit?limit=" + AUDIT_PAGE +
-                     (before ? "&before=" + encodeURIComponent(before) : ""));
-        }, function (n) { status.textContent = "Read " + n.toLocaleString() + " entries…"; });
-        var json = JSON.stringify(all.entries, null, 2);
-        var n = all.entries.length;
-        status.textContent = n.toLocaleString() + (n === 1 ? " entry" : " entries") +
-          ", newest first." + (all.complete ? ""
-            : " The log is longer than this reads, so these are the newest.");
-        out.appendChild(el("div", { class: "rv-json-wrap" }, [
-          copyBtn(function () { return json; }, "Copy the JSON"),
-          el("pre", { class: "rv-json", tabindex: "0", "aria-label": "Audit log as JSON" },
-             [el("code", { text: json })])
-        ]));
-      } catch (e) {
+      status.textContent = resume ? "Reading on from where it stopped…" : "Reading the log…";
+      var all = await collectAudit(readPage, function (n) {
+        status.textContent = "Read " + n.toLocaleString() + " entries…";
+      }, resume);
+      var n = all.entries.length;
+      var retry = null;
+      if (all.failed && !n) {
         status.textContent = "Couldn't read the audit log. Try again.";
+      } else {
+        var json = JSON.stringify(all.entries, null, 2);
+        var lines = json.split("\n");
+        var count = n.toLocaleString() + (n === 1 ? " entry" : " entries");
+        status.textContent = all.failed
+          ? "A page could not be read, so this is partial: " + count + ", newest first. " +
+            "Nothing older than these was read."
+          : count + ", newest first." + (all.complete ? ""
+              : " The log is longer than this reads, so these are the newest.");
+        var wrap = el("div", { class: "rv-json-wrap" }, [
+          copyBtn(function () { return json; }, "Copy the JSON"),
+          el("button", { class: "ghost", type: "button", text: "Save as a file",
+                         onclick: function () { saveJson(json, "stepstitch-audit-log.json"); } }),
+          el("pre", { class: "rv-json", tabindex: "0", "aria-label": "Audit log as JSON" },
+             [el("code", { text: lines.slice(0, AUDIT_SHOWN_LINES).join("\n") })])
+        ]);
+        if (lines.length > AUDIT_SHOWN_LINES) {
+          wrap.appendChild(el("p", { class: "rv-note", text: "Showing the first " +
+            AUDIT_SHOWN_LINES + " of " + lines.length.toLocaleString() + " lines. Copy it or " +
+            "save the file to get all of it." }));
+        }
+        out.appendChild(wrap);
+        if (all.failed) {
+          retry = el("button", { class: "ghost", type: "button",
+                                 text: "Read on from where it stopped",
+                                 onclick: function () { return read({ entries: all.entries,
+                                                                     before: all.next }); } });
+          out.appendChild(el("div", { class: "row-actions" }, [retry]));
+        }
       }
       btn.disabled = false;
-      btn.focus();
-    };
+      (retry || btn).focus();
+    }
+    btn.onclick = function () { return read(null); };
     return el("div", { class: "rv-block" }, [
       el("h3", { text: "Audit log" }),
       el("p", { class: "rv-note", text: "Every read and change of evidence, newest first. " +
@@ -4519,16 +4631,13 @@ DASHBOARD_HTML = r"""<!doctype html>
     var schedule = isCount(p.purge_interval_hours)
       ? el("p", { class: "rv-note", text: "Expired reports are purged on a schedule. " +
           "There is no purge button here." }) : null;
-    var single = isCount(p.distinct_users) && p.distinct_users <= 1
-      ? el("p", { class: "rv-note", text: "This host holds reports from one identity, so there is " +
-          "no one person to erase." }) : null;
     return rolePage("What StepStitch holds, and who can reach it",
       "For security and compliance. Every line here is read from the running host.",
       [tiles.length ? tileList(tiles) : null,
        el("div", { class: "rv-cols" }, [
          tokensCard(agents),
          rvCard("Data requests", "Audited", [el("div", { class: "rv-blocks" },
-           [erase, single, auditCard(), schedule])])
+           [erase, singleIdentityNote(p), auditCard(), schedule])])
        ])]);
   }
   // ---- end of Security ----
@@ -4560,9 +4669,10 @@ DASHBOARD_HTML = r"""<!doctype html>
     var counted = (lead.weeks || []).filter(function (w) { return isCount(w.proven); });
     if (counted.length) {
       var total = counted.reduce(function (sum, w) { return sum + w.proven; }, 0);
-      tiles.push({ key: "proven", value: String(total), label: "fixes proven",
+      tiles.push({ key: "proven", value: String(total),
+                   label: total === 1 ? "fix proven" : "fixes proven",
                    note: isCount(h.claimed_unproven) && h.claimed_unproven > 0
-                     ? h.claimed_unproven + " more claimed, not proven" : null });
+                     ? claimedNote(h.claimed_unproven) : null });
     }
     if (isCount(lead.median_report_to_proven_hours)) {
       var notes = ["from the first stored report"];
@@ -4575,7 +4685,8 @@ DASHBOARD_HTML = r"""<!doctype html>
     }
     if (isCount(lead.reports_fixed)) {
       tiles.push({ key: "fixed", value: lead.reports_fixed.toLocaleString(),
-                   label: "reports whose bug was fixed", note: null });
+                   label: lead.reports_fixed === 1 ? "report whose bug was fixed"
+                                                   : "reports whose bug was fixed", note: null });
     }
     if (isCount(lead.came_back)) {
       tiles.push({ key: "back", value: String(lead.came_back),
