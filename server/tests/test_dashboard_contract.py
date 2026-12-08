@@ -742,6 +742,16 @@ function Node(tag) {
 }
 Node.prototype.setAttribute = function (k, v) { this.attrs[k] = v; };
 Node.prototype.appendChild = function (c) { this.kids.push(c); return c; };
+Object.defineProperty(Node.prototype, "firstChild", {
+  get: function () { return this.kids.length ? this.kids[0] : null; }
+});
+Node.prototype.removeChild = function (c) {
+  var i = this.kids.indexOf(c);
+  if (i >= 0) this.kids.splice(i, 1);
+  return c;
+};
+var focused = [];
+Node.prototype.focus = function () { focused.push(this); };
 Object.defineProperty(Node.prototype, "textContent", {
   set: function (v) { this._t = v; },
   get: function () {
@@ -752,6 +762,15 @@ var document = {
   createElement: function (t) { return new Node(t); },
   createTextNode: function (t) { var n = new Node("#text"); n._t = t; return n; }
 };
+function findAll(n, pred, out) {
+  out = out || [];
+  if (pred(n)) out.push(n);
+  n.kids.forEach(function (k) { findAll(k, pred, out); });
+  return out;
+}
+function buttonNamed(n, text) {
+  return findAll(n, function (x) { return x.tag === "button" && x.textContent === text; })[0];
+}
 function anchors(n, out) {
   out = out || [];
   if (n.tag === "a") out.push(n);
@@ -841,6 +860,7 @@ def test_engineering_rows_show_the_newest_link_and_waiting_time(tmp_path):
     page = _between("function renderEngineering(", "function provenLead(")
     row = _between("function needsRow(", "// The row's one-line reason")
     assert "item.newest_link" in row and "item.waiting_since" in row and "item.apps" in row
+    assert "No link yet" in row and "No attempt yet" not in DASHBOARD_HTML
     assert "linkLine(" in row and "waitingText(" in row
     assert "claimed_fixed" in DASHBOARD_HTML[DASHBOARD_HTML.index("var LINK_STATUS"):]
     # The failure still counts reports from every app: the row says so when a filter is on.
@@ -855,8 +875,10 @@ var now = Date.parse("2026-12-03T12:00:00Z");
 console.log(JSON.stringify([
   waitingText("2026-12-03T11:20:00Z", now), waitingText("2026-12-03T10:00:00+00:00", now),
   waitingText("2026-12-02T09:00:00Z", now), waitingText("2026-11-29 12:00:00", now),
-  waitingText(null, now), waitingText("not a time", now)]));""")
-    assert got == ["40 min", "2 h", "1 day", "4 days", "", ""]
+  waitingText(null, now), waitingText("not a time", now),
+  waitingText("2026-12-03T12:00:00Z", now), waitingText("2026-12-05T12:00:00Z", now)]));""")
+    # A time that has not come yet (a skewed clock) is not a wait, and is never made up.
+    assert got == ["40 min", "2 h", "1 day", "4 days", "", "", "1 min", ""]
 
 
 def test_link_urls_render_only_through_safe_url(tmp_path):
@@ -911,15 +933,23 @@ console.log(JSON.stringify({
   gone: engineeringTiles({}, false).length,
   filtered: engineeringTiles(base, true).map(function (t) { return t.label + "|" + t.note; }),
   hours: [hoursText(0.5), hoursText(1), hoursText(5.25), hoursText(33.6), hoursText(24),
-          hoursText(100)]
+          hoursText(100)],
+  one: engineeringTiles({ need_you: 1, people_open: 1 }, false)
+         .map(function (t) { return t.value + " " + t.label; }),
+  many: engineeringTiles({ need_you: 2, people_open: 2 }, false)
+         .map(function (t) { return t.value + " " + t.label; })
 }));""")
+    assert got["one"] == ["1 needs you", "1 report in open failures"]
+    assert got["many"] == ["2 need you", "2 reports in open failures"]
     assert got["none"] == ["need:4", "proven:6", "reports:31"]
     assert got["null_median"] == ["need:4", "proven:6", "reports:31"]
     assert got["median"] == ["need:4", "proven:6", "median:1.4 days", "reports:31"]
     # A measured 0 is a value (reports closed at once): it shows, as a time.
     assert "median:30 min" not in got["zero_median"] and any(
         k.startswith("median:") for k in got["zero_median"])
-    assert got["notes"] == [None, "2 more claimed, not proven", None]
+    # The claimed count has no time window, and the note says so: it is not read as more of
+    # the week's figure.
+    assert got["notes"] == [None, "2 claimed fixed, not proven yet, from any week", None]
     assert got["gone"] == 0, "no headline, no tiles: never a 0"
     # With an app filter the report count still spans every app of a kept failure.
     reports = [x for x in got["filtered"] if x.startswith("reports")][0]
@@ -951,6 +981,7 @@ def _shared_helpers() -> str:
     """What the three pages share, as source: the element builder, the time words, the tiles."""
     return ("var DEMO = false;\n" + _between("  function pref(", "  var tech = pref")
             + _between("  function el(", "  function svg(")
+            + _between("  function clear(", "  function esc(")
             + _between("  function waitingText(", "  function appName(")
             + _between("// ---- role pages: shared ----", "// ---- end of role page helpers ----"))
 
@@ -965,7 +996,9 @@ def test_support_page_shows_no_test_code_or_reporter_text(tmp_path):
     for banned in ("explanation", "footsteps", "playwright", "/execution", "agent-packet",
                    "user_id", "/sessions", "innerHTML", "/reproduce", "/verifications"):
         assert banned not in section, f"the Support page must not touch {banned!r}"
-    assert '"/status"' in section and '"/summary"' in section
+    assert '"/status"' in section
+    # The summary's headline can hold a status code and a route: it is never read here.
+    assert "/summary" not in section and "headline" not in section
     assert set(re.findall(r"\bst\.(\w+)", section)) == {"status", "updated_at"}
     got = _run_node(tmp_path, _shared_helpers()
                     + _between("// ---- Support ----", "// ---- Support page ----")
@@ -995,8 +1028,10 @@ console.log(JSON.stringify({ says: SUPPORT_SAYS, status: SUPPORT_STATUS,
   unknown: supportSays("held") }));""")
     assert got["says"] == {
         "received": "We have your report and it is in the queue.",
-        "in_progress": ("We have reproduced the problem and a fix is being verified. "
-                        "We will confirm when it is proven fixed."),
+        # True for every case the host maps to in progress, a measured red run or a link
+        # alone: it claims no reproduction.
+        "in_progress": ("We are working on this. "
+                        "We will confirm when the fix has been verified."),
         "fixed": "This is fixed, and the fix has been verified against your report."}
     assert {k: v["text"] for k, v in got["status"].items()} == {
         "received": "Received", "in_progress": "In progress", "fixed": "Fixed and proven"}
@@ -1128,7 +1163,7 @@ console.log(JSON.stringify({
                                    "was 3.2 days the 4 weeks before"]
     assert got["prev_note_null"] == ["from the first stored report"]
     assert got["claimed_null"] is None and got["claimed_none"] is None
-    assert got["claimed_two"] == "2 more claimed, not proven"
+    assert got["claimed_two"] == "2 claimed fixed, not proven yet, from any week"
     assert got["proven_total"] == "4"
     assert "reported again after a proven fix" in got["labels"]
     assert "reports whose bug was fixed" in got["labels"]
@@ -1196,3 +1231,390 @@ main();""")
     assert got["endless"][1] is False and got["endless"][0] == got["endless"][2], \
         "a log longer than the cap says it was cut short"
     assert got["empty"] == 0
+
+
+# --- 0.15.0: review fixes for the role pages (each test runs the page's own JS in node) -------
+
+def _front_script() -> str:
+    """The front page as it ships: the shared helpers, the Support page, the role switch and
+    the route that reads /shapes, with only the browser pieces stubbed."""
+    return (_shared_helpers()
+            + _between("  function appName(", "  function engineeringTiles(")
+            + _between("  function engineeringTiles(", "  function renderEngineering(")
+            + _ROLE_PAGE_STUBS + _role_section()
+            + _support_section()
+            + _between("  function noteOverview(", "  // A link is a pointer")
+            + """
+var current = "needs", currentShapeId = null, lastShapes = [], lastOverview = null;
+var lastStatus = null, guideReady = null, viewEl = new Node("div");
+var ct = new Node("span");
+document.getElementById = function () { return ct; };
+var paths = [], mounted = [], went = [], seen = {};
+function skeleton() { return new Node("div"); }
+function mountLoading() {}
+function mount(n) { mounted.push(n); }
+function renderStageNav() {}
+function fail(e) { return el("p", { class: "err", text: String(e.message) }); }
+function weeksChoice() { return 8; }
+function go(id) { went.push(id); }
+async function adminApi() { return {}; }
+async function api(path) {
+  paths.push(path);
+  var r = routes[path];
+  if (r === undefined) throw new Error("HTTP 404");
+  if (r instanceof Error) throw r;
+  return r;
+}
+function shape(id, title, apps, traces) {
+  return { shape_id: id, plain_summary: title, representative_trace_id: traces[0],
+           trace_ids: traces, occurrences: traces.length,
+           apps: apps.map(function (a) { return { id: a }; }), fingerprint: {} };
+}
+var A = shape("sh_a", "Accounts page fails", ["accounts"], ["trc_a1", "trc_a2"]);
+var B = shape("sh_b", "Search never answers", ["search"], ["trc_b1"]);
+var C = shape("sh_c", "Checkout total is wrong", ["checkout"], ["trc_c1"]);
+function overview(n) { return { headline: { need_you: n }, needs_you: [], leadership: {} }; }
+var routes = {
+  "/shapes": { shapes: [A, B, C], overview: overview(3) },
+  "/shapes?app=accounts": { shapes: [A], overview: overview(1) },
+  "/shapes?app=accounts&weeks=8": { shapes: [A], overview: overview(1) },
+  "/session/trc_a1/status": { status: "received", updated_at: "2026-12-03T10:00:00Z" },
+  "/session/trc_b1/status": { status: "in_progress", updated_at: "2026-12-03T10:00:00Z" },
+  "/session/trc_c1/status": { status: "fixed", updated_at: "2026-12-03T10:00:00Z" }
+};
+for (var r in ROLE_PAGES) {
+  if (r !== "support") ROLE_PAGES[r] = (function (name) {
+    return function (ov, shapes) { seen[name] = shapes.length; return new Node("div"); };
+  })(r);
+}
+async function run(role, app, keepWhole) {
+  store.ss_role = role;
+  if (app) store.ss_app = app; else delete store.ss_app;
+  paths = []; mounted = []; seen = {}; went = [];
+  lastShapes = []; lastOverview = null; ct._t = "";
+  knownApps = Object.create(null);
+  if (!keepWhole) sawWholeHost = false;
+  await renderFrontPage();
+  return { shapes: paths.filter(function (p) { return p.indexOf("/shapes") === 0; }),
+           text: mounted.length && mounted[0] ? mounted[0].textContent : "",
+           builders: seen, palette: lastShapes.length, count: ct.textContent };
+}
+""")
+
+
+def test_support_and_security_ignore_a_remembered_app_filter(tmp_path):
+    got = _run_node(tmp_path, _front_script() + """
+async function main() {
+  var out = {};
+  out.support = await run("support", "accounts");
+  out.security = await run("security", "accounts");
+  console.log(JSON.stringify(out));
+}
+main();""")
+    # Neither page has a chip to show or clear the filter, so neither reads with it.
+    assert got["support"]["shapes"] == ["/shapes"]
+    assert got["security"]["shapes"] == ["/shapes"]
+    text = got["support"]["text"]
+    for title in ("Accounts page fails", "Search never answers", "Checkout total is wrong"):
+        assert title in text, "Support lists every recent report, whatever app was chosen"
+    assert "All apps" not in text
+    assert got["security"]["builders"]["security"] == 3
+    # Both reads describe the whole host, so the palette is filled from them.
+    assert got["support"]["palette"] == 3 and got["security"]["palette"] == 3
+
+
+def test_a_remembered_filter_still_fills_the_sidebar_count_and_the_palette(tmp_path):
+    got = _run_node(tmp_path, _front_script() + """
+async function main() {
+  var out = {};
+  out.plain = await run("engineering", null);
+  out.filtered = await run("engineering", "accounts");
+  out.again = await run("engineering", "accounts", true);   // the whole host is already known
+  out.leadership = await run("leadership", "accounts");
+  lastOverview = overview(4);
+  store.ss_role = "security"; out.count_security = needsCount();
+  store.ss_role = "engineering"; out.count_engineering = needsCount();
+  console.log(JSON.stringify(out));
+}
+main();""")
+    plain, filtered = got["plain"], got["filtered"]
+    assert plain["shapes"] == ["/shapes"] and plain["count"] == "3"
+    # The list is one app's, and the count and the palette are the whole host's.
+    assert filtered["shapes"] == ["/shapes?app=accounts", "/shapes"]
+    assert filtered["builders"]["engineering"] == 1
+    assert filtered["count"] == "3", "the sidebar count is not the filtered count"
+    assert filtered["palette"] == 3, "Ctrl+K lists every failure, not one app's"
+    assert got["again"]["shapes"] == ["/shapes?app=accounts"], "the whole host is read once"
+    lead = got["leadership"]
+    assert lead["shapes"] == ["/shapes?app=accounts&weeks=8", "/shapes"]
+    assert lead["palette"] == 3 and lead["builders"]["leadership"] == 1
+    # Under another role the entry is renamed, so it carries no Engineering number.
+    assert lead["count"] == "" and got["count_security"] == ""
+    assert got["count_engineering"] == "4"
+
+
+def test_a_failed_filtered_read_offers_a_way_out(tmp_path):
+    got = _run_node(tmp_path, _front_script() + """
+async function main() {
+  routes["/shapes?app=accounts"] = new Error("HTTP 500");
+  var r = await run("engineering", "accounts");
+  var btn = buttonNamed(mounted[0], "Show all apps");
+  btn.onclick();
+  var cleared = store.ss_app === "";
+  var plain = await run("engineering", null);   // no filter: the error stands alone
+  routes["/shapes"] = new Error("HTTP 503");
+  var bare = await run("engineering", null);
+  console.log(JSON.stringify({ text: r.text, cleared: cleared, went: went,
+                               bare: bare.text,
+                               bare_button: !!buttonNamed(mounted[0], "Show all apps") }));
+}
+main();""")
+    assert "HTTP 500" in got["text"] and "Show all apps" in got["text"]
+    assert got["cleared"] is True, "the button clears the remembered app"
+    assert got["bare"] == "HTTP 503" and got["bare_button"] is False
+
+
+def test_a_report_outside_the_failures_read_never_shows_a_summary_headline(tmp_path):
+    got = _run_node(tmp_path, _front_script() + """
+function sh(id, title, traces, n) {
+  return { shape_id: id, plain_summary: title, trace_ids: traces, occurrences: n || traces.length };
+}
+var HEAD = "User-reported issue: HTTP 500 on /accounts/:id/transfer";
+function status(s) { return { status: s, updated_at: "2026-12-03T10:00:00Z" }; }
+async function look(ref, failures) {
+  paths = [];
+  var card = await lookupReport(ref, failures);
+  return { text: card.textContent, paths: paths };
+}
+async function main() {
+  routes = {
+    "/session/t9/status": status("in_progress"),
+    "/session/t9/summary": { summary: { headline: HEAD } },
+    "/session/t1/status": status("received"), "/session/t5/status": status("received"),
+    "/shapes?limit=1000": { shapes: [sh("w1", "Transfer fails", ["t9", "t10"])] }
+  };
+  var few = [sh("s1", "Accounts page fails", ["t1"])];                      // window not full
+  var full = [sh("s1", "Accounts page fails", ["t1"]), sh("s2", "Search fails", ["t5"], 150),
+              sh("big", "Filler", [], 49)];                                  // 200 reports read
+  var out = {};
+  out.few = await look("t9", few);
+  out.wide = await look("t9", full);
+  out.floor = await look("t5", full);
+  out.zero = await look("t1", full);
+  delete routes["/shapes?limit=1000"];
+  out.none = await look("t9", full);
+  console.log(JSON.stringify(out));
+}
+main();""")
+    for key in ("few", "wide", "floor", "zero", "none"):
+        text = got[key]["text"]
+        assert "User-reported" not in text and "HTTP 500" not in text, \
+            "a summary headline is never shown on Support"
+        assert not any("/summary" in p for p in got[key]["paths"])
+    # A window that was not full holds every fingerprinted report: nothing more to look up.
+    assert "What happened" not in got["few"]["text"]
+    assert got["few"]["paths"] == ["/session/t9/status"]
+    # A full window gets one wider look, and the plain title comes from the failures list.
+    assert got["wide"]["paths"] == ["/session/t9/status", "/shapes?limit=1000"]
+    assert "What happened" in got["wide"]["text"] and "Transfer fails" in got["wide"]["text"]
+    assert "1 more report" in got["wide"]["text"] and "At least" not in got["wide"]["text"]
+    # A count inside a full window is a floor.
+    assert "At least 149 more reports" in got["floor"]["text"]
+    assert "No other reports found" in got["zero"]["text"]
+    # Still in none of them, or the look failed: no title line at all.
+    assert "What happened" not in got["none"]["text"] and "In progress" in got["none"]["text"]
+
+
+def test_support_in_progress_sentence_claims_no_reproduction():
+    section = _support_section()
+    assert "We are working on this. We will confirm when the fix has been verified." in section
+    assert not re.search(r"reproduc", section, re.I)
+
+
+def test_the_app_filter_survives_ids_named_like_object_members(tmp_path):
+    got = _run_node(tmp_path, _front_script() + """
+store.ss_app = "constructor";
+noteApps([{ apps: [{ id: "__proto__" }, { id: "toString", name: "To string" },
+                   { id: "accounts" }] }]);
+var labels = findAll(engineeringFilter(), function (n) { return n.tag === "button"; })
+  .map(function (n) { return n.textContent; });
+console.log(JSON.stringify({ labels: labels, keys: Object.keys(knownApps).sort() }));""")
+    assert got["labels"][0] == "All apps"
+    assert sorted(got["labels"][1:]) == sorted(
+        ["__proto__", "To string", "accounts", "constructor"])
+    assert got["keys"] == ["__proto__", "accounts", "toString"]
+
+
+def test_back_to_engineering_moves_focus_to_the_engineering_button(tmp_path):
+    got = _run_node(tmp_path, _front_script() + """
+store.ss_role = "support";
+var page = rolePending("support");
+buttonNamed(page, "Back to Engineering").onclick();
+console.log(JSON.stringify({ focus: pendingFocus, went: went, role: currentRole() }));""")
+    assert got == {"focus": {"sel": ".rolebtn", "key": "engineering"}, "went": ["needs"],
+                   "role": "engineering"}
+
+
+def test_times_are_read_in_utc_and_a_future_time_is_not_ago(tmp_path):
+    got = _run_node(tmp_path, "process.env.TZ = 'America/Los_Angeles';\n" + _shared_helpers() + """
+function utc(iso) {
+  return new Date(Date.parse(iso)).toLocaleDateString(undefined,
+    { day: "numeric", month: "short", timeZone: "UTC" });
+}
+var late = "2026-07-20T02:24:00Z";   // still the 19th in Los Angeles
+var out = { future: whenText("2099-01-01T00:00:00Z"), past: whenText("2020-01-01T00:00:00Z") };
+DEMO = true;
+out.demo = whenText(late);
+out.since = sinceText(late);
+out.expect = utc(late);
+console.log(JSON.stringify(out));""")
+    assert got["future"] == "", "a time that has not come yet is blank, never ' ago'"
+    assert got["past"].endswith(" ago") and not got["past"].startswith(" ")
+    assert got["demo"] == got["expect"] and got["since"] == "since " + got["expect"]
+
+
+def test_counts_of_one_read_in_the_singular(tmp_path):
+    got = _run_node(tmp_path, _shared_helpers()
+                    + _between("// ---- Security ----", "// ---- Security page ----")
+                    + _between("// ---- Leadership ----", "// ---- Leadership page ----")
+                    + _between("function eraseCard(", "// A long log") + """
+function label(tiles, key) { return tiles.filter(function (t) { return t.key === key; })[0].label; }
+var one = { weeks: [{ start: "2026-11-02", proven: 1 }], covered_since: "2026-11-02T00:00:00Z",
+            reports_fixed: 1, came_back: 1 };
+var two = { weeks: [{ start: "2026-11-02", proven: 2 }], covered_since: "2026-11-02T00:00:00Z",
+            reports_fixed: 2, came_back: 2 };
+console.log(JSON.stringify({
+  one: [label(leadershipTiles(one, {}), "proven"), label(leadershipTiles(one, {}), "fixed")],
+  two: [label(leadershipTiles(two, {}), "proven"), label(leadershipTiles(two, {}), "fixed")],
+  refused: [label(securityTiles({ scrub_refusals_7d: 1 }), "refused"),
+            label(securityTiles({ scrub_refusals_7d: 0 }), "refused")],
+  note: [1, 0, 2, null, undefined].map(function (n) {
+    return singleIdentityNote({ distinct_users: n }) !== null;
+  })
+}));""")
+    assert got["one"] == ["fix proven", "report whose bug was fixed"]
+    assert got["two"] == ["fixes proven", "reports whose bug was fixed"]
+    assert got["refused"] == ["report refused in the last 7 days",
+                              "reports refused in the last 7 days"]
+    # Only exactly one identity says so: an empty host holds reports from no one.
+    assert got["note"] == [True, False, False, False, False]
+
+
+def test_revoke_needs_a_deliberate_second_click_and_sends_one_request(tmp_path):
+    section = _between("// ---- Security ----", "// ---- end of Security ----")
+    assert "/by-user/" not in section and 'method: "DELETE"' not in section
+    got = _run_node(tmp_path, _shared_helpers()
+                    + _between("// ---- Security ----", "// ---- Security page ----")
+                    + _between("function tokenRow(", "function tokensCard(") + """
+var calls = [], fake = 1000;
+Date.now = function () { return fake; };
+async function adminApi(path, opts) {
+  calls.push([path, opts && opts.method]);
+  await Promise.resolve();
+  if (path.indexOf("bad") >= 0) throw new Error("HTTP 500");
+}
+var note = new Node("p"), heading = new Node("h2");
+function row(a) {
+  var tr = tokenRow(a, note, heading);
+  return findAll(tr, function (n) { return n.tag === "button"; })[0];
+}
+async function main() {
+  var out = {};
+  var btn = row({ id: "tok_1", name: "CI token", scope: "verify", revoked: false });
+  // A double-click arms and confirms inside a moment: it must do neither twice, nor send.
+  btn.onclick(); btn.onclick();
+  out.after_double = [calls.length, btn.textContent];
+  fake += 600;                              // a person reading "Confirm revoke", then confirming
+  await Promise.all([btn.onclick(), btn.onclick(), btn.onclick()]);
+  out.calls = calls.slice();
+  out.done = [btn.textContent, btn.attrs["aria-label"], note.textContent, btn.disabled];
+  var gone = row({ id: "tok_2", name: "Old", scope: "none", revoked: true });
+  out.revoked = [gone.textContent, gone.attrs["aria-label"], gone.attrs.disabled];
+  calls = [];
+  var bad = row({ id: "bad_1", name: "Broken", scope: "repros", revoked: false });
+  bad.onclick(); fake += 600; await bad.onclick();
+  out.failed = [calls.length, bad.textContent, bad.disabled, note.textContent];
+  console.log(JSON.stringify(out));
+}
+main();""")
+    assert got["after_double"] == [0, "Confirm revoke"]
+    assert got["calls"] == [["/agents/tok_1/revoke", "POST"]], "one request, however many clicks"
+    assert got["done"] == ["Revoked", "CI token is revoked", "CI token is revoked.", True]
+    assert got["revoked"] == ["Revoked", "Old is revoked", "disabled"]
+    assert got["failed"] == [1, "Revoke", False, "Couldn't revoke Broken. Try again."]
+
+
+def test_a_failed_audit_download_keeps_what_was_read_and_can_carry_on(tmp_path):
+    section = _between("// ---- Security ----", "// ---- end of Security ----")
+    assert "async function collectAudit(readPage, onPage, resume)" in section
+    got = _run_node(tmp_path, _shared_helpers()
+                    + _between("// ---- Security ----", "// ---- Security page ----")
+                    + _between("// A long log goes to a file", "async function renderSecurity(")
+                    + """
+function copyBtn(get, label) { return el("button", { text: label }); }
+var routes = {}, flaky = 1;
+async function api(path) {
+  var r = routes[path];
+  if (typeof r === "function") r = r();
+  if (r === undefined) throw new Error("HTTP 404");
+  return r;
+}
+async function main() {
+  var out = {};
+  var asked = [];
+  var part = await collectAudit(async function (before) {
+    asked.push(before);
+    if (before === "c2") throw new Error("HTTP 500");
+    return before === null ? { entries: [{ id: 3 }, { id: 2 }], next: "c1" }
+         : before === "c1" ? { entries: [{ id: 1 }], next: "c2" } : { entries: [], next: null };
+  });
+  out.part = [part.entries.length, part.complete, part.failed, part.next];
+  var rest = await collectAudit(async function (before) {
+    asked.push(before); return { entries: [{ id: 0 }], next: null };
+  }, null, { entries: part.entries, before: part.next });
+  out.rest = [rest.entries.map(function (e) { return e.id; }), rest.complete, rest.failed];
+  out.asked = asked;
+
+  // The card: page 2 fails once, then works.
+  routes["/audit?limit=500"] = { entries: [{ id: 3 }, { id: 2 }], next: "c1" };
+  routes["/audit?limit=500&before=c1"] = function () {
+    if (flaky-- > 0) throw new Error("HTTP 500");
+    return { entries: [{ id: 1 }], next: null };
+  };
+  var card = auditCard();
+  await buttonNamed(card, "Download the audit log").onclick();
+  var RETRY = "Read on from where it stopped";
+  out.partial = { text: card.textContent, retry: !!buttonNamed(card, RETRY) };
+  await buttonNamed(card, RETRY).onclick();
+  out.finished = { text: card.textContent, retry: !!buttonNamed(card, RETRY) };
+
+  // Nothing read at all: the old message, no JSON.
+  routes["/audit?limit=500"] = function () { throw new Error("HTTP 500"); };
+  var empty = auditCard();
+  await buttonNamed(empty, "Download the audit log").onclick();
+  out.empty = { text: empty.textContent,
+                pre: findAll(empty, function (n) { return n.tag === "pre"; }).length };
+
+  // A long log shows its first lines only, and can be saved whole.
+  var many = [];
+  for (var i = 0; i < 300; i++) many.push({ id: i });
+  routes["/audit?limit=500"] = { entries: many, next: null };
+  var big = auditCard();
+  await buttonNamed(big, "Download the audit log").onclick();
+  var code = findAll(big, function (n) { return n.tag === "code"; })[0];
+  out.big = { lines: code.textContent.split("\\n").length, text: big.textContent,
+              save: !!buttonNamed(big, "Save as a file") };
+  console.log(JSON.stringify(out));
+}
+main();""")
+    assert got["part"] == [3, False, True, "c2"], "what was read stays, with the cursor to retry"
+    assert got["rest"] == [[3, 2, 1, 0], True, False] and got["asked"][-1] == "c2"
+    partial = got["partial"]
+    assert "partial" in partial["text"] and "2 entries" in partial["text"]
+    assert '"id": 3' in partial["text"] and partial["retry"] is True
+    finished = got["finished"]
+    assert "3 entries, newest first." in finished["text"] and "partial" not in finished["text"]
+    assert '"id": 1' in finished["text"] and finished["retry"] is False
+    assert "Couldn't read the audit log" in got["empty"]["text"] and got["empty"]["pre"] == 0
+    assert got["big"]["lines"] == 400 and got["big"]["save"] is True
+    assert "Showing the first 400 of 902 lines" in got["big"]["text"]
