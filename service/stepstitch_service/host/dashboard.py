@@ -734,6 +734,70 @@ DASHBOARD_HTML = r"""<!doctype html>
   .ny-lead button { flex:0 0 auto; border-radius:99px; padding:6px 14px; }
   .ny-empty { padding:6px 0; }
   .ny-empty p { margin:0 0 14px; color:var(--muted); font-size:14px; }
+  /* ---- Support, Security and Leadership pages ---- */
+  .ny-kpi b.long { font-size:18px; line-height:1.3; overflow-wrap:anywhere; }
+  .ny-kpi small + small { margin-top:1px; }
+  .rv-search { display:flex; flex-wrap:wrap; gap:8px; margin:0 0 16px; }
+  .rv-input { flex:1 1 260px; max-width:420px; padding:9px 12px; font-size:14px; border-radius:8px;
+    background:var(--surface); border-color:var(--line-strong); }
+  .rv-search button { border-radius:99px; padding:7px 18px; }
+  .rv-result { margin:0 0 16px; }
+  .rv-result > p { margin:0; font-size:13.5px; }
+  .rv-card { background:var(--surface); border:1px solid var(--line); border-radius:14px;
+    margin-bottom:14px; box-shadow:var(--card-shadow); overflow:hidden; }
+  .rv-ch { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:baseline;
+    gap:2px 14px; padding:11px 18px; background:var(--tint-2); font-size:12.5px;
+    color:var(--muted); }
+  .rv-ch h2 { margin:0; font-size:13.5px; font-weight:600; color:var(--fg);
+    letter-spacing:-.01em; overflow-wrap:anywhere; }
+  .rv-ch h2:focus-visible { outline-offset:3px; }
+  .rv-kv { display:grid; grid-template-columns:max-content minmax(0,1fr); gap:10px 22px;
+    margin:0; padding:14px 18px; font-size:13.5px; }
+  .rv-kv dt { color:var(--muted); }
+  .rv-kv dd { margin:0; color:var(--fg); }
+  .rv-say { margin:0 18px 16px; padding:10px 14px; border-left:3px solid var(--accent-solid);
+    background:var(--accent-dim); border-radius:0 8px 8px 0; font-size:13.5px; line-height:1.55; }
+  .rv-say b { font-weight:600; }
+  .rv-empty { margin:0; padding:14px 18px; color:var(--muted); font-size:13.5px; }
+  .rv-empty p { margin:0 0 8px; }
+  .rv-scroll { overflow-x:auto; }
+  .rv-table th, .rv-table td { padding:10px 18px; border-top:1px solid var(--line); font-size:13px;
+    vertical-align:middle; }
+  .rv-table th { border-top:none; font-size:12px; }
+  .rv-table td.n, .rv-table th.n { text-align:right; white-space:nowrap;
+    font-variant-numeric:tabular-nums; }
+  .rv-table .ny-title { white-space:normal; text-overflow:clip; }
+  .rv-table button.ghost { border-radius:99px; padding:5px 13px; white-space:nowrap; }
+  .rv-table button.ghost:disabled, .rv-block button.ghost:disabled { opacity:.55; cursor:not-allowed; }
+  .rv-cols { display:grid; grid-template-columns:minmax(0,1.55fr) minmax(0,1fr); gap:14px;
+    align-items:start; }
+  .rv-cols > .rv-card { margin-bottom:0; }
+  .rv-blocks { display:grid; }
+  .rv-block { padding:14px 18px; border-top:1px solid var(--line); }
+  .rv-blocks > :first-child { border-top:none; }
+  .rv-block h3 { margin:0 0 4px; font-size:13px; font-weight:600; }
+  .rv-label { display:block; margin:10px 0 4px; font-size:12.5px; color:var(--muted); }
+  .rv-block .rv-input { display:block; width:100%; max-width:none; }
+  .rv-block .row-actions { margin:12px 0 0; }
+  .rv-block button.ghost { border-radius:99px; padding:6px 14px; }
+  .rv-note { margin:6px 0 0; font-size:12.5px; color:var(--muted); line-height:1.5; }
+  .rv-card > .rv-note { padding:0 18px 14px; margin:0; }
+  .rv-pad { padding:4px 18px 14px; margin:0; }
+  .rv-live { margin:8px 0 0; font-size:12.5px; color:var(--muted); min-height:1px; }
+  .rv-card > .rv-live { padding:0 18px 12px; margin:0; }
+  .rv-live:empty { display:none; }
+  .rv-json-wrap { margin-top:10px; display:grid; gap:8px; justify-items:start; }
+  .rv-json-wrap button { border-radius:99px; padding:5px 13px; }
+  .rv-json { width:100%; max-height:300px; user-select:text; white-space:pre; word-break:normal;
+    overflow:auto; }
+  .rv-weeks { list-style:none; margin:0; padding:12px 18px 6px; display:grid; gap:9px; }
+  .rv-week { display:grid; grid-template-columns:96px minmax(0,1fr) 62px; gap:12px;
+    align-items:center; font-size:12.5px; color:var(--muted); }
+  .rv-wv { text-align:right; font-variant-numeric:tabular-nums; color:var(--fg); }
+  .rv-wv.muted { color:var(--muted); font-size:12px; }
+  .rv-track { height:12px; border-radius:99px; background:var(--tint-2); overflow:hidden; }
+  .rv-track i { display:block; height:100%; border-radius:99px; background:var(--accent-solid); }
+  .rv-track.nodata { background:none; border:1px dashed var(--line-strong); }
   @media (max-width: 640px) {
     .ny { padding-top:24px; }
     .ny-top { flex-direction:column; align-items:flex-start; gap:10px; padding-bottom:18px; }
@@ -746,6 +810,15 @@ DASHBOARD_HTML = r"""<!doctype html>
     .ny-title { white-space:normal; }
     .ny-wait { text-align:left; }
     .ny-lead { flex-direction:column; align-items:flex-start; gap:12px; padding:14px; }
+    .rv-hide-s { display:none; }
+    .rv-week { grid-template-columns:78px minmax(0,1fr) 56px; gap:9px; }
+    .rv-kv { grid-template-columns:minmax(0,1fr); gap:2px; }
+    .rv-kv dd { margin-bottom:10px; }
+    .rv-table th, .rv-table td { padding:10px 12px; }
+  }
+  @media (max-width: 900px) {
+    .rv-cols { grid-template-columns:minmax(0,1fr); }
+    .rv-cols > .rv-card { margin-bottom:14px; }
   }
 
   @media (max-width: 900px) {
@@ -1245,7 +1318,8 @@ DASHBOARD_HTML = r"""<!doctype html>
                       leadership: "Leadership" };
   // Each role's page: (overview, shapes) -> a node, or a promise of one. A role with no entry
   // says so on its own page rather than showing another role's data.
-  var ROLE_PAGES = { engineering: renderEngineering };
+  var ROLE_PAGES = { engineering: renderEngineering, support: renderSupport,
+                     security: renderSecurity, leadership: renderLeadership };
 
   function currentRole() {
     var r = prefText("role", "engineering");
@@ -3737,7 +3811,10 @@ DASHBOARD_HTML = r"""<!doctype html>
     var app = appFilter();
     var data, status, page;
     try {
-      data = await api(app ? "/shapes?app=" + encodeURIComponent(app) : "/shapes");
+      var path = app ? "/shapes?app=" + encodeURIComponent(app) : "/shapes";
+      // The leadership page also chooses how many weeks to cover.
+      if (role === "leadership") path += (app ? "&" : "?") + "weeks=" + weeksChoice();
+      data = await api(path);
       if (app && !Object.keys(knownApps).length) {
         // A remembered filter on a fresh page: the other apps' chips come from the whole list.
         var all = await api("/shapes").catch(function () { return null; });
@@ -4066,6 +4143,526 @@ DASHBOARD_HTML = r"""<!doctype html>
                                       execution: ex });
   }
   // ---- end of the needs-you section ---------------------------------------------------------
+
+  // ---- role pages: shared ----
+  // The frame every role page shares: the switch for narrow screens, the title, the slot the
+  // guide docks into, and one line under them. A page puts at most one primary action in its
+  // body.
+  function rolePage(title, sub, kids) {
+    return el("div", { class: "detail ny" }, [
+      roleBar(),
+      el("header", { class: "ny-top" }, [
+        el("h1", { text: title }),
+        el("div", { class: "guide-slot" }),
+        sub ? el("p", { class: "ny-sub", text: sub }) : null
+      ])
+    ].concat(kids || []));
+  }
+  function isCount(x) { return typeof x === "number" && isFinite(x); }
+  // When something happened, in the words of where the page runs: "20 min ago" on a host, a
+  // date on the hosted sample, whose clock stopped when it was recorded.
+  function whenText(iso) {
+    var t = parseWhen(iso);
+    if (t === null) return "";
+    if (DEMO) return new Date(t).toLocaleDateString(undefined, { day: "numeric", month: "short" });
+    return waitingText(iso, Date.now()) + " ago";
+  }
+  // Tiles: [{ value, label, note }], a note being one line or a list of lines.
+  function tileList(tiles) {
+    return el("ul", { class: "ny-stats ny-kpis" }, tiles.map(function (t) {
+      var notes = t.note ? (Array.isArray(t.note) ? t.note : [t.note]) : [];
+      return el("li", { class: "ny-kpi" }, [
+        el("b", { class: String(t.value).length > 12 ? "long" : "", text: t.value }),
+        el("span", { text: t.label })
+      ].concat(notes.map(function (n) { return el("small", { text: n }); })));
+    }));
+  }
+  // A titled card: a header line (the title, and a few words on the right), then the body.
+  function rvCard(title, aside, body, headingProps) {
+    return el("section", { class: "rv-card" }, [
+      el("div", { class: "rv-ch" }, [
+        el("h2", headingProps || {}, [title]),
+        aside ? el("span", { text: aside }) : null
+      ])
+    ].concat(body));
+  }
+  // ---- end of role page helpers ----
+
+  // ---- Support ----
+  // Where is one customer's report? The reference is the report's id, which the app showed
+  // the customer. The page reads the report's status, the failure's plain title and how many
+  // other reports that failure has. It never reads or shows a test, code, or anything the
+  // reporter typed.
+  var SUPPORT_STATUS = {
+    received: { text: "Received", tone: "" },
+    in_progress: { text: "In progress", tone: "warn" },
+    fixed: { text: "Fixed and proven", tone: "ok" }
+  };
+  var SUPPORT_SAYS = {
+    received: "We have your report and it is in the queue.",
+    in_progress: "We have reproduced the problem and a fix is being verified. " +
+                 "We will confirm when it is proven fixed.",
+    fixed: "This is fixed, and the fix has been verified against your report."
+  };
+  var RECENT_REPORTS = 8;
+  function supportSays(status) {
+    return Object.prototype.hasOwnProperty.call(SUPPORT_SAYS, status) ? SUPPORT_SAYS[status] : null;
+  }
+  function moreReportsText(n) {
+    return n === 1 ? "1 more report" : n.toLocaleString() + " more reports";
+  }
+  // The failure a report belongs to, from the failures already read: its plain title and how
+  // many other reports it has. A report in none of them has neither.
+  function failureOfReport(failures, ref) {
+    for (var i = 0; i < failures.length; i++) {
+      var f = failures[i];
+      if ((f.trace_ids || []).indexOf(ref) >= 0) {
+        return { title: f.plain_summary ? String(f.plain_summary) : "",
+                 more: Math.max(0, (f.occurrences || 0) - 1) };
+      }
+    }
+    return null;
+  }
+
+  // ---- Support page ----
+  function supportCard(ref, st, found) {
+    var meta = SUPPORT_STATUS[st.status];
+    var says = supportSays(st.status);
+    var when = whenText(st.updated_at);
+    var rows = [
+      el("dt", { text: "Status" }),
+      el("dd", {}, [el("span", { class: "pill" + (meta && meta.tone ? " " + meta.tone : ""),
+                                 text: meta ? meta.text : "Unknown" })])
+    ];
+    if (found && found.title) rows.push(el("dt", { text: "What happened" }),
+                                        el("dd", { text: found.title }));
+    if (found && typeof found.more === "number") {
+      rows.push(el("dt", { text: "Same problem" }),
+                el("dd", { text: found.more > 0 ? moreReportsText(found.more) : "No other reports" }));
+    }
+    return rvCard("Report " + ref, when ? "Last change " + when : null, [
+      el("dl", { class: "rv-kv" }, rows),
+      says ? el("p", { class: "rv-say" }, [el("b", { text: "What you can tell the customer: " }),
+                                           says]) : null
+    ]);
+  }
+  async function lookupReport(ref, failures) {
+    var base = "/session/" + encodeURIComponent(ref);
+    var st = await api(base + "/status");
+    var found = failureOfReport(failures, ref);
+    if (!found || !found.title) {
+      // A report in none of the failures read: the summary's headline is its plain title.
+      var sum = await api(base + "/summary").catch(function () { return null; });
+      var line = sum && sum.summary && sum.summary.headline ? String(sum.summary.headline) : "";
+      found = { title: line, more: found ? found.more : null };
+    }
+    return supportCard(ref, st, found);
+  }
+  async function renderSupport(overview, shapes) {
+    var out = el("div", { class: "rv-result", role: "status", "aria-live": "polite" });
+    var input = el("input", { type: "text", class: "rv-input", id: "rv-ref", autocomplete: "off",
+                              spellcheck: "false", "aria-label": "Report reference",
+                              placeholder: "Report reference" });
+    var latest = 0;
+    function show(node) { clear(out); out.appendChild(node); }
+    async function find(ref) {
+      if (!ref) {
+        show(el("p", { class: "muted", text: "Type the report reference first." }));
+        input.focus();
+        return;
+      }
+      var mine = ++latest;
+      show(el("p", { class: "muted", text: "Looking it up…" }));
+      var node;
+      try { node = await lookupReport(ref, shapes); }
+      catch (e) {
+        node = el("p", { class: "err", text: /HTTP 404/.test(String(e && e.message))
+          ? "No report has that reference. Check it and try again."
+          : "Couldn't look that up. Try again." });
+      }
+      if (mine !== latest) return;      // a newer lookup is on its way
+      show(node);
+      if (out.scrollIntoView) out.scrollIntoView({ block: "nearest" });
+    }
+    var form = el("form", { class: "rv-search", onsubmit: function (ev) {
+      ev.preventDefault();
+      find(input.value.trim());
+    } }, [input, el("button", { class: "primary", type: "submit", text: "Find" })]);
+
+    // The newest report of each of the newest failures, with its status and nothing else.
+    var recent = shapes.filter(function (s) { return s.representative_trace_id; })
+                       .slice(0, RECENT_REPORTS);
+    var infos = await Promise.all(recent.map(function (s) {
+      return api("/session/" + encodeURIComponent(s.representative_trace_id) + "/status")
+        .catch(function () { return null; });
+    }));
+    var rows = recent.map(function (s, i) {
+      var info = infos[i];
+      var meta = info ? SUPPORT_STATUS[info.status] : null;
+      var ref = s.representative_trace_id;
+      return el("tr", {}, [
+        el("td", {}, [el("button", { class: "ny-title", type: "button",
+                                     text: s.plain_summary || "Report with no summary",
+                                     onclick: function () { input.value = ref; find(ref); } })]),
+        el("td", {}, [meta ? el("span", { class: "pill" + (meta.tone ? " " + meta.tone : ""),
+                                          text: meta.text })
+                           : el("span", { class: "muted", text: "Not available" })]),
+        el("td", { class: "n rv-hide-s", text: info ? whenText(info.updated_at) : "" })
+      ]);
+    });
+    var list = rows.length
+      ? el("div", { class: "rv-scroll" }, [el("table", { class: "rv-table" }, [
+          el("thead", {}, [el("tr", {}, [el("th", { text: "Report" }), el("th", { text: "Status" }),
+                                         el("th", { class: "n rv-hide-s", text: "Last change" })])]),
+          el("tbody", {}, rows)])])
+      : el("p", { class: "rv-empty", text: "No reports yet." });
+    return rolePage("Where is this customer's report?",
+      "For support. No tests, no code, and nothing the customer typed.",
+      [form, out, rvCard("Recent reports", "The newest report of each recent problem", [list])]);
+  }
+  // ---- end of Support ----
+
+  // ---- Security ----
+  // What StepStitch holds and who can reach it. Every figure is a fact the host reported: a
+  // fact it did not report has no tile, and is never drawn as 0 or "none".
+  var TOKEN_CAN = { none: "Nothing yet", summaries: "Read summaries and scores",
+                    repros: "Read evidence", drafts: "Read evidence and ticket drafts",
+                    verify: "Report results only" };
+  var AUDIT_PAGE = 500;
+  var AUDIT_MAX_PAGES = 100;
+  function profileText(name) {
+    var s = String(name).replace(/[-_]+/g, " ").trim();
+    return s ? s.charAt(0).toUpperCase() + s.slice(1) : "";
+  }
+  function securityTiles(p) {
+    var tiles = [];
+    function text(x) { return typeof x === "string" && x.trim() ? x.trim() : ""; }
+    if (isCount(p.retention_days)) {
+      var every = p.purge_interval_hours;
+      tiles.push({ key: "retention", label: "retention",
+                   value: p.retention_days + (p.retention_days === 1 ? " day" : " days"),
+                   note: isCount(every) && every > 0
+                     ? "expired reports are purged " + (every === 24 ? "daily"
+                                                                      : "every " + hoursText(every))
+                     : null });
+    }
+    if (text(p.profile)) {
+      tiles.push({ key: "profile", value: profileText(p.profile), label: "privacy profile",
+                   note: null });
+    }
+    var last = p.last_report_at ? whenText(p.last_report_at) : "";
+    if (last) tiles.push({ key: "last", value: last, label: "last report received", note: null });
+    if (isCount(p.scrub_refusals_7d)) {
+      tiles.push({ key: "refused", value: String(p.scrub_refusals_7d),
+                   label: "reports refused in the last 7 days", note: "by the scrub policy" });
+    }
+    if (text(p.service_version)) {
+      tiles.push({ key: "service", value: text(p.service_version), label: "service version",
+                   note: null });
+    }
+    if (text(p.sdk_version)) {
+      tiles.push({ key: "sdk", value: text(p.sdk_version), label: "SDK version",
+                   note: "newest seen in stored reports" });
+    }
+    return tiles;
+  }
+  function lastUsedText(iso) {
+    var when = iso ? whenText(iso) : "";
+    return when || "Not seen recently";
+  }
+  // Erasing one person's reports needs the host to tell people apart: with one identity there
+  // is no one to erase.
+  function canErase(p) { return isCount(p.distinct_users) && p.distinct_users > 1; }
+  // Every page of the audit log, newest first, until the host says there is no more. A cursor
+  // that does not move ends it, and so does a log longer than AUDIT_MAX_PAGES pages.
+  async function collectAudit(readPage, onPage) {
+    var entries = [], before = null, pages = 0, complete = false;
+    while (pages < AUDIT_MAX_PAGES) {
+      var r = await readPage(before);
+      pages++;
+      entries = entries.concat(r.entries || []);
+      if (onPage) onPage(entries.length);
+      if (!r.next || r.next === before) { complete = true; break; }
+      before = r.next;
+    }
+    return { entries: entries, complete: complete };
+  }
+
+  // ---- Security page ----
+  function tokenRow(a, note, heading) {
+    var name = String(a.name || a.id);
+    var btn = el("button", { class: "ghost", type: "button", "data-key": a.id,
+                             text: a.revoked ? "Revoked" : "Revoke",
+                             "aria-label": "Revoke " + name,
+                             disabled: a.revoked || DEMO ? "disabled" : null,
+                             title: DEMO ? RECORDED_LABEL : null });
+    var armed = false;
+    function disarm() {
+      armed = false;
+      btn.textContent = "Revoke";
+      btn.setAttribute("aria-label", "Revoke " + name);
+    }
+    btn.onblur = function () { if (armed) disarm(); };
+    btn.onclick = async function () {
+      if (btn.disabled) return;
+      if (!armed) {
+        armed = true;
+        btn.textContent = "Confirm revoke";
+        btn.setAttribute("aria-label", "Confirm revoking " + name);
+        return;
+      }
+      armed = false;
+      btn.disabled = true;
+      try {
+        await adminApi("/agents/" + encodeURIComponent(a.id) + "/revoke", { method: "POST" });
+        btn.textContent = "Revoked";
+        btn.setAttribute("aria-label", name + " is revoked");
+        note.textContent = name + " is revoked.";
+        heading.focus();
+      } catch (e) {
+        btn.disabled = false;
+        disarm();
+        note.textContent = "Couldn't revoke " + name + ". Try again.";
+        btn.focus();
+      }
+    };
+    return el("tr", {}, [
+      el("td", { text: name }),
+      el("td", { text: TOKEN_CAN[a.scope] || "Nothing yet" }),
+      el("td", { class: "n rv-hide-s", text: lastUsedText(a.last_used) }),
+      el("td", { class: "n" }, [btn])
+    ]);
+  }
+  function tokensCard(agents) {
+    var note = el("p", { class: "rv-live", role: "status", "aria-live": "polite" });
+    var heading = { tabindex: "-1", id: "rv-tokens-h" };
+    var h = el("h2", heading, ["Who can read evidence"]);
+    var body;
+    if (agents === null) {
+      body = el("p", { class: "rv-empty", text: "The list of tokens could not be read." });
+    } else if (!agents.length) {
+      body = el("div", { class: "rv-empty" }, [
+        el("p", { text: "No token has been issued, so nothing can read this host." }),
+        el("button", { class: "link", type: "button", text: "Open the Agents page",
+                       onclick: function () { go("agents"); } })
+      ]);
+    } else {
+      body = el("div", { class: "rv-scroll" }, [el("table", { class: "rv-table" }, [
+        el("thead", {}, [el("tr", {}, [el("th", { text: "Token" }), el("th", { text: "Can do" }),
+          el("th", { class: "n rv-hide-s", text: "Last used" }), el("th", {})])]),
+        el("tbody", {}, agents.map(function (a) { return tokenRow(a, note, h); }))])]);
+    }
+    var card = rvCard("Who can read evidence", "Tokens", [body, note]);
+    card.querySelector(".rv-ch h2").replaceWith(h);
+    if (DEMO) card.appendChild(el("p", { class: "rv-note", text: RECORDED_LABEL }));
+    return card;
+  }
+  // Erasing one person's reports is an administrator's job, done with the API, and the console
+  // has no control for it. The panel only says so, and only on a host that holds more than one
+  // user id, since with one identity there is no one person to erase.
+  function eraseCard(p) {
+    if (!canErase(p)) return null;
+    return el("div", { class: "rv-block" }, [
+      el("h3", { text: "Erase one user's reports" }),
+      el("p", { class: "rv-note", text: "An admin does this with the API, not from the console, " +
+        "so that evidence is never erased here by a slip. Each request is recorded in the audit log " +
+        "and cannot be undone." }),
+      el("p", { class: "rv-note", text: "Read the Maintenance section of docs/api-reference.md " +
+        "first. Check that your host stores a real user id with each report: a host that stores " +
+        "every report under one shared identity would erase all of them." })
+    ]);
+  }
+  function auditCard() {
+    var out = el("div", { class: "rv-audit" });
+    var status = el("p", { class: "rv-live", role: "status", "aria-live": "polite" });
+    var btn = el("button", { class: "ghost", type: "button", text: "Download the audit log" });
+    btn.onclick = async function () {
+      btn.disabled = true;
+      clear(out);
+      status.textContent = "Reading the log…";
+      try {
+        var all = await collectAudit(function (before) {
+          return api("/audit?limit=" + AUDIT_PAGE +
+                     (before ? "&before=" + encodeURIComponent(before) : ""));
+        }, function (n) { status.textContent = "Read " + n.toLocaleString() + " entries…"; });
+        var json = JSON.stringify(all.entries, null, 2);
+        var n = all.entries.length;
+        status.textContent = n.toLocaleString() + (n === 1 ? " entry" : " entries") +
+          ", newest first." + (all.complete ? ""
+            : " The log is longer than this reads, so these are the newest.");
+        out.appendChild(el("div", { class: "rv-json-wrap" }, [
+          copyBtn(function () { return json; }, "Copy the JSON"),
+          el("pre", { class: "rv-json", tabindex: "0", "aria-label": "Audit log as JSON" },
+             [el("code", { text: json })])
+        ]));
+      } catch (e) {
+        status.textContent = "Couldn't read the audit log. Try again.";
+      }
+      btn.disabled = false;
+      btn.focus();
+    };
+    return el("div", { class: "rv-block" }, [
+      el("h3", { text: "Audit log" }),
+      el("p", { class: "rv-note", text: "Every read and change of evidence, newest first. " +
+        "Reading the log is recorded in it too." }),
+      el("div", { class: "row-actions" }, [btn]), status, out
+    ]);
+  }
+  async function renderSecurity() {
+    var p, agents = null;
+    try {
+      p = await adminApi("/posture");
+      agents = (await adminApi("/agents").catch(function () { return null; }) || {}).agents || null;
+    } catch (e) { return fail(e); }
+    var tiles = securityTiles(p);
+    var erase = eraseCard(p);
+    var schedule = isCount(p.purge_interval_hours)
+      ? el("p", { class: "rv-note", text: "Expired reports are purged on a schedule. " +
+          "There is no purge button here." }) : null;
+    var single = isCount(p.distinct_users) && p.distinct_users <= 1
+      ? el("p", { class: "rv-note", text: "This host holds reports from one identity, so there is " +
+          "no one person to erase." }) : null;
+    return rolePage("What StepStitch holds, and who can reach it",
+      "For security and compliance. Every line here is read from the running host.",
+      [tiles.length ? tileList(tiles) : null,
+       el("div", { class: "rv-cols" }, [
+         tokensCard(agents),
+         rvCard("Data requests", "Audited", [el("div", { class: "rv-blocks" },
+           [erase, single, auditCard(), schedule])])
+       ])]);
+  }
+  // ---- end of Security ----
+
+  // ---- Leadership ----
+  // Are customer bugs getting fixed, and can we prove it? Every figure counts reports and
+  // fixes proven by a passing proof. A claim that nobody proved is a note, never a bar.
+  var WEEK_CHOICES = [4, 8, 12, 26];
+  function weeksChoice() {
+    var w = parseInt(prefText("weeks", "8"), 10);
+    return WEEK_CHOICES.indexOf(w) < 0 ? 8 : w;
+  }
+  function dateText(iso, withYear) {
+    var t = parseWhen(iso);
+    if (t === null) return "";
+    var o = { day: "numeric", month: "short", timeZone: "UTC" };
+    if (withYear) o.year = "numeric";
+    return new Date(t).toLocaleDateString(undefined, o);
+  }
+  // Where the figures start: the effective start of the window, which is the first week or
+  // the oldest report still held, whichever is later.
+  function dataSince(lead) {
+    var text = dateText(lead.window_start || lead.covered_since, true);
+    return text ? "data since " + text : null;
+  }
+  function leadershipTiles(lead, headline) {
+    var tiles = [];
+    var h = headline || {};
+    var counted = (lead.weeks || []).filter(function (w) { return isCount(w.proven); });
+    if (counted.length) {
+      var total = counted.reduce(function (sum, w) { return sum + w.proven; }, 0);
+      tiles.push({ key: "proven", value: String(total), label: "fixes proven",
+                   note: isCount(h.claimed_unproven) && h.claimed_unproven > 0
+                     ? h.claimed_unproven + " more claimed, not proven" : null });
+    }
+    if (isCount(lead.median_report_to_proven_hours)) {
+      var notes = ["from the first stored report"];
+      if (isCount(lead.previous_median_report_to_proven_hours)) {
+        notes.push("was " + hoursText(lead.previous_median_report_to_proven_hours) + " the " +
+                   (lead.weeks || []).length + " weeks before");
+      }
+      tiles.push({ key: "median", value: hoursText(lead.median_report_to_proven_hours),
+                   label: "median report to proven fix", note: notes });
+    }
+    if (isCount(lead.reports_fixed)) {
+      tiles.push({ key: "fixed", value: lead.reports_fixed.toLocaleString(),
+                   label: "reports whose bug was fixed", note: null });
+    }
+    if (isCount(lead.came_back)) {
+      tiles.push({ key: "back", value: String(lead.came_back),
+                   label: "reported again after a proven fix", note: null });
+    }
+    return tiles;
+  }
+  // One bar per week. A week the host held no reports for has no value (null), which is not
+  // the same as a week with no fix (0): the first is drawn dashed, the second empty.
+  function weekRows(lead) {
+    var weeks = lead.weeks || [];
+    var top = Math.max(1, Math.max.apply(null, weeks.map(function (w) {
+      return isCount(w.proven) ? w.proven : 0;
+    })));
+    return weeks.map(function (w) {
+      var has = isCount(w.proven);
+      return { label: "Week of " + dateText(w.start, false), value: has ? w.proven : null,
+               nodata: !has, pct: has ? Math.round(w.proven / top * 100) : 0 };
+    });
+  }
+
+  // ---- Leadership page ----
+  function weeksSelector(now) {
+    return el("div", { class: "afilter", role: "group", "aria-label": "Weeks to cover" },
+      WEEK_CHOICES.map(function (n) {
+        return el("button", { class: "afchip", type: "button", "data-key": String(n),
+                              "aria-pressed": String(n === now), text: n + " weeks",
+                              onclick: function () {
+                                if (n === now) return;
+                                setPref("weeks", String(n));
+                                pendingFocus = { sel: ".afchip", key: String(n) };
+                                go("needs");
+                              } });
+      }));
+  }
+  function weeksCard(lead) {
+    var rows = weekRows(lead).map(function (r) {
+      return el("li", { class: "rv-week" }, [
+        el("span", { class: "rv-wl", text: r.label }),
+        el("div", { class: "rv-track" + (r.nodata ? " nodata" : ""), "aria-hidden": "true" },
+           [r.nodata ? null : el("i", { style: "width:" + r.pct + "%" })]),
+        el("span", { class: "rv-wv" + (r.nodata ? " muted" : ""),
+                     text: r.nodata ? "No data" : String(r.value) })
+      ]);
+    });
+    return rvCard("Fixes proven per week", "Proven fixes only", [
+      el("ul", { class: "rv-weeks" }, rows),
+      el("p", { class: "rv-note rv-pad", text: "Green is fixes proven by a passing proof. " +
+        "A dashed bar is a week the host held no reports for, which is not the same as zero." })
+    ]);
+  }
+  function byAppCard(lead) {
+    var apps = lead.by_app || [];
+    var body = apps.length
+      ? el("div", { class: "rv-scroll" }, [el("table", { class: "rv-table" }, [
+          el("thead", {}, [el("tr", {}, [el("th", { text: "App" }),
+            el("th", { class: "n", text: "Open" }), el("th", { class: "n", text: "Proven" })])]),
+          el("tbody", {}, apps.map(function (a) {
+            return el("tr", {}, [el("td", { text: appName(a) }),
+              el("td", { class: "n", text: String(a.open) }),
+              isCount(a.proven) ? el("td", { class: "n", text: String(a.proven) })
+                                : el("td", { class: "n muted", text: "No data" })]);
+          }))])])
+      : el("p", { class: "rv-empty", text: "No report is tagged with an app yet." });
+    return rvCard("By app", "Reports", [body]);
+  }
+  async function renderLeadership(overview) {
+    var lead = overview.leadership;
+    var now = weeksChoice();
+    var body, sub = "For leadership.";
+    if (!lead) {
+      body = [el("div", { class: "ny-empty" }, [
+        el("p", { text: "This host does not report these figures." })])];
+    } else if (!lead.covered_since) {
+      body = [el("div", { class: "ny-empty" }, [
+        el("p", { text: "No report is stored yet, so there is nothing to measure." })])];
+    } else {
+      var tiles = leadershipTiles(lead, overview.headline);
+      var since = dataSince(lead);
+      sub += " Last " + now + " weeks" + (since ? ", " + since : "") + ".";
+      body = [tiles.length ? tileList(tiles) : null,
+              engineeringFilter(), weeksSelector(now),
+              el("div", { class: "rv-cols" }, [weeksCard(lead), byAppCard(lead)])];
+    }
+    return rolePage("Are customer bugs getting fixed, and can we prove it?", sub, body);
+  }
+  // ---- end of Leadership ----
 
   // ---- shape detail ---------------------------------------------------------------------
   // Sections render IN PLACE. Nothing is ever injected above what the operator is reading.
