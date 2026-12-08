@@ -1478,10 +1478,27 @@ DASHBOARD_HTML = r"""<!doctype html>
 
   var currentShapeId = null;   // set while a shape detail is open, so re-renders return to it
 
+  // Whose turn it is to draw. Every page render waits on the host before it can mount, and
+  // the answers come back in any order: a slow read for the page the person just left (a
+  // cold Trends or Failures load, a role page) could land after the page they moved to and
+  // mount over it. They clicked Governance, the sidebar and the crumbs said Governance, and
+  // the page was the one they had left. So a render takes a ticket when it starts, for the
+  // route it draws; a newer navigation or render retires every older ticket, and mount()
+  // refuses a retired one. A render started for a route the person has already left (a save
+  // that answers after they moved on) gets a ticket that was never current. The newest
+  // navigation wins, on every page.
+  var viewSeq = 0;
+  function viewTicket(route) {
+    if (route && route !== current) return -1;
+    return ++viewSeq;
+  }
+  function stale(ticket) { return ticket !== viewSeq; }
+
   function go(id, opts) {
     // Keep the URL in step with the view unless we are already responding to a hash change.
     if (!(opts && opts.fromHash)) setHash("#/" + id);
     current = id;
+    viewSeq++;   // whatever was still loading for the last page is now out of date
     currentShapeId = null;
     selectedRow = -1;
     if (id !== "setup") ciToken = null;   // shown once: leaving the page forgets it
@@ -1497,7 +1514,9 @@ DASHBOARD_HTML = r"""<!doctype html>
     renderCrumbs([{ text: routeLabel(route) }]);
     return route.render();
   }
-  function mount(node) {
+  // `ticket` is the render's own, from viewTicket(): a retired one mounts nothing.
+  function mount(node, ticket) {
+    if (stale(ticket)) return;
     clear(viewEl);
     viewEl.appendChild(node);
     viewEl.scrollTop = 0;
@@ -1508,7 +1527,8 @@ DASHBOARD_HTML = r"""<!doctype html>
     }
     attachGuide();
   }
-  function mountLoading(node) {
+  function mountLoading(node, ticket) {
+    if (stale(ticket)) return;
     clear(viewEl);
     viewEl.appendChild(node);
     viewEl.setAttribute("aria-busy", "true");
@@ -1538,7 +1558,7 @@ DASHBOARD_HTML = r"""<!doctype html>
                                                            onclick: submit })]),
       el("p", { class: "note", text: "No agent ever receives this credential. Agents get their " +
                                      "own scoped, revocable tokens from the Agents tab." })
-    ]));
+    ]), viewTicket());
     input.focus();
   }
   document.getElementById("tokenbtn").onclick = function () {
@@ -2028,17 +2048,18 @@ DASHBOARD_HTML = r"""<!doctype html>
 
   async function renderSetup(state) {
     renderCrumbs([{ text: "Setup" }]);
-    if (DEMO) return mount(setupSample());
+    var ticket = viewTicket("setup");
+    if (DEMO) return mount(setupSample(), ticket);
     if (current !== "setup" || currentShapeId) return;     // the person moved on
     if (!state) {
-      mountLoading(skeleton("detail"));
-      try { state = await loadSetupData(); } catch (e) { return mount(fail(e)); }
-      if (current !== "setup" || currentShapeId) return;   // the person moved on
+      mountLoading(skeleton("detail"), ticket);
+      try { state = await loadSetupData(); } catch (e) { return mount(fail(e), ticket); }
+      if (current !== "setup" || currentShapeId || stale(ticket)) return;   // the person moved on
     }
     var ct = document.getElementById("setupct");
     if (ct) ct.textContent = state.setup.done + " of 4";
     var keep = viewEl.scrollTop;
-    mount(setupPage(state));
+    mount(setupPage(state), ticket);
     if (keep) viewEl.scrollTop = keep;
   }
 
@@ -2550,7 +2571,8 @@ DASHBOARD_HTML = r"""<!doctype html>
   }
 
   async function renderOverview() {
-    mountLoading(skeleton("board"));
+    var ticket = viewTicket("trends");
+    mountLoading(skeleton("board"), ticket);
     var shapes, status, overview;
     try {
       var data = await api("/shapes");
@@ -2560,11 +2582,12 @@ DASHBOARD_HTML = r"""<!doctype html>
       status = await adminApi("/status").catch(function () { return lastStatus || {}; });
       lastStatus = status;
       if (guideReady) await guideReady;
-    } catch (e) { return mount(fail(e)); }
+    } catch (e) { return mount(fail(e), ticket); }
+    if (stale(ticket)) return;   // the person moved on while this loaded
 
     lastShapes = shapes;
     renderStageNav();
-    if (!shapes.length) return mount(firstScreen(status));
+    if (!shapes.length) return mount(firstScreen(status), ticket);
     // With the guide open, its button is this page's one primary action.
     var guided = guideOn() && guideMode() === "open";
 
@@ -2710,7 +2733,7 @@ DASHBOARD_HTML = r"""<!doctype html>
       ])
     ]));
 
-    mount(root);
+    mount(root, ticket);
   }
 
   // "/accounts/:id/transfer" -> "Transfer". Mirrors humanize.page_name.
@@ -2808,13 +2831,15 @@ DASHBOARD_HTML = r"""<!doctype html>
   var selectedRow = -1;
 
   async function renderBoard() {
-    mountLoading(skeleton("board"));
+    var ticket = viewTicket("board");
+    mountLoading(skeleton("board"), ticket);
     var data, status;
     try {
       data = await api("/shapes");
       status = await adminApi("/status").catch(function () { return lastStatus || {}; });
       lastStatus = status;
-    } catch (e) { return mount(fail(e)); }
+    } catch (e) { return mount(fail(e), ticket); }
+    if (stale(ticket)) return;   // the person moved on while this loaded
     noteOverview(data.overview);
 
     var shapes = data.shapes || [];
@@ -2822,7 +2847,7 @@ DASHBOARD_HTML = r"""<!doctype html>
     renderStageNav();
 
     // Nothing to show yet is not an error — it means setup is unfinished. Say what to do next.
-    if (!shapes.length) return mount(firstScreen(status));
+    if (!shapes.length) return mount(firstScreen(status), ticket);
 
     var visible = shapes.filter(matchesQuery).filter(function (s) {
       return !stageFilter || s.stage === stageFilter;
@@ -2844,7 +2869,7 @@ DASHBOARD_HTML = r"""<!doctype html>
     if (!visible.length) {
       wrap.appendChild(el("p", { class: "listempty",
         text: "Nothing matches. Try a different search, or clear the filter." }));
-      return mount(wrap);
+      return mount(wrap, ticket);
     }
 
     // Grouped by stage with sticky headers — the pipeline is still legible, but vertically,
@@ -2885,7 +2910,7 @@ DASHBOARD_HTML = r"""<!doctype html>
       body.hidden = collapsed;
       wrap.appendChild(body);
     });
-    mount(wrap);
+    mount(wrap, ticket);
   }
 
   // ---- guide, next action and lifecycle (0.15.0) ------------------------------------------
@@ -3819,8 +3844,9 @@ DASHBOARD_HTML = r"""<!doctype html>
   async function renderFrontPage() {
     var role = currentRole();
     var build = ROLE_PAGES[role];
-    if (!build) { mount(rolePending(role)); restoreFocus(viewEl); return; }
-    mountLoading(skeleton("board"));
+    var ticket = viewTicket("needs");
+    if (!build) { mount(rolePending(role), ticket); restoreFocus(viewEl); return; }
+    mountLoading(skeleton("board"), ticket);
     var app = frontFilter(role);
     var data, status, page;
     try {
@@ -3834,7 +3860,8 @@ DASHBOARD_HTML = r"""<!doctype html>
         return mount(el("div", { class: "detail ny" }, [roleBar(), fail(e),
           el("div", { class: "row-actions" }, [
             el("button", { class: "ghost", text: "Show all apps",
-                           onclick: function () { setAppFilter(null); go("needs"); } })])]));
+                           onclick: function () { setAppFilter(null); go("needs"); } })])]),
+          ticket);
       }
       if (app && !sawWholeHost) {
         // A remembered filter on a fresh page: the other apps' chips, the sidebar count and the
@@ -3859,10 +3886,10 @@ DASHBOARD_HTML = r"""<!doctype html>
       }
       frontShapes = shapes;
       page = await build(data.overview || {}, shapes);
-    } catch (e) { return mount(fail(e)); }
+    } catch (e) { return mount(fail(e), ticket); }
     if (current !== "needs" || currentShapeId || role !== currentRole() ||
-        app !== frontFilter(role)) return;   // the person moved on
-    mount(page);
+        app !== frontFilter(role) || stale(ticket)) return;   // the person moved on
+    mount(page, ticket);
     restoreFocus(viewEl);
   }
 
@@ -4784,8 +4811,9 @@ DASHBOARD_HTML = r"""<!doctype html>
     if (!o.fromHash) setHash("#/shape/" + encodeURIComponent(shapeId));
     currentShapeId = shapeId;
     if (current !== "board") { current = "board"; renderNav(); syncChrome(); }
+    var ticket = viewTicket("board");
     // A refresh after an action keeps the page up until the new state arrives.
-    if (!o.refresh) mountLoading(skeleton("detail"));
+    if (!o.refresh) mountLoading(skeleton("detail"), ticket);
     var shape, trace;
     try {
       shape = (await api("/shapes/" + encodeURIComponent(shapeId))).shape;
@@ -4795,10 +4823,11 @@ DASHBOARD_HTML = r"""<!doctype html>
       }
       if (guideReady) await guideReady;
       await loadBlockers();   // the plain sentences for anything this test still needs
-    } catch (e) { return mount(fail(e)); }
-    if (currentShapeId !== shapeId) return;   // the person moved on while this loaded
+    } catch (e) { return mount(fail(e), ticket); }
+    // The person moved on while this loaded.
+    if (currentShapeId !== shapeId || stale(ticket)) return;
     var keep = o.refresh ? viewEl.scrollTop : 0;
-    mount(shapeDetail(shape, trace, o.tab));
+    mount(shapeDetail(shape, trace, o.tab), ticket);
     if (keep) viewEl.scrollTop = keep;
     if (o.then) followThrough(o.then, o.tab);
   }
@@ -5618,7 +5647,8 @@ DASHBOARD_HTML = r"""<!doctype html>
   ];
 
   async function renderAgents(justIssued) {
-    mount(spinner("Loading agents…"));
+    var ticket = viewTicket("agents");
+    mount(spinner("Loading agents…"), ticket);
     var agents = [], activity = {};
     try {
       agents = (await adminApi("/agents")).agents || [];
@@ -5631,7 +5661,8 @@ DASHBOARD_HTML = r"""<!doctype html>
         if (String(e.action).indexOf("denied") >= 0) a.denials++; else a.reads++;
         if (!a.last) a.last = e.created_at;
       });
-    } catch (e) { return mount(fail(e)); }
+    } catch (e) { return mount(fail(e), ticket); }
+    if (stale(ticket)) return;   // the person moved on while this loaded
 
     var root = el("div", { class: "detail" }, [el("div", { class: "guide-slot" })]);
     var name = el("input", { placeholder: "agent name (e.g. Claude Desktop)",
@@ -5720,17 +5751,19 @@ DASHBOARD_HTML = r"""<!doctype html>
           return el("span", { class: "chip strike", text: t });
         }))
     ]));
-    mount(root);
+    mount(root, ticket);
   }
 
   // ---- governance -----------------------------------------------------------------------
   async function renderGovernance() {
-    mount(spinner("Loading governance…"));
+    var ticket = viewTicket("governance");
+    mount(spinner("Loading governance…"), ticket);
     var cfg, audit;
     try {
       cfg = await adminApi("/config/scrub");
       audit = await api("/audit?limit=200");
-    } catch (e) { return mount(fail(e)); }
+    } catch (e) { return mount(fail(e), ticket); }
+    if (stale(ticket)) return;   // the person moved on while this loaded
 
     var root = el("div", { class: "detail" }, [el("div", { class: "guide-slot" })]);
     // Wire shape = the host's ScrubConfig document, verbatim: extra_redactions is a
@@ -5884,7 +5917,7 @@ DASHBOARD_HTML = r"""<!doctype html>
         ])
       ]));
     }
-    mount(root);
+    mount(root, ticket);
   }
 
   // ---- URL state ------------------------------------------------------------------------

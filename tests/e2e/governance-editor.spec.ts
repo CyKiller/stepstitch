@@ -82,7 +82,10 @@ async function openGovernance(page: import("@playwright/test").Page) {
     (r) => r.url().includes("/admin/config/scrub") && r.request().method() === "GET",
     { timeout: 30_000 },
   )
-  await page.getByText("Governance").first().click()
+  // The sidebar's own item, by role and exact name: a bare getByText("Governance") also
+  // matches any sentence that mentions Governance (the strict-profile setup step does).
+  await page.getByRole("navigation", { name: "Sections" })
+    .getByRole("button", { name: "Governance", exact: true }).click()
   await config
   await expect(page.getByText("Scrub policy").first()).toBeVisible({ timeout: 15_000 })
 }
@@ -156,7 +159,13 @@ test("strict profile renders the deny-by-default allowlist editors and persists 
   await page.getByRole("button", { name: "Approve testid" }).click()
   await page.getByLabel("route template").fill("/accounts/:id")
   await page.getByRole("button", { name: "Declare template" }).click()
+  // Wait for the save itself before leaving: openGovernance() navigates at once, and a PUT
+  // still in flight is cancelled with the page, so the reload would test nothing.
+  const saved = page.waitForResponse(
+    (r) => r.url().includes("/admin/config/scrub") && r.request().method() === "PUT",
+  )
   await page.getByRole("button", { name: "Save scrub policy" }).click()
+  expect((await saved).status()).toBe(200)
 
   await openGovernance(page)
   await expect(page.getByText("transfer-submit")).toBeVisible()
