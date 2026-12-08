@@ -237,8 +237,20 @@ class _ReadOnlyStore:
                      app_of.get(v["trace_id"])) for v in self.verifications
                     if v["verdict"] in verdicts]
         else:                              # the links source
+            # Its last column: the trace's earliest verification with one of the verdicts
+            # the select's own list names (the confirmed ones).
+            n = _marks(q, "v.verdict IN (")
+            verdicts = set(rest[:n])
+            rest = rest[n:]
+            proven: Dict[str, Any] = {}
+            for v in self.verifications:
+                t = v["trace_id"]
+                if v["verdict"] in verdicts and (
+                        t not in proven or _when(v["created_at"]) < _when(proven[t])):
+                    proven[t] = v["created_at"]
             rows = [(lk["id"], lk["trace_id"], lk["status"], lk["updated_at"],
-                     app_of.get(lk["trace_id"])) for lk in self.links]
+                     app_of.get(lk["trace_id"]), proven.get(lk["trace_id"]))
+                    for lk in self.links]
         if "created_at >= ?" in q or "updated_at >= ?" in q:
             bound = _when(rest.pop(0))
             rows = [r for r in rows if _when(r[3]) >= bound]

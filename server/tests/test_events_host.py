@@ -89,6 +89,58 @@ def test_a_bad_cursor_is_a_400_for_an_agent_too(tmp_path):
     conn.close()
 
 
+def test_a_repros_agent_pages_the_whole_feed_with_next(tmp_path):
+    """The outbound guard used to rewrite ``next`` to ``[redacted:high_entropy]``, and the
+    host refused it back as ``after`` with a 400: an agent could read one page, never two."""
+    client, conn = _stack(tmp_path)
+    for _ in range(5):
+        assert client.post(f"{_PFX}/session", json=_PAYLOAD,
+                           headers=_bearer(INGEST)).status_code == 200
+    token = _agent(client, "reader", "repros")
+    whole = client.get(f"{_PFX}/events", params={"limit": 200},
+                       headers=_bearer(ADMIN)).json()["events"]
+    assert len(whole) == 5
+    seen, cursor, pages = [], None, 0
+    while True:
+        params = {"limit": 2, **({"after": cursor} if cursor else {})}
+        r = client.get(f"{_PFX}/events", params=params, headers=_bearer(token))
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert body["_egress"]["kinds"] == {}, body["_egress"]
+        pages += 1
+        if not body["events"]:
+            assert body["next"] is None
+            break
+        assert body["next"] and "redacted" not in body["next"]
+        seen += [e["id"] for e in body["events"]]
+        cursor = body["next"]
+        assert pages < 10, "paging did not end"
+    assert seen == [e["id"] for e in whole]          # every event, once, in order
+    assert pages == 4                                 # 2 + 2 + 1, then the empty page
+    conn.close()
+
+
+_HIGH_ENTROPY = "Kq8vZ2mXr4TnB7wLp3YsHd9FcJ6gA1eU"
+
+
+def test_a_high_entropy_value_an_agent_reads_is_still_redacted(tmp_path):
+    """Letting the cursor through opened no hole: the same guard still redacts a
+    high-entropy token in a stored value an agent reads."""
+    client, conn = _stack(tmp_path)
+    tid = client.post(f"{_PFX}/session", json=_PAYLOAD,
+                      headers=_bearer(INGEST)).json()["trace_id"]
+    footsteps = [{"timestamp": "t", "type": "click", "route": "/accounts/:id",
+                  "target": "#send", "label": f"Send with key {_HIGH_ENTROPY}"}]
+    conn.execute("UPDATE stepstitch_traces SET footsteps = ? WHERE id = ?",
+                 (json.dumps(footsteps), tid))
+    token = _agent(client, "reader", "repros")
+    r = client.get(f"{_PFX}/session/{tid}/playwright", headers=_bearer(token))
+    assert r.status_code == 200, r.text
+    assert _HIGH_ENTROPY not in r.text
+    assert r.json()["_egress"]["kinds"].get("high_entropy", 0) >= 1, r.json()["_egress"]
+    conn.close()
+
+
 def test_the_hosted_sample_feed_is_recorded_events_with_ids_and_times_only(tmp_path):
     client = TestClient(build_demo_app())
     r = client.get(f"{_PFX}/events")

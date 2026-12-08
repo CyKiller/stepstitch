@@ -11,9 +11,7 @@ unique and stable, so two events in the same second are told apart and resume ex
 """
 from __future__ import annotations
 
-import base64
-import binascii
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Sequence, Tuple
 
 from .metrics import PROOF_FAILED_ORDER
@@ -55,19 +53,26 @@ class CursorError(ValueError):
     """The cursor is not one this feed issued."""
 
 
+# The cursor is the last event's time and id in plain text, never encoded. Agents read this
+# feed through the outbound guard, whose high-entropy rule redacts an encoded blob (it cannot
+# tell a base64 cursor from a base64 secret), so an encoded cursor came back unusable. In
+# plain text the guard reads the same time and id that the page already shows in ``at`` and
+# ``id``, and judges them the same way: the cursor carries nothing the page does not, and
+# the guard needs no exception for it. ``Z`` and ``~`` keep it safe in a query string as is.
+_CURSOR_SEP = "~"
+
+
 def encode_cursor(at: datetime, event_id: str) -> str:
-    raw = f"{at.isoformat()}|{event_id}".encode("utf-8")
-    return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+    stamp = at.astimezone(timezone.utc).isoformat(timespec="microseconds")
+    return f"{stamp.replace('+00:00', 'Z')}{_CURSOR_SEP}{event_id}"
 
 
 def decode_cursor(cursor: str) -> Order:
+    stamp, sep, event_id = cursor.partition(_CURSOR_SEP)
     try:
-        raw = base64.urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4)).decode("utf-8")
-        stamp, sep, event_id = raw.partition("|")
         at = as_utc(stamp) if sep else None
-    except (binascii.Error, UnicodeError, ValueError):
+    except (ValueError, OverflowError):   # e.g. year 1 with a positive offset
         at = None
-        event_id = ""
     if at is not None:
         try:
             at - timedelta(seconds=1)     # the read bound is one second early; refuse a time
@@ -104,20 +109,34 @@ def _from_verification(row: Sequence[Any]) -> List[Dict[str, Any]]:
 
 
 def _from_link(row: Sequence[Any]) -> List[Dict[str, Any]]:
+    """``link.updated`` for every link row, and ``fix.claimed`` for a ``claimed_fixed`` one
+    that no confirmed verification of its trace precedes (spec Decision 3: claimed means a
+    claim nothing has proven). ``row[5]`` is the trace's earliest confirmed verification.
+
+    The claim is judged as of the link's own update time, not as of now. A verification
+    stored later is later than that time, so it never takes back a ``fix.claimed`` already
+    given out, and an event never vanishes or moves under a cursor; the proof shows up as
+    its own ``fix.verified`` after it. Changing the link again re-judges it at its new time,
+    as every link update already replaces the link's events."""
     at = as_utc(row[3])
     if at is None:
         return []
     extra = {"link_id": str(row[0]), "status": str(row[2])}
     out = [_event(LINK_UPDATED, str(row[0]), at, row[1], row[4], **extra)]
     if row[2] == CLAIMED_STATUS:
-        out.append(_event(FIX_CLAIMED, str(row[0]), at, row[1], row[4], **extra))
+        proven_at = as_utc(row[5]) if len(row) > 5 else None
+        if proven_at is None or proven_at > at:
+            out.append(_event(FIX_CLAIMED, str(row[0]), at, row[1], row[4], **extra))
     return out
 
 
-_VERDICTS = tuple(sorted(CONFIRMED_VERDICTS)) + tuple(PROOF_FAILED_ORDER)
+_CONFIRMED = tuple(sorted(CONFIRMED_VERDICTS))
+_VERDICTS = _CONFIRMED + tuple(PROOF_FAILED_ORDER)
 _MARKS = ", ".join("?" for _ in _VERDICTS)
+_CONFIRMED_MARKS = ", ".join("?" for _ in _CONFIRMED)
 
-# (select ... FROM ... [WHERE extra AND], time column, id column, extra params, mapper).
+# (select ... FROM ... [WHERE extra AND], time column, id column, params, mapper). The params
+# fill the select's own ``?`` and then the WHERE's, in the order they appear in the text.
 # Each select yields (row id, trace id, ...) with the time at index 3 where the mapper reads it.
 _SOURCES: Tuple[Tuple[str, str, str, str, Tuple[Any, ...], Callable[..., Any]], ...] = (
     ("SELECT t.id, t.id, t.app_id, t.created_at FROM stepstitch_traces t",
@@ -128,9 +147,13 @@ _SOURCES: Tuple[Tuple[str, str, str, str, Tuple[Any, ...], Callable[..., Any]], 
     ("SELECT v.id, v.trace_id, v.verdict, v.created_at, t.app_id "
      "FROM stepstitch_verifications v JOIN stepstitch_traces t ON t.id = v.trace_id",
      f"v.verdict IN ({_MARKS})", "v.created_at", "v.id", _VERDICTS, _from_verification),
-    ("SELECT l.id, l.trace_id, l.status, l.updated_at, t.app_id "
+    # The last column is the trace's earliest confirmed verification. The mapper compares it
+    # with the link's time as parsed times, never as text (SQLite stores times as text).
+    ("SELECT l.id, l.trace_id, l.status, l.updated_at, t.app_id, "
+     "(SELECT MIN(v.created_at) FROM stepstitch_verifications v "
+     f"WHERE v.trace_id = l.trace_id AND v.verdict IN ({_CONFIRMED_MARKS})) "
      "FROM stepstitch_trace_links l JOIN stepstitch_traces t ON t.id = l.trace_id",
-     "", "l.updated_at", "l.id", (), _from_link),
+     "", "l.updated_at", "l.id", _CONFIRMED, _from_link),
 )
 
 

@@ -226,7 +226,8 @@ def test_a_store_without_the_referee_columns_still_serves_the_rest(tmp_path):
 
 def test_the_cursor_round_trips_an_awkward_id():
     at = as_utc("2026-12-03T09:00:00+00:00")
-    assert decode_cursor(encode_cursor(at, "link.updated:a|b=c")) == (at, "link.updated:a|b=c")
+    for awkward in ("link.updated:a|b=c", "link.updated:a~b~c"):
+        assert decode_cursor(encode_cursor(at, awkward)) == (at, awkward)
 
 
 
@@ -246,12 +247,14 @@ def _paged(store, limit):
 def test_same_instant_rows_of_one_source_are_not_lost_when_paging_at_limit_one(store):
     same = "2026-12-03T09:00:00+00:00"
     store.trace("t1", "2026-12-03T08:00:00+00:00")
-    store.verification("a", "t1", "confirmed_fixed", same)
+    store.trace("t2", "2026-12-03T08:00:00+00:00")
+    # The proof is on another trace: on t1 it would make the two claims not claims at all.
+    store.verification("a", "t2", "confirmed_fixed", same)
     store.verification("b", "t1", "not_fixed", same)
     store.link("x", "t1", "claimed_fixed", same)
     store.link("y", "t1", "claimed_fixed", same)
     whole = [e["id"] for e in store.get(limit=200).json()["events"]]
-    assert len(whole) == 7
+    assert len(whole) == 8
     assert _paged(store, 1) == whole
 
 
@@ -280,9 +283,107 @@ def test_paging_at_any_limit_equals_one_page_under_heavy_timestamp_collisions(st
 
 
 def test_a_cursor_at_the_start_of_time_is_a_plain_400(store):
-    year_one = base64.urlsafe_b64encode(b"0001-01-01T00:00:00+00:00|report.received:x").decode()
+    year_one = "0001-01-01T00:00:00.000000Z~report.received:x"
+    with pytest.raises(CursorError):
+        decode_cursor(year_one)
     r = store.get(after=year_one)
     assert r.status_code == 400
+
+
+# --- the cursor and the outbound guard (agents read this feed through it) ---------------
+
+_UUIDS = ["3f2b8c1e-9a4d-4e7b-8c2f-1d6a5b9e0c47", "b71e0f3a-2c58-4d96-a0e1-7f4c3b2d9e85"]
+
+
+def test_the_cursor_is_plain_text_that_names_only_the_last_event():
+    at = as_utc("2026-12-03T09:00:00.250000+00:00")
+    cursor = encode_cursor(at, f"link.updated:{_UUIDS[0]}")
+    assert cursor == f"2026-12-03T09:00:00.250000Z~link.updated:{_UUIDS[0]}"
+    assert decode_cursor(cursor) == (at, f"link.updated:{_UUIDS[0]}")
+    # Safe in a query string as it is: no '+', '/', '=', '&', '#' or space to encode.
+    assert not set(cursor) & set("+/=&#? %")
+
+
+def test_a_page_with_its_cursor_passes_the_outbound_guard_untouched(store):
+    """The guard runs the high-entropy detector over every value an agent reads. A
+    base64 cursor was redacted by it, so an agent could not page. The plain cursor is
+    made of the same time and id the page already shows, so it passes as they do."""
+    from stepstitch_service.egress import guard_outbound
+
+    store.trace(_UUIDS[0], "2026-12-03T09:00:00.123456+00:00")
+    store.link(_UUIDS[1], _UUIDS[0], "claimed_fixed", "2026-12-03T09:00:01.654321+00:00")
+    body = store.get().json()
+    assert body["next"]
+    guarded, report = guard_outbound(body)
+    assert report["kinds"] == {}, report
+    assert guarded == body
+    assert store.get(after=guarded["next"]).json() == {"events": [], "next": None}
+
+
+def test_the_guard_still_redacts_a_high_entropy_value_under_the_cursor_key():
+    """No key, path or shape is exempt: a secret placed where a cursor goes is redacted."""
+    from stepstitch_service.egress import guard_outbound
+
+    secret = "Kq8vZ2mXr4TnB7wLp3YsHd9FcJ6gA1eU"
+    old_style = base64.urlsafe_b64encode(
+        f"2026-12-03T09:00:00+00:00|link.updated:{_UUIDS[0]}".encode()).decode().rstrip("=")
+    for value in (secret, old_style, f"2026-12-03T09:00:00.000000Z~{secret}"):
+        guarded, report = guard_outbound({"events": [], "next": value})
+        assert report["kinds"] == {"high_entropy": 1}, (value, report)
+        assert secret not in json.dumps(guarded) and old_style not in json.dumps(guarded)
+
+
+# --- claimed means no confirmed verification yet (spec Decision 3) ---------------------
+
+def _claims(store):
+    return [e["id"] for e in store.get().json()["events"] if e["type"] == "fix.claimed"]
+
+
+def test_a_claim_after_a_confirmed_proof_is_not_a_fix_claimed(store):
+    store.trace("t1", "2026-12-03T09:00:00+00:00")
+    store.verification("v1", "t1", "confirmed_fixed", "2026-12-03T09:01:00+00:00")
+    store.link("l1", "t1", "claimed_fixed", "2026-12-03T09:02:00+00:00")
+    events = store.get().json()["events"]
+    assert [e["type"] for e in events] == ["report.received", "fix.verified", "link.updated"]
+    assert _claims(store) == []
+
+
+def test_a_claim_at_the_same_instant_as_the_proof_is_not_a_fix_claimed(store):
+    same = "2026-12-03T09:01:00+00:00"
+    store.trace("t1", "2026-12-03T09:00:00+00:00")
+    store.verification("v1", "t1", "confirmed_fixed", same)
+    store.link("l1", "t1", "claimed_fixed", same)
+    assert _claims(store) == []
+
+
+def test_a_claim_before_any_proof_is_a_fix_claimed_and_stays_one(store):
+    store.trace("t1", "2026-12-03T09:00:00+00:00")
+    store.link("l1", "t1", "claimed_fixed", "2026-12-03T09:01:00+00:00")
+    first = store.get().json()
+    assert _claims(store) == ["fix.claimed:l1"]
+    # A proof arriving later does not take back an event already given out, nor move it.
+    store.verification("v1", "t1", "confirmed_fixed", "2026-12-03T09:02:00+00:00")
+    store.verification("v2", "t1", "not_fixed", "2026-12-03T09:03:00+00:00")
+    again = store.get().json()["events"]
+    assert again[:len(first["events"])] == first["events"]
+    assert [e["id"] for e in store.get(after=first["next"]).json()["events"]] == [
+        "fix.verified:v1", "fix.failed_proof:v2"]
+
+
+def test_only_a_confirmed_proof_stops_a_claim(store):
+    store.trace("t1", "2026-12-03T09:00:00+00:00")
+    store.verification("v1", "t1", "not_fixed", "2026-12-03T09:01:00+00:00")
+    store.verification("v2", "t1", "tests_modified", "2026-12-03T09:02:00+00:00")
+    store.link("l1", "t1", "claimed_fixed", "2026-12-03T09:03:00+00:00")
+    assert _claims(store) == ["fix.claimed:l1"]
+
+
+def test_a_proof_of_another_trace_does_not_stop_a_claim(store):
+    store.trace("t1", "2026-12-03T09:00:00+00:00")
+    store.trace("t2", "2026-12-03T09:00:00+00:00")
+    store.verification("v1", "t2", "confirmed_fixed", "2026-12-03T09:01:00+00:00")
+    store.link("l1", "t1", "claimed_fixed", "2026-12-03T09:02:00+00:00")
+    assert _claims(store) == ["fix.claimed:l1"]
 
 
 def test_a_reproduced_red_without_run_counts_still_emits_the_event(store):
