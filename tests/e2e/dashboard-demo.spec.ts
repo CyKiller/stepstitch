@@ -49,6 +49,28 @@ test.describe("public demo console", () => {
     await expect(page.locator(".stripe")).toContainText("Proven fixed")
   })
 
+  test("each role front page renders its heading, and the keyboard switches roles", async ({ page }) => {
+    await expect(page.locator(".ny-top h1")).toBeVisible()
+    await page.waitForLoadState("networkidle")
+    const heading = page.locator(".ny-top h1")
+    const pages: Array<[string, RegExp]> = [
+      ["support", /Where is this customer's report\?/],
+      ["security", /What StepStitch holds, and who can reach it/],
+      ["leadership", /Are customer bugs getting fixed, and can we prove it\?/],
+      ["engineering", /need(s)? you/],
+    ]
+    for (const [role, title] of pages) {
+      // Focus the role's button in the sidebar and press Enter: no mouse involved.
+      const button = page.locator(`#rolenav button[data-role="${role}"]`)
+      await button.focus()
+      await page.keyboard.press("Enter")
+      await expect(button).toHaveAttribute("aria-pressed", "true")
+      await expect(heading).toHaveText(title)
+      // The page re-renders; focus stays on the same role button.
+      await expect(page.locator(`#rolenav button[data-role="${role}"]`)).toBeFocused()
+    }
+  })
+
   test("shows every lifecycle stage on the board", async ({ page }) => {
     await page.getByRole("button", { name: "Failures", exact: true }).first().click()
     const sidebar = page.locator("#stagenav")
