@@ -19,9 +19,11 @@ Automation prepares everything; publication requires two deliberate human acts:
 3. **Cut the release (human act #1).** Dispatch **`release-cut.yml`** with the version.
    It refuses a version that doesn't match `main`, creates the `vX.Y.Z` tag + GitHub
    Release from the CHANGELOG, records who cut it in the run summary, and labels the
-   release PR `autorelease: tagged` so release-please can open the next one. Its
-   `publish` job then calls **`.github/workflows/release.yml`** with the tag it just
-   cut — no second dispatch to remember.
+   release PR `autorelease: tagged` so release-please can open the next one. Straight
+   after the tag it starts a **`.github/workflows/release.yml`** run for the version it
+   just cut — no second dispatch to remember. (Started as a run of its own, never called
+   as a reusable workflow: npm's trusted publishing checks the calling workflow's file
+   and PyPI cannot trust a reusable one, so `release.yml` must be the workflow that runs.)
 4. **Approve publication (human act #2).** The publish jobs sit behind the protected
    **`release` environment** and park until CyKiller approves the run in the GitHub UI —
    no matter how the workflow was triggered. Once approved it runs all gates, then:

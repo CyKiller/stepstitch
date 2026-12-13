@@ -25,8 +25,10 @@ process is not careful, which is exactly the opposite of what this project claim
    moves the release PR from `autorelease: pending` to `autorelease: tagged`. release-please
    won't open another release PR while a merged one is still `pending`, and its run stays
    green while it refuses, so check that label if a release PR doesn't appear.
-4. **Approve the publish.** The cut run keeps going on its own: its `publish` job calls
-   `release.yml` with the tag it just made, so there is nothing to dispatch. The publish
+4. **Approve the publish.** The cut run starts a `release.yml` run for the version it
+   just tagged, so there is nothing to dispatch. (It is started as a run of its own, never
+   called as a reusable workflow, so the trusted publishers that name `release.yml` hold
+   on npm and PyPI alike.) The publish
    jobs park on the protected `release` environment until CyKiller approves the run
    (Actions → the run → "Review deployments" → approve `release`). npm and PyPI are
    reached with trusted publishing (OIDC) — no tokens, and a missing publisher fails the
