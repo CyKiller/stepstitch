@@ -27,7 +27,8 @@ Automation prepares everything; publication requires two deliberate human acts:
 4. **Approve publication (human act #2).** The publish jobs sit behind the protected
    **`release` environment** and park until CyKiller approves the run in the GitHub UI —
    no matter how the workflow was triggered. Once approved it runs all gates, then:
-   - `npm publish --provenance` (`@stepstitch/tracker`),
+   - `npm publish --provenance --access public` (`@stepstitch/tracker` and the
+     `stepstitch` launcher in `packages/cli-shim`),
    - `python -m build` + PyPI publish (`stepstitch-service`),
    - multi-arch Docker build + push to GHCR (`stepstitch-api`, `stepstitch-mcp`),
    - attaches `sbom.cdx.json` + the SRI hash to the release.

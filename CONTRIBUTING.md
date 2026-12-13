@@ -77,7 +77,8 @@ The adapter framework (`integrations/base.py`) is the only public extension seam
 2. Derive every field from `TraceSummary` — nothing else.
 3. Add tests proving flatness and that no forbidden key or planted marker survives (a conformance kit is provided for this).
 4. Adapters may import **only** `integrations.base` — never core internals. This layering is
-   enforced by `service/tests/test_open_core_boundary.py` and `.importlinter`.
+   enforced by `service/tests/test_open_core_boundary.py` and the import-linter contract in
+   `service/pyproject.toml` (`[tool.importlinter]`).
 
 ## Pull request checklist
 

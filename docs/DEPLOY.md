@@ -1,7 +1,29 @@
 # StepStitch — deployment & packaging
 
-How to install and run StepStitch as a product. Companion to
-[PRODUCT-PLAN.md](PRODUCT-PLAN.md) (P3) and [../COMMERCIAL.md](../COMMERCIAL.md).
+How to install and run StepStitch as a product. Once a host is running, [operate.md](operate.md)
+covers tokens, retention, the audit log and backups. Licensing is in
+[../COMMERCIAL.md](../COMMERCIAL.md).
+
+## Run StepStitch Local (one machine, no setup)
+
+StepStitch Local is the packaged host for one machine: a SQLite store, the console and the
+API, bound to 127.0.0.1. It needs Node 20+ and [uv](https://docs.astral.sh/uv/); the
+launcher runs the pinned `stepstitch-service` through uv, and `--install-uv` lets it install
+uv for you.
+
+```bash
+npx stepstitch start            # console on http://127.0.0.1:8321, store in .stepstitch/local.db
+npx stepstitch start --demo     # 0.15.0 or later: a separate demo store and a demo app on port 8322
+```
+
+`start` generates the admin and ingest tokens on first run and prints them, with the
+dashboard address, in the terminal. Other flags: `--port` (default 8321), `--db` (another
+store path; not allowed with `--demo`), `--no-browser`, and `--connect claude|codex|gemini`
+to register a coding agent once the host is up. With Python installed already,
+`pip install 'stepstitch-service[local]'` and then `stepstitch start` does the same.
+
+Local is not for a team: it binds to loopback only and keeps one SQLite file. For shared use,
+run the ingest host below.
 
 ## Try it in one command (no credentials)
 
@@ -231,16 +253,20 @@ Transport is stdio today; remote clients (Copilot Studio) front it with streamab
 
 Everything in this repo is Apache-2.0 today (see [../COMMERCIAL.md](../COMMERCIAL.md)). An
 import boundary is still **enforced** — but as a *layering* rule, not a license one:
-`test_open_core_boundary.py` (dependency-free AST check) and the `.importlinter` contract
-(`lint-imports`) both prove no core module imports a *concrete* adapter. The adapters live
-in this repo and are import-isolated, so the adapter set stays swappable and a future
-commercial edition could ship additively without touching core.
+`test_open_core_boundary.py` (dependency-free AST check) and the import-linter contract in
+`service/pyproject.toml` (`[tool.importlinter]`, run by `lint-imports`) both prove no core
+module imports a *concrete* adapter. The adapters live in this repo and are import-isolated,
+so the adapter set stays swappable without touching core.
 
-## Release steps (gated)
+## Published packages
 
-- **npm:** the SDK `package.json` is Apache-2.0 with `publishConfig.access=public` and no
-  `private` flag — `npm publish` is ready to run. *(Requires npm credentials.)*
-- **PyPI:** `python -m build` in `service/` → `twine upload`. *(Requires PyPI credentials.)*
-- **Image:** `service/Dockerfile.mcp` is written but not yet built/pushed in this repo.
+Each release publishes the same version everywhere, from one tag, after a human approves the
+run. The process is in [RELEASING.md](RELEASING.md); the supply-chain artifacts (SBOM, SRI
+hash, provenance) are in [../RELEASE.md](../RELEASE.md).
 
-These are credential-gated, not engineering-gated (mirrors STATUS.md).
+| Package | Registry | What it is |
+|---|---|---|
+| `@stepstitch/tracker` | npm | the browser SDK |
+| `stepstitch` | npm | the launcher behind `npx stepstitch` |
+| `stepstitch-service` | PyPI | the engine, the CLI and the MCP server |
+| `stepstitch-api`, `stepstitch-mcp` | GHCR | container images of the ingest host and the MCP connector |

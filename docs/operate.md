@@ -20,9 +20,25 @@ Purging a body does not touch the audit log. The audit log has its own table and
 
 ## Tokens
 
-A host has an ingest token (the SDK uses it to send reports) and an admin token. Set both in the environment, as described in [DEPLOY.md](DEPLOY.md). With OIDC sign-in, people sign in instead of sharing the admin token, and the SDK still uses the ingest token.
+This is the one place the tokens are explained; other guides link here. A host has two
+long-lived bearer tokens, and it can issue narrower agent tokens.
 
-Do not give an agent or a CI job the admin token. Make a named agent token with the narrowest scope that works: `repros` for a coding agent or a console, `verify` for CI. See [connect-an-agent.md](connect-an-agent.md) and [Build your own console](build-your-own-console.md).
+| Token | Who holds it | What it can do | Where it comes from |
+|---|---|---|---|
+| Ingest token (`STEPSTITCH_INGEST_TOKEN`) | your app's **server** route, never browser code | send reports (`POST /session`) and read a report's three-key status | Local: printed by `stepstitch start`. A host: you set it in the environment. |
+| Admin token (`STEPSTITCH_ADMIN_TOKEN`) | the operator, in the console | read evidence, drafts and configuration; manage agent tokens | Local: the part of the dashboard address after `#ss=`. A host: you set it, or use OIDC sign-in instead. |
+| Agent token, `summaries`, `repros` or `drafts` scope (starts with `ssa_`) | a coding agent, a custom console | read what its scope allows; it cannot record a verdict | the console, `POST /admin/agents`, or `stepstitch start --connect` |
+| Agent token, `verify` scope | CI, as the `STEPSTITCH_VERIFY_TOKEN` secret | fetch a reproduction and post a measured result, nothing else | the console (its Setup page offers one), or `POST /admin/agents` |
+
+Set the two long-lived tokens in the environment, as described in [DEPLOY.md](DEPLOY.md).
+With OIDC sign-in, people sign in instead of sharing the admin token, and the SDK still uses
+the ingest token. Scoped agent tokens are enforced only in shared-admin-token mode; under
+OIDC, CI posts results with an OIDC admin identity.
+
+Do not give an agent or a CI job the admin token. Use the narrowest scope that works:
+`repros` for a coding agent or a console, `verify` for CI. Which scope reaches which route is
+in the [API reference](api-reference.md); see also [connect-an-agent.md](connect-an-agent.md)
+and [Build your own console](build-your-own-console.md).
 
 - A new agent token is shown once. The host stores only a hash.
 - The Security page lists every token with its scope. To revoke one, press Revoke and then confirm. The API call is `POST /admin/agents/{agent_id}/revoke`. A revoked token is refused from then on.

@@ -123,7 +123,7 @@ mode; OIDC deployments post verdicts with an OIDC admin identity instead.
   verdict above is a valid filter (e.g. `verdict=tests_modified` lists fixes that touched their
   own tests).
 
-## Why it is the moat
+## Why it matters
 
 Only an **executable** repro can certify a fix red->green — a session recording cannot. The
 corpus compounds: every reproduced failure + its certified fix becomes permanent regression

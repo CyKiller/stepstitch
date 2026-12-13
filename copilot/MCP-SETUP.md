@@ -4,7 +4,7 @@ This is the **"for all" path**: StepStitch exposes its Copilot-safe operations a
 Context Protocol (MCP) server, so an MCP client consumes the *same* audited,
 read-only/draft surface with no bespoke adapter. The server is
 `service/stepstitch_service/mcp_server.py`; run it with `stepstitch mcp`. See
-[docs/PRODUCT-PLAN.md](../docs/PRODUCT-PLAN.md) (P1/P2).
+[docs/AGENTS.md](../docs/AGENTS.md) for the tool list.
 
 **Which clients have actually been run against a real StepStitch — and which have not — is
 recorded in [docs/agent-platforms.md](../docs/agent-platforms.md)**, with dates and

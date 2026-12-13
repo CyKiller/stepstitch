@@ -9,14 +9,14 @@ here is self-hosted and Apache-2.0 — no account, no SaaS, no credentials.
 npx stepstitch start --demo
 ```
 
-This needs Node 20+, git and uv. `npx stepstitch` runs the engine through uv; if uv is not
+This needs StepStitch 0.15.0 or later, Node 20+, git and uv. `npx stepstitch` runs the engine through uv; if uv is not
 installed, the launcher stops and prints the one command that installs it, or add
 `--install-uv` and it installs uv for you (it downloads uv from astral.sh).
 
 It opens the console on a separate demo store in `.stepstitch/demo/`, so your real local
 store is untouched. Everything the demo writes stays in that folder, and a `.gitignore`
 there keeps it out of your commits. It serves a small demo bank app with one planted bug on
-its own loopback port (8322 by default). A guide in the console walks the loop: run the
+its own loopback port (8322 by default, the next free port if that is taken). A guide in the console walks the loop: run the
 test 5 times (it fails 5 of 5), apply the fix (a real git commit in the demo repository),
 verify it (5 of 5 pass, and the hidden check passes), then download the signed proof and
 check it offline. Run this in the folder where `fixproof.json` was saved. The guide shows
@@ -40,8 +40,14 @@ report control — detects your framework, configures a synthetic reproduction, 
 one sample report so you can see a trace in the console immediately:
 
 ```bash
-npx stepstitch init
+npx stepstitch init --host http://127.0.0.1:8321
 ```
+
+Export `STEPSTITCH_INGEST_TOKEN` and `STEPSTITCH_ADMIN_TOKEN` first, with the values
+`npx stepstitch start` printed (the admin token is the part of the dashboard address after
+`#ss=`). Without them, `init` still writes the files but skips the sample report and the
+reproduction settings. For a plain browser app, the generated proxy listens on port 8322,
+the same default as the demo app, so stop the demo first.
 
 The console's **Setup** page shows the same path as four live steps and marks each one done
 once the host can see it is true (the agent step is done when a connected agent has read
@@ -89,29 +95,47 @@ the guarantees.
 
 ## 3. Run the ingest host
 
-The browser posts to your own host, which mounts the StepStitch service router. The
-backend **never trusts the client**: every trace is scrubbed again on the server before it
-is stored. See [`docs/DEPLOY.md`](DEPLOY.md) for a complete host, including the OIDC, RBAC,
-and deployment-profile configuration.
+The browser posts to your own server route, which forwards to a StepStitch host. The
+backend **never trusts the client**: every report is scrubbed again on the server before it
+is stored. On one machine, StepStitch Local is the whole host: `npx stepstitch start` serves
+it on port 8321 and prints both tokens.
+
+For a shared host, run the reference host in `server/` against your own Postgres. It reads
+four variables and refuses to start without the database URL and the two tokens (the
+admin token is not needed under OIDC sign-in). From a
+checkout of this repository (macOS and Linux; on Windows use `docker compose up --build -d`):
 
 ```bash
-# from a checkout of this repo
-pip install -e service
-PYTHONPATH=service uvicorn your_host:app   # mounts /api/stepstitch/v1/*
+python3 -m venv .venv && source .venv/bin/activate
+pip install ./service
+pip install -r server/requirements.txt
+export DATABASE_URL=postgres://localhost/stepstitch
+export STEPSTITCH_INGEST_TOKEN=dev-ingest      # your server route sends reports with this
+export STEPSTITCH_ADMIN_TOKEN=dev-admin        # the operator reads evidence with this
+export STEPSTITCH_APP_BASE_URL=https://staging.your-app.example   # where tests point
+uvicorn server.app:app --port 8000             # serves /api/stepstitch/v1/* and /dashboard
 ```
+
+What each token may do is in [Operate and secure a host](operate.md#tokens). OIDC sign-in,
+roles and deployment profiles are in [DEPLOY.md](DEPLOY.md).
 
 ## 4. Get the replayability score and the compiled repro
 
-Once a trace is ingested, an operator (or an agent over MCP) can read its score and pull a
-deterministic Playwright test:
+Once a report is stored, an operator (or an agent over MCP) can read its score and pull a
+deterministic Playwright test. Replace `<trace_id>` with the id the ingest call returned:
 
 ```bash
-# is this bug reproducible?
-GET /api/stepstitch/v1/session/{trace_id}/replayability   # 0–1 score + A–F grade
+# is this bug reproducible? A 0-1 score, an A-F grade and the reasons
+curl -H "Authorization: Bearer $STEPSTITCH_ADMIN_TOKEN" \
+  http://localhost:8000/api/stepstitch/v1/session/<trace_id>/replayability
 
-# the compiled reproduction (text only, never run against production)
-GET /api/stepstitch/v1/session/{trace_id}/playwright
+# the compiled reproduction, as JSON (text only; StepStitch never runs it against production)
+curl -H "Authorization: Bearer $STEPSTITCH_ADMIN_TOKEN" \
+  http://localhost:8000/api/stepstitch/v1/session/<trace_id>/playwright
 ```
+
+On StepStitch Local, use `http://127.0.0.1:8321` and the admin token from the dashboard
+address (the part after `#ss=`).
 
 The compiled test runs **red** while the bug is present and turns **green** once the fix
 lands — that pre-fail to post-pass transition is what gets recorded as `confirmed_fixed`

@@ -119,7 +119,7 @@ repros-scoped token → verify.mjs with a verify-scoped token → freeze/verify-
 | Overview dashboard — metrics, charts, glyph constellation | `metrics.py` (served on `/shapes`, not recomputed client-side) | `test_metrics.py`, `test_shapes_endpoints.py`, `test_dashboard_charts.py` |
 | Plain-language layer (technical detail behind a toggle) | `humanize.py` | `test_humanize.py` |
 
-### Moats (0.6)
+### Proof and memory (0.6)
 
 | Capability | Code | Proof |
 |---|---|---|
@@ -168,9 +168,8 @@ the draft-only default and the scrub boundary are unchanged.
 
 ## Remaining — gated (not engineering)
 
-The customer-validation work is now specified in [`GTM-OPERATING-PLAN.md`](GTM-OPERATING-PLAN.md):
-three design partners, one measured activation funnel, and explicit exit criteria. This remains
-market work rather than a claim that engineering can mark complete.
+Customer validation is outside what engineering can mark complete, and this ledger does not
+track it.
 
 | Item | Why it's not "done" | Exact unblocker | Owner |
 |---|---|---|---|
