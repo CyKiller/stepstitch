@@ -884,7 +884,7 @@ DASHBOARD_HTML = r"""<!doctype html>
   </div>
   <div class="sgroup" id="flow-plain">
     <p class="slabel">How it works</p>
-    <p class="legend"><i>Someone reports a bug</i><i>personal details stripped</i><i>we check it can be reproduced</i><i>a test is written for it</i><i>a ticket is drafted</i><i>the fix is proven</i></p>
+    <p class="legend"><i>Someone reports a bug</i><i>Personal details are stripped</i><i>We check it can be reproduced</i><i>A test is written for it</i><i>A ticket is drafted</i><i>The fix is proven</i></p>
   </div>
 
   <div class="sfoot">
