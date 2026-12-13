@@ -15,7 +15,7 @@ import {
 import { REFEREE_RUNS } from "@/lib/proof";
 
 type Stage = keyof typeof STATUS;
-type Frame = {
+export type Frame = {
   stage: Stage;
   /** Fill of each lifecycle bar, 0 to 100. */
   fill: [number, number, number, number];
@@ -24,7 +24,7 @@ type Frame = {
   hidden: boolean;
 };
 
-const DONE: Frame = {
+export const DONE: Frame = {
   stage: "fixed",
   fill: [100, 100, 100, 100],
   red: REFEREE_RUNS,
@@ -63,11 +63,12 @@ const STATUS_TONE: Record<Stage, string> = {
 };
 
 /**
- * The console's failure page for the demo's transfer bug, drawn from its real copy and
- * tokens (see lib/console-sample.ts). `runId` replays the run: each new value plays the
- * strip filling red, then green. Under reduced motion it stays on the finished page.
+ * The demo run as a sequence of frames. `runId` 0 is the finished page; each new value
+ * plays the run once: five red runs, then five green, then the hidden check. Under reduced
+ * motion it stays on the finished page. The hero shares one run between the run strip and
+ * this picture, so the page has a single orchestrated motion.
  */
-export function ConsolePicture({ runId }: { runId: number }) {
+export function useDemoRun(runId: number): Frame {
   const reduce = useReducedMotion();
   const [frame, setFrame] = useState<Frame>(DONE);
 
@@ -82,6 +83,18 @@ export function ConsolePicture({ runId }: { runId: number }) {
     const timers = timeline().map(([at, next]) => setTimeout(() => setFrame(next), at));
     return () => timers.forEach(clearTimeout);
   }, [runId, reduce]);
+
+  return frame;
+}
+
+/**
+ * The console's failure page for the demo's transfer bug, drawn from its real copy and
+ * tokens (see lib/console-sample.ts). Pass `frame` to drive it from a shared run, or
+ * `runId` to let it play its own.
+ */
+export function ConsolePicture({ runId = 0, frame: shared }: { runId?: number; frame?: Frame }) {
+  const own = useDemoRun(shared ? 0 : runId);
+  const frame = shared ?? own;
 
   const reached = { written: 1, failing: 2, fixed: 3 }[frame.stage];
   const notes = [

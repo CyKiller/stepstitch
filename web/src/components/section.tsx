@@ -39,7 +39,7 @@ export function SectionHeader({
     <Reveal>
       <div className="max-w-2xl">
         {eyebrow ? (
-          <p className="mb-3 text-xs font-semibold uppercase tracking-[0.16em] text-accent">
+          <p className="mb-3 text-sm font-medium text-accent">
             {eyebrow}
           </p>
         ) : null}

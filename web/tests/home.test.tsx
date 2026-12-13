@@ -6,7 +6,15 @@ import Home from "@/app/page";
 import { ConsolePicture } from "@/components/console-picture";
 import { AGENT_PROMPT } from "@/components/agents-section";
 import { COPY_FAILED } from "@/components/command-line";
-import { AGENT_CONNECT, DEMO_PREREQS, DEMO_START } from "@/lib/quickstart-commands";
+import {
+  AGENT_CONNECT,
+  DEMO_PREREQS,
+  DEMO_SINCE,
+  DEMO_SINCE_NOTE,
+  DEMO_START,
+} from "@/lib/quickstart-commands";
+import { BYO_ROUTES, ROLE_PAGES } from "@/lib/roles";
+import { GITHUB_URL } from "@/lib/links";
 import { BENCHMARK, REFEREE_RUNS, REFEREE_SOURCE } from "@/lib/proof";
 import {
   CARDS,
@@ -285,5 +293,85 @@ describe("the agents section", () => {
     expect(
       screen.getByRole("link", { name: /Open the reviewer page/ }).getAttribute("href"),
     ).toBe("/security");
+  });
+});
+
+describe("the run strip shows the proof in the first screen", () => {
+  it("starts on the finished run: five failing marks, then five passing marks", () => {
+    render(<Home />);
+    const strip = screen.getByTestId("run-strip");
+    // The strip sits in the hero, before the command, so a phone sees it without scrolling.
+    const hero = document.getElementById("top")!;
+    expect(hero.contains(strip)).toBe(true);
+    const command = within(hero).getByRole("button", { name: `Copy command: ${DEMO_START}` });
+    expect(strip.compareDocumentPosition(command) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(strip.querySelectorAll('[data-mark="fail"]')).toHaveLength(REFEREE_RUNS);
+    expect(strip.querySelectorAll('[data-mark="pass"]')).toHaveLength(REFEREE_RUNS);
+    expect(screen.getByTestId("strip-before").textContent).toBe(`Failed ${REFEREE_RUNS} of ${REFEREE_RUNS}`);
+    expect(screen.getByTestId("strip-after").textContent).toBe(`Passed ${REFEREE_RUNS} of ${REFEREE_RUNS}`);
+  });
+
+  it("replays with the console picture, as one run: empty, then red, then green", () => {
+    vi.useFakeTimers();
+    render(<Home />);
+    const strip = screen.getByTestId("run-strip");
+    fireEvent.click(screen.getByRole("button", { name: "Watch the demo run" }));
+    expect(strip.querySelectorAll('[data-mark="pending"]')).toHaveLength(REFEREE_RUNS * 2);
+    expect(screen.getByTestId("strip-before").textContent).toBe(CARDS.notRunYet);
+    act(() => {
+      vi.advanceTimersByTime(3200);
+    });
+    expect(screen.getByTestId("strip-before").textContent).toBe(`Failed ${REFEREE_RUNS} of ${REFEREE_RUNS}`);
+    expect(screen.getByTestId("console-status").textContent).toBe(STATUS.failing);
+    act(() => {
+      vi.advanceTimersByTime(4000);
+    });
+    expect(strip.querySelectorAll('[data-mark="pass"]')).toHaveLength(REFEREE_RUNS);
+    expect(screen.getByTestId("console-status").textContent).toBe(STATUS.fixed);
+  });
+
+  it("marks the demo command as 0.15.0 or later, on the home page and the quickstart", () => {
+    render(<Home />);
+    expect(DEMO_SINCE).toBe("0.15.0");
+    expect(screen.getByTestId("demo-since").textContent).toBe(DEMO_SINCE_NOTE);
+    expect(DEMO_SINCE_NOTE).toContain("0.15.0 or later");
+    const quickstart = readFileSync(join(process.cwd(), "src/app/quickstart/page.tsx"), "utf8");
+    expect(quickstart).toContain("${DEMO_SINCE_NOTE}");
+  });
+});
+
+describe("the rest of the team", () => {
+  it("shows the three role pages with the console's own titles", () => {
+    render(<Home />);
+    const titles = screen.getAllByTestId("role-page").map((li) => li.querySelector("h3")?.textContent);
+    expect(titles).toEqual([
+      "Where is this customer's report?",
+      "What StepStitch holds, and who can reach it",
+      "Are customer bugs getting fixed, and can we prove it?",
+    ]);
+    expect(ROLE_PAGES.map((r) => r.role)).toEqual(["Support", "Security", "Leadership"]);
+    // A role is a front page, not an access level: the copy must not promise access control.
+    const teams = document.getElementById("teams")!.textContent ?? "";
+    expect(teams).toContain("not what anyone can see");
+    expect(teams).not.toMatch(/role-based access|RBAC|permission/i);
+  });
+
+  it("points teams that bring their own UI at the docs on GitHub", () => {
+    render(<Home />);
+    const own = document.getElementById("own-ui")!;
+    const hrefs = [...own.querySelectorAll("a")].map((a) => a.getAttribute("href"));
+    expect(hrefs).toEqual([
+      `${GITHUB_URL}/blob/main/docs/build-your-own-console.md`,
+      `${GITHUB_URL}/blob/main/docs/api-reference.md`,
+      `${GITHUB_URL}/blob/main/docs/api/openapi.json`,
+      `${GITHUB_URL}/tree/main/examples/headless-console`,
+    ]);
+    for (const r of BYO_ROUTES) expect(own.textContent).toContain(r.route);
+    expect(BYO_ROUTES.map((r) => r.route.split(" ")[1].split("?")[0])).toEqual([
+      "/events",
+      "/session/{trace_id}/status",
+      "/session/{trace_id}/links",
+      "/audit",
+    ]);
   });
 });

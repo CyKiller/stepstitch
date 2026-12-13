@@ -20,6 +20,7 @@
   --accent-fg: #ffffff;
   --ok: #059669;
   --bad: #b91c1c;
+  --bad-solid: #b91c1c; /* red-700: fill for a failing run mark, white glyph on it */
 }
 
 [data-theme="dark"] {
@@ -35,6 +36,7 @@
   --accent-fg: #04241a;
   --ok: #34d399;
   --bad: #f87171;
+  --bad-solid: #dc2626; /* red-600: a failing run mark reads as a failure, not a pink */
 }
 
 @theme inline {
@@ -50,6 +52,7 @@
   --color-accent-fg: var(--accent-fg);
   --color-ok: var(--ok);
   --color-bad: var(--bad);
+  --color-bad-solid: var(--bad-solid);
   --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
   --font-mono: var(--font-geist-mono), ui-monospace, monospace;
 }

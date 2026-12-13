@@ -7,12 +7,12 @@ import { GITHUB_URL } from "@/lib/links";
 type Item = { icon: Icon; title: string; desc: string; proof: string; href: string };
 
 // The version this section describes. Deliberately PINNED, not tracked to the current
-// release: these three moats landed in 0.6, and auto-bumping the label would claim they
+// release: these three features landed in 0.6, and auto-bumping the label would claim they
 // are new in whatever ships next. When a later release earns its own section, change this
 // literal and the items together: never one without the other.
 const SHIPPED_IN = "0.6";
 
-// Three moats shipped in 0.6: each a first-class API + MCP tool, structural only.
+// Three features shipped in 0.6: each a first-class API + MCP tool, structural only.
 const items: Item[] = [
   {
     icon: Fingerprint,
@@ -42,8 +42,8 @@ export function WhatsNew() {
     <Section id="whats-new" className="border-b border-line">
       <SectionHeader
         eyebrow={`New in ${SHIPPED_IN}`}
-        title="Three moats nobody else has"
-        body="Built on the primitives only StepStitch holds: a deterministic compiler, a provable scrubber, a verified-fix corpus, and supply-chain signing. Each is an open-source API and an MCP tool."
+        title="Match a new bug to an old fix, sign the evidence, and find the fragile steps"
+        body="Fix Memory matches a new failure against fixes already verified. Evidence Attestation signs the evidence bundle with your key. Fragility Radar names the steps most likely to break. Each is an open-source API and an MCP tool."
       />
 
       <div className="mt-12 grid gap-4 lg:grid-cols-3">

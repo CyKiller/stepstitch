@@ -44,11 +44,6 @@ export default function RootLayout({
     >
       <head>
         <script dangerouslySetInnerHTML={{ __html: themeScript }} />
-        {/* Without JS, reveal wrappers would stay at opacity 0. Force them
-            visible so crawlers and no-JS visitors see all content. */}
-        <noscript>
-          <style>{`.ss-reveal{opacity:1!important;transform:none!important}`}</style>
-        </noscript>
       </head>
       <body className="min-h-full flex flex-col bg-bg text-fg font-sans">
         <JsonLd />

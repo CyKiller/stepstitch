@@ -285,7 +285,7 @@ export default function DemoPage() {
                 </div>
                 <p className="mt-3 text-[13.5px] leading-relaxed text-muted">
                   The fix is now durable regression evidence: if this bug ever returns, the committed
-                  Playwright test goes red again. That is the moat: a recording cannot do this.
+                  Playwright test goes red again. It is a test you keep, not a clip you watch.
                 </p>
               </StepCard>
             </div>

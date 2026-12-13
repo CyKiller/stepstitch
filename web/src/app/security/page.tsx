@@ -200,11 +200,11 @@ export default function SecurityPage() {
           </Block>
 
           <Block id="agent-boundary">
-            <div className="grid gap-3 md:grid-cols-3">
+            <div className="grid gap-x-8 gap-y-8 md:grid-cols-3">
               {AGENT_BOUNDARY.map((a) => (
                 <div
                   key={a.title}
-                  className="grid content-start gap-3 rounded-2xl border border-line bg-surface p-5"
+                  className="grid min-w-0 content-start gap-3 border-t-2 border-fg/15 pt-4"
                 >
                   <h3 className="text-[15px] font-semibold text-fg">{a.title}</h3>
                   <p className="text-[14px] leading-relaxed text-muted">{a.body}</p>
@@ -291,11 +291,11 @@ export default function SecurityPage() {
           </Block>
 
           <Block id="pilot">
-            <div className="grid gap-3 md:grid-cols-3">
+            <div className="grid gap-x-8 gap-y-8 md:grid-cols-3">
               {PILOT_CHECKLIST.map((group) => (
                 <div
                   key={group.who}
-                  className="grid content-start gap-3 rounded-2xl border border-line bg-surface p-5"
+                  className="grid min-w-0 content-start gap-3 border-t-2 border-fg/15 pt-4"
                 >
                   <h3 className="text-[15px] font-semibold text-fg">{group.who}</h3>
                   <ul className="grid gap-4">

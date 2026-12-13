@@ -84,7 +84,7 @@ export function Footer() {
 
           {columns.map((col) => (
             <div key={col.title}>
-              <p className="text-xs font-semibold uppercase tracking-wide text-muted">
+              <p className="text-sm font-medium text-fg">
                 {col.title}
               </p>
               <ul className="mt-3 space-y-2.5">

@@ -13,6 +13,12 @@ export const DEMO_START = "npx stepstitch start --demo";
  */
 export const DEMO_PREREQS = "Needs Node 20+, git and uv.";
 
+/** The first release whose `stepstitch start` has `--demo`. */
+export const DEMO_SINCE = "0.15.0";
+
+/** Said wherever the demo command appears, so nobody runs it against an older release. */
+export const DEMO_SINCE_NOTE = `The demo needs StepStitch ${DEMO_SINCE} or later.`;
+
 /**
  * Start the host and register a coding agent against it in one process, with a token that
  * can read evidence but cannot record a verdict. `codex` and `gemini` work in place of

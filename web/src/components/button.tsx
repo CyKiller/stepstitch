@@ -1,16 +1,15 @@
-import { ArrowRight } from "@phosphor-icons/react/dist/ssr";
 import type { Icon } from "@phosphor-icons/react";
 
-// Island CTA: a pill whose trailing icon lives in its own circular wrapper and
-// reacts on hover (button-in-button kinetic tension). Spring easing, no naked
-// arrow. Primary = accent fill with brand-tinted glow; secondary = glass.
+// A pill link. Plain text by default: no arrow is appended to the label. A trailing icon is
+// still possible where it carries meaning, in its own circular wrapper.
+// Primary = accent fill; secondary = quiet outline.
 export function Button({
   href,
   children,
   variant = "primary",
   external = false,
   leadingIcon: Leading,
-  trailingIcon: Trailing = ArrowRight,
+  trailingIcon: Trailing = null,
   event,
 }: {
   href: string;
@@ -23,10 +22,10 @@ export function Button({
 }) {
   const ext = external ? { target: "_blank", rel: "noreferrer" } : {};
   const base =
-    "group inline-flex min-h-11 items-center gap-2.5 rounded-full py-2 pl-5 pr-2 text-sm font-semibold transition-[transform,box-shadow,border-color] duration-300 ease-[var(--ease-spring)] active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-solid focus-visible:ring-offset-2 focus-visible:ring-offset-bg";
+    "group inline-flex min-h-11 items-center gap-2.5 rounded-full py-2 pl-5 text-sm font-semibold transition-[transform,filter,border-color] duration-300 ease-[var(--ease-spring)] active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-solid focus-visible:ring-offset-2 focus-visible:ring-offset-bg";
   const skin =
     variant === "primary"
-      ? "bg-accent-solid text-accent-fg shadow-[var(--shadow-brand)] hover:shadow-[0_28px_80px_-28px_color-mix(in_oklab,var(--accent)_70%,transparent)]"
+      ? "bg-accent-solid text-accent-fg hover:brightness-110"
       : "border border-line bg-surface/70 text-fg backdrop-blur-sm hover:border-fg/30";
   const iconWrap =
     variant === "primary"
@@ -38,7 +37,7 @@ export function Button({
       href={href}
       {...ext}
       data-analytics-event={event}
-      className={`${base} ${skin}`}
+      className={`${base} ${Trailing ? "pr-2" : "pr-5"} ${skin}`}
     >
       {Leading ? <Leading size={16} weight="bold" /> : null}
       <span>{children}</span>

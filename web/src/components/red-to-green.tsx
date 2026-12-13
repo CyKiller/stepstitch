@@ -1,115 +1,85 @@
-"use client";
+import type { ReactNode } from "react";
+import { REFEREE_RUNS } from "@/lib/proof";
+import { CARDS } from "@/lib/console-sample";
+import type { Frame } from "./console-picture";
 
-import { useEffect, useState } from "react";
-import {
-  CheckCircle,
-  XCircle,
-  CircleNotch,
-} from "@phosphor-icons/react/dist/ssr";
-import { useReducedMotion } from "motion/react";
-
-// The literal product promise, animated: the compiled Playwright repro runs
-// RED while the bug is present, then GREEN once the fix lands. It is the real
-// reproduction text from SAMPLE_TRACE: not a faux screenshot: cycled through
-// its run states. Reduced-motion settles straight on the passing state.
-
-type Phase = "run" | "red" | "green";
-const ORDER: Phase[] = ["run", "red", "green"];
-const DURATIONS: Record<Phase, number> = { run: 1100, red: 2400, green: 2900 };
-
-export function RedToGreen() {
-  const reduce = useReducedMotion();
-  const [phase, setPhase] = useState<Phase>("run");
-
-  useEffect(() => {
-    if (reduce) return;
-    const t = setTimeout(() => {
-      setPhase((p) => ORDER[(ORDER.indexOf(p) + 1) % ORDER.length]);
-    }, DURATIONS[phase]);
-    return () => clearTimeout(t);
-  }, [phase, reduce]);
-
-  // Reduced-motion users get the final passing state, no cycling: derived,
-  // not stored, so the effect never sets state synchronously.
-  const display: Phase = reduce ? "green" : phase;
-
-  const pill =
-    display === "green"
-      ? { Icon: CheckCircle, label: "1 passing", cls: "text-ok", spin: false }
-      : display === "red"
-        ? { Icon: XCircle, label: "1 failing", cls: "text-bad", spin: false }
-        : {
-            Icon: CircleNotch,
-            label: "running",
-            cls: "text-muted",
-            spin: true,
-          };
+/**
+ * The run strip: the product promise as ten marks. The demo's test runs five times while
+ * the bug is there and fails every time, the fix lands, and the same test runs five more
+ * times and passes every time. Counts and labels come from the same sources as the
+ * console picture (REFEREE_RUNS, the console's card labels), and the marks follow the
+ * hero's shared run frame, so the strip and the picture can never disagree.
+ *
+ * Each mark carries a shape as well as a colour (a cross or a tick), so the strip reads
+ * without colour. The marks are decorative; the caption under them says the same thing
+ * in words for a screen reader.
+ */
+export function RedToGreen({ frame, action }: { frame: Frame; action?: ReactNode }) {
+  const runs = Array.from({ length: REFEREE_RUNS }, (_, i) => i);
+  const before = frame.red > 0 ? `Failed ${frame.red} of ${REFEREE_RUNS}` : CARDS.notRunYet;
+  const after = frame.green > 0 ? `Passed ${frame.green} of ${REFEREE_RUNS}` : CARDS.notRunYet;
 
   return (
-    <div className="overflow-hidden rounded-2xl border border-line bg-surface font-mono shadow-[var(--shadow-brand)]">
-      {/* Title bar */}
-      <div className="flex items-center justify-between border-b border-line bg-surface-2/40 px-4 py-2.5">
-        <div className="flex items-center gap-2">
-          <span className="flex gap-1.5" aria-hidden>
-            <span className="size-2.5 rounded-full bg-bad/40" />
-            <span className="size-2.5 rounded-full bg-muted/30" />
-            <span className="size-2.5 rounded-full bg-ok/40" />
-          </span>
-          <span className="ml-1 text-[12px] text-muted">
-            stepstitch-repro.spec.ts
-          </span>
+    <figure data-testid="run-strip" className="grid gap-3">
+      <div className="flex min-h-11 items-center justify-between gap-4">
+        <p className="text-[14px] font-medium text-fg">One test, run ten times</p>
+        {action}
+      </div>
+
+      <div aria-hidden className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 sm:gap-3">
+        <div className="flex gap-1.5 sm:gap-2">
+          {runs.map((i) => (
+            <Mark key={i} state={i < frame.red ? "fail" : "pending"} />
+          ))}
         </div>
-        <span
-          className={`inline-flex items-center gap-1.5 rounded-md border border-line bg-surface px-2 py-1 text-[11.5px] font-semibold ${pill.cls}`}
-        >
-          <pill.Icon
-            size={13}
-            weight="bold"
-            className={pill.spin ? "animate-spin" : ""}
-          />
-          {pill.label}
+        <span className="h-12 w-px bg-fg/25" />
+        <div className="flex gap-1.5 sm:gap-2">
+          {runs.map((i) => (
+            <Mark key={i} state={i < frame.green ? "pass" : "pending"} />
+          ))}
+        </div>
+      </div>
+
+      <figcaption className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] gap-2 text-[13px] leading-snug sm:gap-3 sm:text-[13.5px]">
+        <span className="grid">
+          <span className="text-muted">{CARDS.before.label}</span>
+          <b data-testid="strip-before" className={`font-semibold tabular-nums ${frame.red > 0 ? "text-bad" : "text-muted"}`}>
+            {before}
+          </b>
         </span>
-      </div>
+        <span aria-hidden className="w-px" />
+        <span className="grid">
+          <span className="text-muted">{CARDS.after.label}</span>
+          <b data-testid="strip-after" className={`font-semibold tabular-nums ${frame.green > 0 ? "text-accent" : "text-muted"}`}>
+            {after}
+          </b>
+        </span>
+      </figcaption>
 
-      {/* Body: fixed height so the run/red/green states don't shift layout */}
-      <div className="min-h-[148px] space-y-2 px-4 py-4 text-[13px] leading-relaxed">
-        <p className="text-muted">
-          <span className="text-accent">$</span> npx playwright test
-          stepstitch-repro.spec.ts
-        </p>
+      <p className="text-[13px] leading-relaxed text-muted">
+        {frame.hidden
+          ? "A hidden check no agent sees passed too, and the result is a signed proof you can check offline."
+          : "Then a hidden check no agent sees, and a signed proof you can check offline."}
+      </p>
+    </figure>
+  );
+}
 
-        {display === "run" ? (
-          <p className="text-muted">Running StepStitch reproduction…</p>
-        ) : null}
-
-        {display === "red" ? (
-          <>
-            <p className="text-bad">
-              ✗ POST /api/accounts/:id/transfers: received{" "}
-              <span className="font-semibold">500</span>
-            </p>
-            <p className="text-muted">
-              expect(res.status).toBeLessThan(500)
-            </p>
-            <p className="pt-1 text-[12.5px] text-muted">
-              Bug present: the test fails. This is your reproduction.
-            </p>
-          </>
-        ) : null}
-
-        {display === "green" ? (
-          <>
-            <p className="text-ok">
-              ✓ POST /api/accounts/:id/transfers: received{" "}
-              <span className="font-semibold">200</span>
-            </p>
-            <p className="text-muted">1 passed (1.2s)</p>
-            <p className="pt-1 text-[12.5px] text-muted">
-              Fix shipped: the same test passes, so it stays fixed.
-            </p>
-          </>
-        ) : null}
-      </div>
-    </div>
+function Mark({ state }: { state: "fail" | "pass" | "pending" }) {
+  const skin =
+    state === "fail"
+      ? "border-bad-solid bg-bad-solid text-white scale-100"
+      : state === "pass"
+        ? "border-accent-solid bg-accent-solid text-accent-fg scale-100"
+        : "border-dashed border-fg/25 bg-transparent text-transparent scale-[0.88]";
+  return (
+    <span
+      data-mark={state}
+      className={`grid h-12 min-w-0 flex-1 place-items-center rounded-md border transition-[background-color,border-color,color,transform] duration-300 ease-[var(--ease-spring)] motion-reduce:transition-none ${skin}`}
+    >
+      <svg viewBox="0 0 16 16" className="size-3.5 sm:size-4" fill="none" stroke="currentColor" strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round">
+        {state === "pass" ? <path d="M3.5 8.5l3 3 6-7" /> : <path d="M4.5 4.5l7 7M11.5 4.5l-7 7" />}
+      </svg>
+    </span>
   );
 }

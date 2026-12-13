@@ -49,7 +49,7 @@ export function CommandLine({
     <div
       className={`flex min-w-0 items-center justify-between gap-3 rounded-xl border border-fg/15 bg-surface py-2 pl-4 pr-2 shadow-[0_1px_0_color-mix(in_oklab,var(--fg)_4%,transparent)] sm:pl-5 ${className ?? ""}`}
     >
-      <code className="min-w-0 py-1.5 font-mono text-[13px] text-fg sm:overflow-x-auto sm:whitespace-nowrap sm:text-[15px]">
+      <code className="min-w-0 py-1.5 font-mono text-[12.5px] text-fg min-[380px]:text-[13px] sm:overflow-x-auto sm:whitespace-nowrap sm:text-[15px]">
         <span aria-hidden className="mr-2.5 select-none text-accent">
           $
         </span>

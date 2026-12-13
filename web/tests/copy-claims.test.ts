@@ -29,7 +29,10 @@ const SHIPPED_COPY = [
   "src/components/how-steps.tsx",
   "src/components/agents-section.tsx",
   "src/components/reviewer-card.tsx",
+  "src/components/red-to-green.tsx",
+  "src/components/team-section.tsx",
   "src/lib/console-sample.ts",
+  "src/lib/roles.ts",
   "src/lib/reviewer.ts",
   "src/lib/proof.ts",
 ].map((p) => join(process.cwd(), p));
@@ -234,6 +237,24 @@ describe("the guard's coverage cannot silently shrink", () => {
       "src/app/layout.tsx",
     ]) {
       expect(ALL_COPY.some((f) => f.endsWith(rel.replace(/\//g, sep)))).toBe(true);
+    }
+  });
+});
+
+describe("the site claims only artifacts that are published", () => {
+  // No container image is published: the repository has a Dockerfile you build. The FAQ
+  // once said the service "ships as a Docker image" and the self-host page told readers to
+  // pull one from a registry. Both are claims the release process does not back.
+  it("never tells a reader to pull a prebuilt image or says one ships", () => {
+    for (const file of ALL_COPY) {
+      const text = renderedCopy(readFileSync(file, "utf8"));
+      expect(text, file).not.toMatch(/ghcr\.io|docker pull|ships as a Docker image|published (multi-arch )?image/i);
+    }
+  });
+
+  it("uses plain descriptions, not sales words", () => {
+    for (const file of ALL_COPY) {
+      expect(readFileSync(file, "utf8"), file).not.toMatch(/\bmoats?\b/i);
     }
   });
 });

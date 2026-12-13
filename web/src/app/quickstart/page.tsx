@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { ArrowLeft, Timer } from "@phosphor-icons/react/dist/ssr";
+import { ArrowLeft } from "@phosphor-icons/react/dist/ssr";
 import { Section, SectionHeader } from "@/components/section";
 import { Reveal } from "@/components/reveal";
 import { Button } from "@/components/button";
@@ -8,6 +8,7 @@ import { CodeBlock } from "@/components/code-block";
 import { NPM_URL } from "@/lib/links";
 import {
   DEMO_PREREQS,
+  DEMO_SINCE_NOTE,
   DEMO_PROOF_VERIFY,
   DEMO_START,
   DOCKER_DOCTOR,
@@ -30,12 +31,15 @@ export const metadata: Metadata = {
 // one shared module so the README, this page, and the clean-install CI gate can never
 // document three different sequences.
 type Step = { title: string; body: string; code?: string; caption?: string };
-type Journey = { name: string; prereqs: string; intro: string; steps: Step[] };
+type Journey = { name: string; short: string; prereqs: string; intro: string; steps: Step[] };
+
+const slug = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 
 const journeys: Journey[] = [
   {
     name: "Watch it fix a bug, start to finish",
-    prereqs: `${DEMO_PREREQS} Without uv, the launcher prints the command that installs it, or add --install-uv and it installs uv for you. Nothing leaves your machine.`,
+    short: "One command, a few minutes. Node 20+, git and uv.",
+    prereqs: `${DEMO_PREREQS} ${DEMO_SINCE_NOTE} Without uv, the launcher prints the command that installs it, or add --install-uv and it installs uv for you. Nothing leaves your machine.`,
     intro:
       "One command opens the console on a separate demo store and serves a small demo bank app with one planted bug on its own loopback port (8322 by default). A guide in the console walks the loop. There are no fallbacks: without git it stops with a plain message.",
     steps: [
@@ -53,6 +57,7 @@ const journeys: Journey[] = [
   },
   {
     name: "Add the SDK to your app",
+    short: "npm install, nothing else.",
     prereqs: "Needs Node and npm. Nothing else.",
     intro:
       "The zero-dependency tracker goes into the app whose bugs you want reproduced. Capture is off until a user consents.",
@@ -66,6 +71,7 @@ const journeys: Journey[] = [
   },
   {
     name: "Prove the loop offline",
+    short: "Git, Node 20+ and Python 3.10+.",
     prereqs: "Needs Git, Node 20+, and Python 3.10+. Nothing leaves your machine.",
     intro:
       "The demo imports the real service modules for scrubbing, scoring, compiling, and verdicts. Python and the service package are therefore genuine prerequisites, and installing them is part of the sequence.",
@@ -80,6 +86,7 @@ const journeys: Journey[] = [
   },
   {
     name: "Run the full host",
+    short: "Docker, or Python and your own Postgres.",
     prereqs:
       "Needs Docker. (Prefer no Docker? The manual path below needs Python 3.10+ and a Postgres you provide.)",
     intro:
@@ -118,7 +125,7 @@ const journeys: Journey[] = [
       {
         title: "Close the loop from CI",
         body: "Your CI runs the reproduction on the buggy commit and again on the fix, then posts both measured outcomes. confirmed_fixed means StepStitch actually observed the test fail and then pass: if either run does not complete, nothing is recorded. Issue CI a verify-scoped token from the console's Agents tab; it never needs your admin token.",
-        code: "# the shipped workflow does this for you: .github/workflows/stepstitch-repro.yml\n# red  -> checkout the pre-fix ref, run the repro, expect FAIL\n# green -> checkout the fix,       run the repro, expect PASS\ncurl -X POST -H \"Authorization: Bearer $STEPSTITCH_VERIFY_TOKEN\" \\\n  -H 'Content-Type: application/json' \\\n  -d '{\"pre_passed\": false, \"post_passed\": true, \"fix_ref\": \"PR #482\"}' \\\n  http://localhost:8000/api/stepstitch/v1/session/<trace_id>/verify   # -> confirmed_fixed",
+        code: "# the console's Setup page downloads this workflow as stepstitch-repro.yml\n# red  -> checkout the pre-fix ref, run the repro, expect FAIL\n# green -> checkout the fix,       run the repro, expect PASS\ncurl -X POST -H \"Authorization: Bearer $STEPSTITCH_VERIFY_TOKEN\" \\\n  -H 'Content-Type: application/json' \\\n  -d '{\"pre_passed\": false, \"post_passed\": true, \"fix_ref\": \"PR #482\"}' \\\n  http://localhost:8000/api/stepstitch/v1/session/<trace_id>/verify   # -> confirmed_fixed",
       },
     ],
   },
@@ -145,59 +152,84 @@ export default function QuickstartPage() {
         <div className="mt-6">
           <SectionHeader
             as="h1"
-            eyebrow="Quickstart"
             title="Four ways in, smallest first"
             body="Watch the guided demo fix a planted bug with one command. Add the SDK to your app with npm alone. Prove the whole loop offline with Node and Python. Or run the full host and watch a submitted trace become a Playwright repro and a confirmed fix. Each path states its real prerequisites, and every command works in the order shown."
           />
         </div>
 
-        <Reveal>
-          <div className="mt-8 inline-flex items-center gap-2 rounded-full border border-line bg-surface px-3 py-1.5 text-[13px] text-muted">
-            <Timer size={15} weight="bold" className="text-accent" />
+        <nav aria-label="Install paths" className="mt-10">
+          <ol className="grid gap-px overflow-hidden rounded-2xl border border-line bg-line sm:grid-cols-2 lg:grid-cols-4">
+            {journeys.map((journey, i) => (
+              <li key={journey.name} className="bg-surface">
+                <a
+                  href={`#${slug(journey.name)}`}
+                  className="grid h-full gap-1 p-4 transition-colors hover:bg-surface-2 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent sm:p-5"
+                >
+                  <span className="font-mono text-[12px] tabular-nums text-muted">
+                    {String(i + 1).padStart(2, "0")}
+                  </span>
+                  <span className="text-[15px] font-semibold leading-snug text-fg">{journey.name}</span>
+                  <span className="text-[13px] leading-snug text-muted">{journey.short}</span>
+                </a>
+              </li>
+            ))}
+          </ol>
+          <p className="mt-4 text-[13px] text-muted">
             No ServiceNow, Salesforce, GitHub, Copilot, or cloud credentials required.
-          </div>
-        </Reveal>
+          </p>
+        </nav>
 
-        <div className="mt-12 grid gap-14">
+        <div className="mt-16 grid gap-20">
           {journeys.map((journey, journeyIndex) => (
-            <div key={journey.name}>
-              <Reveal>
-                <h2 className="text-xl font-semibold tracking-tight text-fg">
+            <section
+              key={journey.name}
+              id={slug(journey.name)}
+              aria-labelledby={`${slug(journey.name)}-title`}
+              className="min-w-0 scroll-mt-24 border-t border-fg/20 pt-8"
+            >
+              <div className="max-w-3xl">
+                <h2
+                  id={`${slug(journey.name)}-title`}
+                  className="text-2xl font-semibold tracking-[-0.025em] text-fg"
+                >
                   {journey.name}
                 </h2>
-                <p className="mt-1 text-[13.5px] font-medium text-accent">
+                <p className="mt-2 text-[14px] font-medium leading-relaxed text-accent">
                   {journey.prereqs}
                 </p>
-                <p className="mt-3 max-w-2xl text-[14.5px] leading-relaxed text-muted">
-                  {journey.intro}
-                </p>
-              </Reveal>
-              <ol className="mt-6 grid gap-4">
+                <p className="mt-3 text-[15px] leading-relaxed text-muted">{journey.intro}</p>
+              </div>
+              <ol className="mt-8 grid">
                 {journey.steps.map((s, stepIndex) => {
                   const n = stepOffsets[journeyIndex] + stepIndex + 1;
                   return (
-                    <Reveal key={s.title}>
-                      <li className="rounded-2xl border border-line bg-surface p-6">
-                        <div className="flex items-center gap-3">
-                          <span className="grid size-7 shrink-0 place-items-center rounded-full bg-accent-solid text-[13px] font-semibold text-accent-fg">
-                            {n}
-                          </span>
-                          <h3 className="text-base font-semibold text-fg">{s.title}</h3>
-                        </div>
-                        <p className="mt-3 text-[14.5px] leading-relaxed text-muted">
+                    <li
+                      key={s.title}
+                      className="group relative grid min-w-0 grid-cols-[2rem_minmax(0,1fr)] gap-x-4 pb-10 last:pb-0 sm:gap-x-5"
+                    >
+                      <span
+                        aria-hidden
+                        className="absolute bottom-0 left-[calc(1rem-0.5px)] top-9 w-px bg-line group-last:hidden"
+                      />
+                      <span className="relative grid size-8 place-items-center rounded-full border border-fg/25 bg-bg font-mono text-[12.5px] tabular-nums text-fg">
+                        {n}
+                      </span>
+                      <div className="min-w-0 pt-1">
+                        <h3 className="text-[17px] font-semibold tracking-[-0.01em] text-fg">{s.title}</h3>
+                        <p className="mt-2 max-w-[72ch] text-[14.5px] leading-relaxed text-muted">
                           {s.body}
                         </p>
                         {s.code ? (
-                          <div className="mt-4">
+                          <div className="mt-4 min-w-0">
                             <CodeBlock code={s.code} caption={s.caption} />
                           </div>
                         ) : null}
-                      </li>
-                    </Reveal>
+                      </div>
+                    </li>
                   );
                 })}
               </ol>
-            </div>
+            </section>
           ))}
         </div>
 

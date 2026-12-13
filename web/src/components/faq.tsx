@@ -15,7 +15,7 @@ const faqs = [
   },
   {
     q: "How long does self-hosting take?",
-    a: "Minutes. The service ships as a Docker image with a one-command Railway deploy; the SDK is an npm install with zero runtime dependencies. See the Self-host guide.",
+    a: "The service is one container you build from the repository's Dockerfile; docker compose up --build -d brings it up with Postgres, and railway.json deploys the same Dockerfile on Railway. No prebuilt image is published. The SDK is an npm install with zero runtime dependencies. See the Self-host guide.",
   },
   {
     q: "Is it compatible with HIPAA / SEC Reg S-P?",

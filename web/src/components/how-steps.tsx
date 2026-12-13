@@ -93,20 +93,17 @@ export function HowSteps() {
             check.
           </p>
         </div>
-        <ol className="mt-12 grid grid-cols-1 gap-4 md:grid-cols-2">
+        <ol className="mt-12 grid grid-cols-1 gap-x-12 md:grid-cols-2">
           {steps.map((s, i) => (
             <li
               key={s.title}
-              className="grid min-w-0 grid-cols-1 content-start gap-4 rounded-2xl border border-line bg-surface p-5 sm:p-6"
+              className="grid min-w-0 grid-cols-1 content-start gap-4 border-t border-line py-8 first:border-t-fg/30 md:[&:nth-child(-n+2)]:border-t-fg/30"
             >
-              <div className="flex items-start gap-3">
-                <span
-                  aria-hidden
-                  className="mt-px grid size-7 shrink-0 place-items-center rounded-full border border-fg/20 text-[12.5px] font-medium tabular-nums text-muted"
-                >
-                  {i + 1}
+              <div className="flex items-baseline gap-3">
+                <span aria-hidden className="font-mono text-[13px] tabular-nums text-muted">
+                  {String(i + 1).padStart(2, "0")}
                 </span>
-                <h3 className="text-lg font-semibold tracking-[-0.015em] text-fg">{s.title}</h3>
+                <h3 className="text-xl font-semibold tracking-[-0.02em] text-fg">{s.title}</h3>
               </div>
               <p className="max-w-[56ch] text-[15px] leading-relaxed text-muted">{s.body}</p>
               {s.artifact}

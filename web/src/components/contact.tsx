@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { track } from "@vercel/analytics";
-import { ArrowRight, CheckCircle } from "@phosphor-icons/react";
+import { CheckCircle } from "@phosphor-icons/react";
 
 type State = "idle" | "submitting" | "done" | "error" | "not_delivered";
 
@@ -134,12 +134,9 @@ export function Contact({
               <button
                 type="submit"
                 disabled={state === "submitting"}
-                className="group mt-1 inline-flex items-center justify-center gap-2.5 self-start rounded-full bg-accent-solid py-2 pl-5 pr-2 text-sm font-semibold text-accent-fg shadow-[var(--shadow-brand)] transition-transform duration-300 ease-[var(--ease-spring)] active:scale-[0.98] disabled:opacity-60"
+                className="mt-1 inline-flex min-h-11 items-center justify-center self-start rounded-full bg-accent-solid px-5 py-2 text-sm font-semibold text-accent-fg transition-transform focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent duration-300 ease-[var(--ease-spring)] active:scale-[0.98] disabled:opacity-60"
               >
                 {state === "submitting" ? "Sending" : submit}
-                <span className="grid size-8 place-items-center rounded-full bg-black/15 transition-transform duration-300 ease-[var(--ease-spring)] group-hover:translate-x-0.5 group-hover:-translate-y-px dark:bg-black/25">
-                  <ArrowRight size={15} weight="bold" />
-                </span>
               </button>
             </form>
           )}
