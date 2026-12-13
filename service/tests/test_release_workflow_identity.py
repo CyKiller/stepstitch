@@ -211,9 +211,13 @@ def test_no_verification_path_derives_its_source_from_a_free_floating_ref():
 # right commit; it says nothing about whether a release publishes AT ALL. Cutting and
 # publishing were two separate dispatches, and v0.13.0 and v0.14.0 show what happens to
 # the second one: both tagged, both green, neither on npm or PyPI. release-cut.yml now
-# calls release.yml through workflow_call with the tag it just minted, and the registries
+# DISPATCHES release.yml for the version it just validated and tagged, and the registries
 # are reached with trusted publishing (OIDC) rather than a stored token whose absence used
 # to make the publish steps skip — silently, successfully, publishing nothing.
+#
+# Dispatched, never called: npm's trusted publishing checks the CALLING workflow's
+# filename and PyPI cannot trust a reusable workflow at all, so release.yml has to be its
+# own run for its one publisher entry per package to hold (13 December 2026).
 #
 # The human decision is unchanged and deliberately so: the publish jobs still park on the
 # protected `release` environment. What was removed is the errand, not the approval.
@@ -230,70 +234,71 @@ def _on(doc: dict) -> dict:
     return doc.get("on") or doc.get(True) or {}
 
 
-def test_release_is_callable_and_takes_the_tag_as_an_input():
-    inputs = (_on(_doc()).get("workflow_call") or {}).get("inputs") or {}
-    spec = inputs.get("tag")
-    assert spec is not None, (
-        "release.yml declares no `tag` workflow_call input, so release-cut.yml cannot "
-        "hand it the tag it just cut and publication falls back to a human remembering "
-        "a second dispatch"
+def test_release_is_never_a_reusable_workflow_and_takes_a_dispatched_version():
+    on = _on(_doc())
+    assert "workflow_call" not in on, (
+        "release.yml can be called as a reusable workflow: reached that way, npm checks the "
+        "CALLER's filename and PyPI does not support it, so a publisher entry naming "
+        "release.yml would fail the first publish"
     )
-    assert spec.get("type") == "string" and spec.get("required") is True, (
-        "the tag input must be a required string: a called release with no tag would "
-        "resolve against the CALLER's ref (main), which is the publish-main's-HEAD bug"
+    spec = ((on.get("workflow_dispatch") or {}).get("inputs") or {}).get("version")
+    assert spec is not None and spec.get("type") == "string", (
+        "release.yml takes no `version` dispatch input, so release-cut.yml cannot start a "
+        "release for the tag it just cut"
     )
 
 
-def test_identity_resolves_the_called_tag_and_still_peels_it():
+def test_identity_resolves_the_dispatched_version_and_still_peels_it():
     scripts = " ".join(s.get("run", "") for s in _job("identity").get("steps", []))
-    assert "inputs.tag" in scripts, (
-        "identity ignores the workflow_call tag input: a release-cut-triggered run would "
-        "resolve its version from main's ref instead of the tag that was cut"
+    assert "inputs.version" in scripts and "inputs.tag" not in scripts, (
+        "identity must resolve a dispatch's version input (and a tag push's ref), and "
+        "nothing that only a reusable call could pass"
     )
-    # Re-stated here on purpose: the tag arrives as an untrusted STRING over
-    # workflow_call, and the peel is what turns it back into a commit.
+    # Re-stated here on purpose: the version arrives as an untrusted STRING, and the peel
+    # is what turns it back into a commit.
     assert "^{commit}" in scripts
 
 
-def test_cutting_a_tag_calls_the_release_workflow_with_that_tag():
-    publish = _cut_doc()["jobs"].get("publish")
-    assert publish is not None, (
-        "release-cut.yml has no job that publishes: cutting a tag leaves the "
-        "release-published gate open until somebody runs release.yml by hand, which is "
-        "exactly how v0.13.0 and v0.14.0 were never published"
+def test_cutting_a_tag_dispatches_the_release_for_that_tag():
+    jobs = _cut_doc()["jobs"]
+    called = [n for n, j in jobs.items() if "release.yml" in str(j.get("uses", ""))]
+    assert not called, (
+        f"release-cut.yml calls release.yml as a reusable workflow ({called}): it must "
+        "dispatch it, so the registries see release.yml as the workflow that runs"
     )
-    assert publish.get("uses") == "./.github/workflows/release.yml", (
-        f"release-cut's publish job uses {publish.get('uses')!r}; it must call release.yml "
-        "through workflow_call so one run carries the cut all the way to the registries"
+    steps = jobs["cut"]["steps"]
+    names = [s.get("name", "") for s in steps]
+    at = next((n for n, s in enumerate(steps) if "gh workflow run release.yml" in s.get("run", "")), None)
+    assert at is not None, (
+        "release-cut.yml never starts release.yml: cutting a tag leaves the "
+        "release-published gate open until somebody runs it by hand, which is exactly how "
+        "v0.13.0 and v0.14.0 were never published"
     )
-    needs = publish.get("needs", [])
-    needs = [needs] if isinstance(needs, str) else list(needs)
-    assert "cut" in needs, (
-        "publish does not depend on cut: it could run before the tag exists, and "
-        "release.yml would fail to resolve a tag that was being created beside it"
+    run = steps[at]["run"]
+    assert '-f version="${VERSION}"' in run and "--ref main" in run, (
+        "the release must be dispatched on main for the VALIDATED version (the env the "
+        "verify step sets), not the raw dispatch input main was never checked against"
     )
-    tag = str((publish.get("with") or {}).get("tag", ""))
-    assert "needs.cut.outputs.version" in tag, (
-        f"publish passes tag {tag!r}: the tag must come from the cut job's VALIDATED "
-        "version output, not from the raw dispatch input main was never checked against"
+    tag = next(n for n, name in enumerate(names) if name.startswith("Create tag"))
+    assert at == tag + 1, (
+        "the release must start right after the tag exists: before it, release.yml cannot "
+        "resolve the tag; after later steps, a failure there would keep it from starting"
     )
 
 
-def test_the_calling_job_grants_the_oidc_identity_publishing_now_depends_on():
-    """A called workflow cannot raise the caller job's token permissions.
-
-    With trusted publishing there is no token to fall back on, so a missing
-    `id-token: write` here does not degrade the release — it breaks it.
-    """
-    perms = _cut_doc()["jobs"]["publish"].get("permissions") or {}
+def test_the_cut_may_dispatch_and_the_release_mints_the_oidc_identity():
+    """A dispatch from GITHUB_TOKEN needs `actions: write` on the cut; trusted publishing
+    needs `id-token: write` on the release, which as its own run grants it itself."""
+    assert _cut_doc()["permissions"].get("actions") == "write", (
+        "release-cut.yml cannot dispatch release.yml without actions: write"
+    )
+    perms = _doc()["permissions"]
     for scope, why in (
         ("id-token", "the OIDC identity that npm and PyPI trusted publishing IS"),
         ("contents", "uploading the SBOM and SRI release assets"),
         ("packages", "pushing the images to GHCR"),
     ):
-        assert perms.get(scope) == "write", (
-            f"release-cut's publish job does not grant {scope}: write, needed for {why}"
-        )
+        assert perms.get(scope) == "write", f"release.yml does not grant {scope}: write, needed for {why}"
 
 
 def test_publishing_reads_no_stored_registry_token():
