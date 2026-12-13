@@ -12,7 +12,8 @@
     "stepstitch": "bin/stepstitch.js"
   },
   "files": [
-    "bin/"
+    "bin/",
+    "README.md"
   ],
   "engines": {
     "node": ">=18"

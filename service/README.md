@@ -1,22 +1,68 @@
 # stepstitch-service
 
-StepStitch backend service: deterministic Playwright compiler, decoupled router factory, and
-universal MCP connector. Turns a user-reported bug into a scrubbed event timeline, a
-replayability score, and a copyable Playwright reproduction — without capturing screens,
-keystrokes, input values, or page text.
+The engine of [StepStitch](https://github.com/CyKiller/stepstitch), which turns a
+user-reported bug into a runnable Playwright test and proves the fix: red before it, green
+after it, signed. It records structure (routes, selectors, status codes, error types), not
+screens, values typed into fields or page text.
 
-## Install the MCP server
+This package holds the server-side scrubber, the replayability score, the deterministic
+Playwright compiler, the verified-fix referee, the FixProof signer and verifier, a FastAPI
+router factory a host can mount, StepStitch Local, the `stepstitch` command line and the MCP
+server. It needs Python 3.10 or later.
 
-Use Python 3.10 or later and a running StepStitch deployment. Install version 0.14.0
-with the `mcp` extra in the Python environment your MCP client will use.
+## Install
 
 ```bash
-python -m pip install "stepstitch-service[mcp]==0.14.0"
+pip install 'stepstitch-service[local]'   # the CLI and StepStitch Local
+pip install 'stepstitch-service[mcp]'     # add the MCP server
 ```
 
-Configure your MCP client to launch `python -m stepstitch_service.mcp_cli` over stdio.
-For clients that use an `mcpServers` configuration, add this entry and replace the
-example URL and token file path.
+The base package (`pip install stepstitch-service`) is the library alone: FastAPI, Pydantic
+and `cryptography`. No Python setup at all? `npx stepstitch start` runs this package through
+uv; see the [`stepstitch` launcher on npm](https://www.npmjs.com/package/stepstitch).
+
+## Run StepStitch Local
+
+```bash
+stepstitch start
+```
+
+Serves the console and the API on http://127.0.0.1:8321 with a SQLite store in
+`.stepstitch/local.db`, bound to loopback only. It generates the admin and ingest tokens and
+prints them with the dashboard address. Flags: `--port`, `--db`, `--no-browser`, and
+`--connect claude|codex|gemini` to register a coding agent.
+
+## Try the guided demo
+
+```bash
+stepstitch start --demo
+```
+
+Version 0.15.0 or later. Opens the console on a separate demo store in `.stepstitch/demo/`,
+with a small demo bank app on port 8322 that has one planted bug. A guide walks the loop:
+the test fails 5 of 5, a fix lands, the test passes 5 of 5 and a hidden check, and you
+download a signed `fixproof.json` and check it offline:
+
+```bash
+stepstitch proof verify fixproof.json --policy "<demo folder>/proof-policy.json"
+```
+
+The demo needs git and Node 20+, and may install the test browser (about 150 MB) once.
+
+## Serve the MCP tools
+
+```bash
+stepstitch mcp
+```
+
+Serves thirteen read-only or draft operations over stdio, including `get_agent_packet`.
+None is destructive, and the server refuses to load if one is. An agent client launches this
+command; `stepstitch connect claude` (or `codex`, `gemini`) writes that client's config with
+a least-privilege token. See
+[Connect a coding agent](https://github.com/CyKiller/stepstitch/blob/main/docs/connect-an-agent.md).
+
+For a client you configure by hand with an `mcpServers` entry, point it at the module and
+replace the example URL and token file path:
 
 ```json
 {
@@ -34,16 +80,29 @@ example URL and token file path.
 ```
 
 Use the absolute path to the Python executable if your client does not inherit the
-installation environment. Set `STEPSTITCH_BASE_URL` to the full service mount,
-including the `/stepstitch/v1` prefix and any host prefix such as `/api`.
-Store your StepStitch agent token in a file readable only by your account.
-If your client injects secrets through environment variables, it can set
-`STEPSTITCH_TOKEN` and omit `STEPSTITCH_TOKEN_FILE`.
+environment the package is installed in. `STEPSTITCH_BASE_URL` is the full service mount,
+including the `/stepstitch/v1` prefix and any host prefix such as `/api`. Keep the agent token
+in a file only your account can read; a client that injects secrets as environment variables
+can set `STEPSTITCH_TOKEN` instead of `STEPSTITCH_TOKEN_FILE`. Once connected, the client
+lists the thirteen tools, including `list_recent_traces`.
 
-After connecting, the client should list 13 read-only or draft-only tools, including
-`list_recent_traces`.
+## Other commands
 
-See the full project, quickstart, and self-host docs at
-[github.com/CyKiller/stepstitch](https://github.com/CyKiller/stepstitch).
+`stepstitch init` wires an app to a running host, `stepstitch doctor` checks an install,
+`stepstitch reproduce <trace id>` runs a reproduction locally, and `stepstitch policy verify`
+checks a scrub policy against your own test payloads. `stepstitch <command> --help` lists
+every option.
+
+## Links
+
+- [Repository and README](https://github.com/CyKiller/stepstitch)
+- [Getting started](https://github.com/CyKiller/stepstitch/blob/main/docs/getting-started.md)
+- [Deploy a shared host](https://github.com/CyKiller/stepstitch/blob/main/docs/DEPLOY.md)
+- [Operate and secure a host](https://github.com/CyKiller/stepstitch/blob/main/docs/operate.md)
+- [API reference](https://github.com/CyKiller/stepstitch/blob/main/docs/api-reference.md)
+- [All guides](https://github.com/CyKiller/stepstitch/blob/main/docs/README.md)
+- [Security policy](https://github.com/CyKiller/stepstitch/blob/main/SECURITY.md)
+
+Apache-2.0.
 
 <!-- mcp-name: io.github.CyKiller/stepstitch -->
