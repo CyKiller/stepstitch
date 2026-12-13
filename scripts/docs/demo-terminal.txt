@@ -1,0 +1,24 @@
+$ stepstitch start --demo --no-browser
+StepStitch Local
+  Dashboard:     http://127.0.0.1:8321/dashboard#ss=…
+  Ingest token:  …
+  Local store:   .stepstitch/demo/demo.db
+  Demo app:      http://127.0.0.1:8322
+  Bound to 127.0.0.1 only. Ctrl+C stops it; the store persists.
+
+# then, in the dashboard's guide:
+#   Failed 5 of 5, as it should.
+#   Committed 9d6d584 in the demo app. Now verify it.
+#   Passed 5 of 5. Hidden check passed.
+
+$ stepstitch proof verify fixproof.json --policy .stepstitch/demo/proof-policy.json
+  PASS  require_grade — evidence_grade='measured', floor='measured'
+  PASS  require_pre_red — pre_passed=False (red requires False)
+  PASS  require_post_green — post_passed=True (green requires True)
+  PASS  require_signature — ed25519 signature by trusted key 'stepstitch-demo' verifies over the …
+  PASS  require_bindings — all 8 required bindings present
+  PASS  allowed_verifier_kinds — verifier kind='measured-by-host', allowed=['measured-by-host']
+  PASS  allowed_verifier_identities — verifier identity='admin', authorized=['admin']
+  PASS  expected_head_sha — subject gitCommit='9d6d5841e623a85844589884277bc7bdb86234f2', expected …
+proof verified (8/8 checks passed)
+
