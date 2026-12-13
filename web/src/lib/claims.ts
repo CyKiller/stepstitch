@@ -247,10 +247,205 @@ export function getClaim(id: string): Claim {
 }
 
 /**
- * Competitor comparison rows. Separated from CLAIMS because they carry a
- * different burden of proof: a statement about someone else's product must say
- * when it was checked and against what, or it is just an assertion that ages
- * badly. Rendered with a dated footnote.
+ * The comparison on /privacy-vs-replay: six tools, six questions, as of one date.
+ *
+ * A statement about someone else's product must say when it was checked and against
+ * what, or it is an assertion that ages badly. So every competitor cell is either the
+ * vendor's own documented behaviour with the page that says it, or `null`, which renders
+ * as "Not stated in their docs". Nothing is inferred from silence. StepStitch's own cells
+ * name the repository file that backs them instead of a URL.
+ *
+ * The copy rule: describe what each tool documents. Never claim another tool lacks a
+ * bug-to-test loop (Jam and Momentic both have one). The claim StepStitch leads with is
+ * the one no vendor states: a frozen test shown to fail before the fix and pass after it,
+ * recorded as a signed proof anyone can check offline.
+ */
+export const COMPARISON_AS_OF = "2026-12-13";
+export const COMPARISON_AS_OF_TEXT = "13 December 2026";
+export const NOT_STATED = "Not stated in their docs";
+
+export type ComparisonTool = "stepstitch" | "jam" | "sentry" | "replayio" | "momentic" | "posthog";
+
+export const COMPARISON_TOOLS: { id: ComparisonTool; name: string }[] = [
+  { id: "stepstitch", name: "StepStitch" },
+  { id: "jam", name: "Jam" },
+  { id: "sentry", name: "Sentry (Replay + Seer)" },
+  { id: "replayio", name: "Replay.io" },
+  { id: "momentic", name: "Momentic" },
+  { id: "posthog", name: "PostHog Replay" },
+];
+
+/** A documented statement and where it is documented. `null` means not stated. */
+export type ComparisonCell = { text: string; source: string } | null;
+
+export type ComparisonRow = {
+  id: string;
+  label: string;
+  /** StepStitch's own answer, backed by a repository file. */
+  stepstitch: { text: string; evidence: string };
+  others: Record<Exclude<ComparisonTool, "stepstitch">, ComparisonCell>;
+};
+
+export const COMPARISON_ROWS: ComparisonRow[] = [
+  {
+    id: "captures",
+    label: "Captures",
+    stepstitch: {
+      text: "Structure only (which control, which page), never typed values, page text, screens, cookies or bodies.",
+      evidence: "src/redaction.ts",
+    },
+    others: {
+      jam: {
+        text: "Video, screenshots, console, network, errors, clicks and typed input, device info.",
+        source: "https://jam.dev/docs",
+      },
+      sentry: {
+        text: "DOM replay, clicks, navigations, network, console, errors.",
+        source: "https://docs.sentry.io/product/explore/session-replay/",
+      },
+      replayio: {
+        text: "Full runtime recording with time travel: console, network, interactions, React state.",
+        source: "https://docs.replay.io/",
+      },
+      momentic: {
+        text: "Its AI agent's (Mo) findings: expected vs actual, repro steps, screenshots.",
+        source: "https://momentic.ai/docs/mo.md",
+      },
+      posthog: {
+        text: "DOM, clicks, scrolls; console and network on for new projects, headers and bodies only if you turn them on.",
+        source: "https://posthog.com/docs/session-replay",
+      },
+    },
+  },
+  {
+    id: "privacy-default",
+    label: "Privacy default",
+    stepstitch: { text: "Off until consent; text masked unless an element opts in; inputs never read.", evidence: "src/tracker.ts" },
+    others: {
+      jam: {
+        text: 'Blurs detected sensitive fields by default in the Jam.js snippet and Recording Links ("Blurring is enabled by default once the snippet is installed.").',
+        source: "https://jam.dev/docs/auto-blur",
+      },
+      sentry: {
+        text: "Masks all text and inputs, blocks media by default.",
+        source: "https://docs.sentry.io/platforms/javascript/session-replay/privacy/",
+      },
+      replayio: {
+        text: 'Masking not stated; recordings "Private by default" (access).',
+        source: "https://docs.replay.io/reference/security-and-privacy/privacy-principles",
+      },
+      momentic: null,
+      posthog: {
+        text: 'Inputs masked, "General text is not masked by default."',
+        source: "https://posthog.com/docs/session-replay/privacy",
+      },
+    },
+  },
+  {
+    id: "runnable-test",
+    label: "Runnable test from a bug",
+    stepstitch: {
+      text: "Yes, Playwright, from the user's report.",
+      evidence: "service/stepstitch_service/compiler.py",
+    },
+    others: {
+      jam: {
+        text: "Yes, written by your coding agent through its jam-to-e2e skill, in your repo's test runner.",
+        source: "https://jam.dev/docs/turn-a-jam-into-a-test.md",
+      },
+      sentry: {
+        text: "Only on request, by asking Autofix for a regression test.",
+        source: "https://docs.sentry.io/product/ai-in-sentry/seer/autofix/",
+      },
+      replayio: null,
+      momentic: {
+        text: "Yes, Momentic YAML (not Playwright), from a Mo session rather than a user report.",
+        source: "https://momentic.ai/docs/mo/regression-tests.md",
+      },
+      posthog: null,
+    },
+  },
+  {
+    id: "proves-fix",
+    label: "Proves the fix (same test fails, then passes)",
+    stepstitch: {
+      text: "Yes. Fails 5 of 5 before the fix and passes 5 of 5 after, plus a hidden check, recorded as a signed proof.",
+      evidence: "service/stepstitch_service/fixproof.py",
+    },
+    others: {
+      jam: {
+        text: "The test is meant to fail until fixed, then pass; no recorded check is stated.",
+        source: "https://jam.dev/docs/turn-a-jam-into-a-test.md",
+      },
+      sentry: null,
+      replayio: {
+        text: "Partly; re-runs the affected journey after a fix, no failing run before is stated.",
+        source: "https://docs.replay.io/basics/replay-qa/agent-integration",
+      },
+      momentic: {
+        text: "Fails at the bug until fixed; a pass afterwards is not stated.",
+        source: "https://momentic.ai/docs/mo/regression-tests.md",
+      },
+      posthog: {
+        text: "Not stated; its MCP can read sessions to confirm a fix.",
+        source: "https://posthog.com/docs/model-context-protocol",
+      },
+    },
+  },
+  {
+    id: "self-host",
+    label: "Self-host and license",
+    stepstitch: { text: "Yes, Apache-2.0.", evidence: "LICENSE" },
+    others: {
+      jam: null,
+      sentry: {
+        text: "Yes, under FSL (not OSI open source); Seer is not self-hostable.",
+        source: "https://develop.sentry.dev/self-hosted/",
+      },
+      replayio: {
+        text: "Not stated; enterprise customers can bring their own storage bucket.",
+        source: "https://docs.replay.io/reference/security-and-privacy/security-practices",
+      },
+      momentic: {
+        text: "Only the result viewer.",
+        source: "https://momentic.ai/docs/guides/reporting/self-hosted-result-viewer",
+      },
+      posthog: {
+        text: "Hobby Docker deploy under MIT, officially unsupported.",
+        source: "https://posthog.com/docs/self-host",
+      },
+    },
+  },
+  {
+    id: "agent-access",
+    label: "Coding-agent access",
+    stepstitch: {
+      text: "MCP server, read-only and draft operations; an agent can't grade its own fix.",
+      evidence: "service/stepstitch_service/mcp_server.py",
+    },
+    others: {
+      jam: { text: "Jam MCP and CLI.", source: "https://jam.dev/docs/jam-mcp.md" },
+      sentry: { text: "Hosted MCP or a local server.", source: "https://mcp.sentry.dev/" },
+      replayio: {
+        text: "Replay MCP and Replay QA MCP.",
+        source: "https://docs.replay.io/basics/replay-qa/agent-integration",
+      },
+      momentic: {
+        text: "Local and hosted MCP.",
+        source: "https://momentic.ai/docs/coding-agents/mcp-server",
+      },
+      posthog: {
+        text: "Hosted MCP that includes replays.",
+        source: "https://posthog.com/docs/model-context-protocol",
+      },
+    },
+  },
+];
+
+/**
+ * Every statement the comparison makes about another product, flattened: one dated,
+ * sourced claim per documented cell. Cells the vendor's docs do not state are not claims,
+ * so they are not listed.
  */
 export type CompetitorClaim = {
   id: string;
@@ -260,28 +455,21 @@ export type CompetitorClaim = {
   source: string;
 };
 
-export const COMPETITOR_CLAIMS: CompetitorClaim[] = [
-  {
-    id: "replay-records-sessions",
-    subject: "Session replay (FullStory, LogRocket)",
-    text: "Session-replay tools reconstruct the user's session as a watchable recording; masking is a configuration applied on top.",
-    asOf: "2026-08-04",
-    source: "https://help.fullstory.com/hc/en-us/articles/360020623434",
-  },
-  {
-    id: "openreplay-records-sessions",
-    subject: "OpenReplay",
-    text: "OpenReplay is self-hosted and open source, and still produces a session recording as its primary artifact.",
-    asOf: "2026-08-04",
-    source: "https://docs.openreplay.com/en/deployment/",
-  },
-  {
-    id: "apm-error-first",
-    subject: "APM and error tracking (Sentry, Datadog)",
-    text: "Error and APM tools capture stack traces and breadcrumbs from the failure, and offer session replay as a separate product.",
-    asOf: "2026-08-04",
-    source: "https://docs.sentry.io/product/explore/session-replay/",
-  },
-];
+export const COMPETITOR_CLAIMS: CompetitorClaim[] = COMPARISON_ROWS.flatMap((row) =>
+  COMPARISON_TOOLS.filter((t) => t.id !== "stepstitch").flatMap((tool) => {
+    const cell = row.others[tool.id as Exclude<ComparisonTool, "stepstitch">];
+    return cell
+      ? [
+          {
+            id: `${tool.id}-${row.id}`,
+            subject: `${tool.name}: ${row.label}`,
+            text: cell.text,
+            asOf: COMPARISON_AS_OF,
+            source: cell.source,
+          },
+        ]
+      : [];
+  }),
+);
 
-export const COMPETITOR_CLAIMS_AS_OF = "2026-08-04";
+export const COMPETITOR_CLAIMS_AS_OF = COMPARISON_AS_OF;
