@@ -17,6 +17,14 @@ import {
   claim,
   getClaim,
 } from "@/lib/claims";
+import { BENCHMARK, PROOF_SOURCE, REFEREE_SOURCE } from "@/lib/proof";
+import {
+  AGENT_BOUNDARY,
+  COMPLIANCE_MAP,
+  DATA_FLOW,
+  NEVER_CAPTURED,
+  PILOT_CHECKLIST,
+} from "@/lib/reviewer";
 
 const REPO = join(process.cwd(), "..");
 
@@ -73,11 +81,12 @@ describe("the registry is actually consumed by the pages", () => {
   // The registry's whole purpose is that a rendered sentence and its evidence are ONE
   // object. It shipped defined-but-unimported: the pages kept private copies of the
   // same sentences, which is precisely the drift it claims to prevent. These pin the
-  // high-risk pages to it — the ones where a false claim costs something.
+  // high-risk pages to it — the ones where a false claim costs something. Every entry
+  // is a page that renders: a guard on a component nothing shows guards nothing.
   const HIGH_RISK = [
     "src/app/financial-services-pilot/page.tsx",
-    "src/components/faq.tsx",
-    "src/components/comparison.tsx",
+    "src/app/security/page.tsx",
+    "src/app/verify/page.tsx",
   ];
 
   it.each(HIGH_RISK)("%s imports from the claim registry", (rel) => {
@@ -123,12 +132,49 @@ describe("competitor claims", () => {
     }
   });
 
-  it("the comparison component renders the sourced footnotes", () => {
-    const text = readFileSync(
-      join(process.cwd(), "src/components/comparison.tsx"),
-      "utf8",
-    );
-    expect(text).toContain("COMPETITOR_CLAIMS");
-    expect(text).toContain("checked ");
+  it("the home page names the other product only next to its dated, published source", () => {
+    // rrweb is the one other tool the home page names. Its numbers come from the
+    // benchmark module, and the strip that shows them links the benchmark document.
+    const strip = readFileSync(join(process.cwd(), "src/components/proof-strip.tsx"), "utf8");
+    expect(strip).toMatch(/from "@\/lib\/proof"/);
+    expect(strip).toContain("BENCHMARK.doc");
+    expect(strip).toContain("BENCHMARK.date");
+    expect(strip).not.toMatch(/\d+(\.\d+)?\s?(ms|KB|MB)\b/);
+  });
+});
+
+describe("the shipped home and reviewer copy cites evidence that exists", () => {
+  it("the proof strip's sources exist", () => {
+    for (const path of [
+      BENCHMARK.doc,
+      REFEREE_SOURCE.path,
+      ...REFEREE_SOURCE.tests,
+      PROOF_SOURCE.path,
+      PROOF_SOURCE.sample,
+    ]) {
+      expect(existsSync(join(REPO, path)), path).toBe(true);
+    }
+  });
+
+  it("every file the reviewer page cites exists", () => {
+    const cited = [
+      ...NEVER_CAPTURED.flatMap((n) => n.evidence),
+      ...DATA_FLOW.flatMap((d) => d.evidence),
+      ...AGENT_BOUNDARY.flatMap((a) => a.evidence),
+      ...COMPLIANCE_MAP.flatMap((c) => c.evidence),
+      ...PILOT_CHECKLIST.flatMap((g) => g.items.flatMap((i) => i.evidence)),
+    ].map((e) => e.path);
+    expect(cited.length).toBeGreaterThan(20);
+    for (const path of cited) expect(existsSync(join(REPO, path)), path).toBe(true);
+  });
+
+  it.each([
+    ["src/components/proof-strip.tsx", "@/lib/proof"],
+    ["src/components/how-steps.tsx", "@/lib/proof"],
+    ["src/components/agents-section.tsx", "@/lib/quickstart-commands"],
+    ["src/components/hero.tsx", "@/lib/quickstart-commands"],
+  ])("%s takes its facts from %s, not retyped copies", (rel, mod) => {
+    const text = readFileSync(join(process.cwd(), rel), "utf8");
+    expect(text).toContain(`from "${mod}"`);
   });
 });

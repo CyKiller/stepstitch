@@ -9,7 +9,7 @@ const columns = [
     links: [
       { href: "/#how", label: "How it works" },
       { href: "/who-its-for", label: "Who it's for" },
-      { href: "/#demo", label: "Live demo" },
+      { href: "/demo", label: "Red-to-green demo" },
       { href: "/agents", label: "Agents & MCP" },
       { href: "/financial-services-pilot", label: "Financial-services pilot" },
     ],
@@ -33,7 +33,7 @@ const columns = [
     title: "Trust",
     links: [
       { href: "/verify", label: "Verify it yourself" },
-      { href: "/security", label: "Security & compliance" },
+      { href: "/security", label: "Security reviewers" },
       { href: "/privacy-vs-replay", label: "Privacy vs. replay" },
       {
         href: `${GITHUB_URL}/blob/main/COMPLIANCE-EVIDENCE.md`,
@@ -84,7 +84,7 @@ export function Footer() {
 
           {columns.map((col) => (
             <div key={col.title}>
-              <p className="text-xs font-semibold uppercase tracking-wide text-muted">
+              <p className="text-sm font-medium text-fg">
                 {col.title}
               </p>
               <ul className="mt-3 space-y-2.5">

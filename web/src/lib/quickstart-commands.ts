@@ -8,6 +8,25 @@
 export const DEMO_START = "npx stepstitch start --demo";
 
 /**
+ * The guided demo's prerequisites, as one sentence. The quickstart page and the home page
+ * both render it, and the README's demo heading names the same three tools.
+ */
+export const DEMO_PREREQS = "Needs Node 20+, git and uv.";
+
+/** The first release whose `stepstitch start` has `--demo`. */
+export const DEMO_SINCE = "0.15.0";
+
+/** Said wherever the demo command appears, so nobody runs it against an older release. */
+export const DEMO_SINCE_NOTE = `The demo needs StepStitch ${DEMO_SINCE} or later.`;
+
+/**
+ * Start the host and register a coding agent against it in one process, with a token that
+ * can read evidence but cannot record a verdict. `codex` and `gemini` work in place of
+ * `claude` (see docs/connect-an-agent.md).
+ */
+export const AGENT_CONNECT = "npx stepstitch start --connect claude";
+
+/**
  * The last step of the guided demo: check the downloaded proof offline. Run where
  * fixproof.json was saved; the console's guide shows this command with the demo folder's
  * full path in place of the placeholder. `npx`, because a person who started the demo with

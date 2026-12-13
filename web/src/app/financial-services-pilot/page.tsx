@@ -205,7 +205,7 @@ export default function FinancialServicesPilotPage() {
 
         <Reveal>
           <div className="mt-10 flex flex-wrap items-center gap-3">
-            <Button href="/#contact" trailingIcon={null}>
+            <Button href="/security#contact" trailingIcon={null}>
               Book the pilot
             </Button>
             <Button href="/demo" variant="secondary" trailingIcon={null}>

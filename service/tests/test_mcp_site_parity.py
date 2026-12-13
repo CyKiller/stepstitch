@@ -1,6 +1,6 @@
 """The marketing site's MCP tool list must match the MCP server's.
 
-This test exists because the site got it wrong in two places at once: the comparison table
+This test exists because the site got it wrong in two places at once: a comparison table
 advertised "8 read-only tools" while the agents section said "twelve", and the real number
 was thirteen. Nobody noticed, because nothing connected the claim to the code.
 
@@ -43,14 +43,27 @@ def test_the_site_advertises_exactly_the_tools_the_server_exposes():
 
 @pytest.mark.skipif(not _SITE_LIST.exists(), reason="web/ not present in this checkout")
 def test_the_advertised_count_is_derived_not_typed():
-    """Both places that quote a number must compute it, or they will drift again."""
+    """Every place that quotes the number must compute it, or it will drift again."""
     source = _SITE_LIST.read_text()
     assert "MCP_TOOLS.length" in source, "the count must be derived from the list"
 
-    components = (_SITE_LIST.parents[1] / "components")
-    for name in ("comparison.tsx", "agentic.tsx"):
-        text = (components / name).read_text()
-        assert "MCP_TOOL_COUNT" in text, f"{name} must read the count, not hardcode it"
-        # The old wrong literals, in the exact shapes they appeared.
-        assert "8 read-only tools" not in text
-        assert "Twelve Copilot-safe tools" not in text
+    # The agents section quotes the count; it must read it from the list.
+    agentic = (_SITE_LIST.parents[1] / "components" / "agentic.tsx").read_text()
+    assert "MCP_TOOL_COUNT" in agentic, "agentic.tsx must read the count, not hardcode it"
+
+    # Nowhere else on the site may type a tool count by hand. Scanning every file, not a
+    # named list, means a component that is renamed or replaced is still covered.
+    typed = re.compile(
+        r"\b(\d+|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen)\s+"
+        r"(?:read-only\s+|copilot-safe\s+|mcp\s+|agent\s+)*tools\b",
+        re.IGNORECASE,
+    )
+    src = _SITE_LIST.parents[1]
+    hits = [
+        f"{path.relative_to(src)}: {m.group(0)!r}"
+        for path in sorted(src.rglob("*.ts*"))
+        for m in typed.finditer(path.read_text(encoding="utf-8"))
+    ]
+    assert not hits, (
+        "a tool count is typed by hand; read MCP_TOOL_COUNT instead:\n" + "\n".join(hits)
+    )

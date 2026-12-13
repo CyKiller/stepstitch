@@ -10,7 +10,7 @@ import { GITHUB_URL } from "@/lib/links";
 export const metadata: Metadata = {
   title: "Self-host StepStitch: open source, Apache-2.0",
   description:
-    "Run StepStitch inside your own boundary in minutes. Install the SDK, deploy the service with Docker or one Railway command, pick a privacy profile. No data leaves your infrastructure.",
+    "Run StepStitch inside your own boundary in minutes. Install the SDK, build and run the service with Docker, or deploy it on Railway, pick a privacy profile. No data leaves your infrastructure.",
 };
 
 const profiles = [
@@ -69,22 +69,23 @@ tracker.start(); // OFF until consent; honors GPC/DNT`}
                 2. Deploy the service
               </h3>
               <p className="text-[15px] text-muted">
-                One container with a Postgres database. Railway, Docker, or your
-                own Kubernetes.
+                One container with a Postgres database, built from the
+                repository&apos;s Dockerfile. Railway, Docker, or any host that runs a container.
               </p>
               <CodeBlock
-                code={`# Railway: deploys the Dockerfile + Postgres
+                code={`# Railway: railway.json deploys the Dockerfile; add a Postgres database there
 railway up`}
               />
               <CodeBlock
-                code={`# Or pull the published multi-arch image
-docker pull ghcr.io/cykiller/stepstitch-api:latest
+                code={`# Or build the image from the repository's Dockerfile
+# (no prebuilt image is published)
+docker build -t stepstitch-api .
 docker run -p 8000:8000 \\
   -e DATABASE_URL=... \\
   -e STEPSTITCH_ADMIN_TOKEN=... \\
   -e STEPSTITCH_INGEST_TOKEN=... \\
   -e STEPSTITCH_PROFILE=financial-services-enterprise \\
-  ghcr.io/cykiller/stepstitch-api:latest`}
+  stepstitch-api`}
               />
             </div>
           </Reveal>
@@ -137,8 +138,8 @@ python -m stepstitch_service.mcp_cli`}
             <Button href={`${GITHUB_URL}#readme`} external trailingIcon={null}>
               Read the full docs
             </Button>
-            <Button href="/#contact" variant="secondary" trailingIcon={null}>
-              Talk to us about a managed pilot
+            <Button href="/security#contact" variant="secondary" trailingIcon={null}>
+              Ask a question before you self-host
             </Button>
           </div>
         </Reveal>
