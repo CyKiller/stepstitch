@@ -8,13 +8,13 @@ The console that ships with a StepStitch host is one front end over a public HTT
 ## The path
 
 1. Read the [API reference](api-reference.md), the sections on credentials, Failures, Links, Events and Pagination.
-2. Run the example against a demo host: `npx stepstitch start --demo --no-browser`, then follow the example's README.
+2. Run the example against a demo host: `npx stepstitch start --demo --no-browser` (0.15.0 or later; StepStitch Local serves on port 8321), then follow the example's README.
 3. Copy the folder. Replace what it shows with what your team needs.
 4. Pick the smallest credential that works (next section) and put your page behind the same origin as the host (the section after that).
 
 ## Which credential for what
 
-A host has two bearer tokens, the ingest token and the admin token, and it can issue named agent tokens (they start with `ssa_`). Each agent token has one scope. The scope table is in `service/stepstitch_service/host/agents.py`, and the API reference states the result for every route.
+What each token is and where it comes from is in [Operate and secure a host](operate.md#tokens). This table is only about a console. The scope table is in `service/stepstitch_service/host/agents.py`, and the API reference states the result for every route.
 
 | You want to | Use | Why |
 | --- | --- | --- |
@@ -43,6 +43,8 @@ Nothing is pushed. You ask for events after a cursor and you get the next page, 
 `next` is null when a page is empty, so keep the cursor you already have. To start from the beginning, send no `after`. The first read of a long-lived host is therefore a catch-up: keep reading until a page comes back short or empty.
 
 An event reaches the feed about 5 seconds after its change is written. The host waits so that a change saved a moment late still lands after your cursor and is never skipped. Polling faster than that only finds nothing new.
+
+Port 8080 below is the optional same-origin proxy from the example's README, which serves the page and forwards `/api/*` to the host. StepStitch Local itself runs on 8321; a server-side tool can call `http://127.0.0.1:8321/api/stepstitch/v1` directly.
 
 ```js
 // Node 20+, or a browser page served from the same origin as the host.

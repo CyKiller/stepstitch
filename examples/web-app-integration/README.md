@@ -1,25 +1,27 @@
 # Web app reference integration
 
-How a host app mounts the StepStitch SDK. This is **product documentation** —
-the host wiring is intentionally tiny. It is delivered here (not committed into the host app)
-because the host build cannot resolve `@stepstitch/tracker` until the dependency below
-is added; committing an unresolved import would break the host app's Vercel build.
+How a host app mounts the StepStitch SDK. The host wiring is intentionally tiny. The files
+live here rather than in the host app because the host build cannot resolve
+`@stepstitch/tracker` until the dependency below is added; committing an unresolved import
+would break the host app's build. For a new app, `npx stepstitch init` writes the same wiring
+for you (see [Getting started](../../docs/getting-started.md#the-guided-path)).
 
-## Activation (2 steps, once the package is resolvable)
+## Activation (2 steps)
 
 ### 1. Add the dependencies
 
 **Frontend (host app `package.json`):**
 ```jsonc
 "dependencies": {
-  "@stepstitch/tracker": "github:<org>/stepstitch#semver:^0.1.0"
-  // or a published registry version once available
+  "@stepstitch/tracker": "^0.15.0"
 }
 ```
 
+Or run `npm install @stepstitch/tracker`. The SDK is published on npm.
+
 **Backend (host app `requirements-runtime.txt`):**
 ```
-stepstitch-service @ git+https://github.com/<org>/stepstitch.git#subdirectory=service
+stepstitch-service>=0.15,<0.16
 ```
 The backend glue (`backend/stepstitch_integration.py`) and optional mount in `main.py`
 are already on the host app `main`; once `stepstitch_service` installs, the router mounts and
@@ -49,6 +51,6 @@ in a guarded optional-mount that logs and continues when the package is absent.
 ## Verification once activated
 
 - `npm run type-check` and `npm run build` (route + bundle).
-- End-to-end: grant consent → click/error → "Report a bug" → confirm a structural,
-  structural trace row → open `/admin/stepstitch` as `admin_operator` → Copy Test Code →
+- End-to-end: grant consent → click/error → "Report a bug" → confirm a structural
+  trace row → open `/admin/stepstitch` as `admin_operator` → Copy Test Code →
   run the generated Playwright locally.

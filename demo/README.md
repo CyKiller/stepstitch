@@ -1,6 +1,6 @@
 # StepStitch red-to-green demo
 
-A self-contained proof of the full moat — **with no ServiceNow, Salesforce, GitHub,
+A self-contained run of the whole loop — **with no ServiceNow, Salesforce, GitHub,
 Copilot, or Railway credentials, and no database**. Everything in
 [`evidence-bundle.json`](./evidence-bundle.json) is produced by the *real* StepStitch
 service modules (the same scrubber, scorer, compiler, draft adapters, and verdict logic the
@@ -10,7 +10,7 @@ previews and nothing is ever sent.
 ## Run it
 
 ```bash
-npm run demo     # PYTHONPATH=service python3 scripts/demo_red_to_green.py
+npm run demo     # node scripts/run-demo.mjs: sets PYTHONPATH=service, works in PowerShell and bash
 ```
 
 This (re)generates `demo/evidence-bundle.json` and `web/src/lib/demo-bundle.json` (the copy
