@@ -4,6 +4,46 @@ All notable changes to StepStitch are recorded here. Versions are repo-wide tags
 SDK (`@stepstitch/tracker`) and the backend (`stepstitch_service`) are versioned in
 lockstep per `RELEASE.md`.
 
+## [0.15.0](https://github.com/CyKiller/stepstitch/compare/v0.14.0...v0.15.0) (2026-12-14)
+
+
+### Features
+
+* **api:** a status the reporter can be shown ([98c2d1e](https://github.com/CyKiller/stepstitch/commit/98c2d1e91fd7843739402cd5ea9f254f7d997eae))
+* **api:** an events feed to poll for what changed ([869530d](https://github.com/CyKiller/stepstitch/commit/869530dbbb22a18acfcafe85d89b4f451216e189))
+* **api:** app names and an app filter for failures ([9d2ad83](https://github.com/CyKiller/stepstitch/commit/9d2ad8396e59aab731fd0bbf5b29a93dd5a81b3e))
+* **api:** link a failure to its tickets and pull requests ([e09178b](https://github.com/CyKiller/stepstitch/commit/e09178b9d1a8ae8472c316b5d30d283769382307))
+* **api:** posture facts and a pageable audit log ([72e650a](https://github.com/CyKiller/stepstitch/commit/72e650a5ae445ade91dc9dabe00eba6b80b22419))
+* **console:** guided first run, Setup page and a Needs you overview ([a9a7206](https://github.com/CyKiller/stepstitch/commit/a9a7206706d08273805f879126dc4fbdd7ea31c5))
+* **console:** role front pages, starting with Engineering ([7f034ee](https://github.com/CyKiller/stepstitch/commit/7f034ee97a0ac032c249628a7556aa3a5207d8ce))
+* **console:** Support, Security and Leadership pages ([80a7a59](https://github.com/CyKiller/stepstitch/commit/80a7a59b8e53ab6d5ca35fa5ea16754f33066913))
+* **demo:** stepstitch start --demo runs a real red-to-green loop on your machine ([9e0cfcf](https://github.com/CyKiller/stepstitch/commit/9e0cfcf025fe7102d96f824551dab920d3bb03a0))
+* **metrics:** time to a proven fix, claimed versus proven, and counts by app ([b1585f5](https://github.com/CyKiller/stepstitch/commit/b1585f558df9daf8de73002464665b5220687632))
+* **sample:** the hosted sample leads with a fix proven end to end ([a3906f6](https://github.com/CyKiller/stepstitch/commit/a3906f6082b85f7a9bca7ea22a3dba86a4df191e))
+* **sample:** the hosted sample shows every role page ([c624aad](https://github.com/CyKiller/stepstitch/commit/c624aadeec29425c71a1dc2c99382922e8195227))
+
+
+### Bug Fixes
+
+* **api:** bounded last-used read, honest refusal count, and storage-suite cases for the new SQL ([882260a](https://github.com/CyKiller/stepstitch/commit/882260a130d4fc020c0f9a21a83109cf74899fe5))
+* **api:** the events feed never skips events that share a timestamp ([5f5d453](https://github.com/CyKiller/stepstitch/commit/5f5d453a2da51d26359211e8046029c88c8b7ace))
+* **api:** tighten the reporter status checks ([f2b2e0c](https://github.com/CyKiller/stepstitch/commit/f2b2e0c573c324f3c24341655979014da21ede1c))
+* **console:** a failure row reflows on its list's width, so it stays readable beside an open guide ([b28270f](https://github.com/CyKiller/stepstitch/commit/b28270f10739a4b3a423c4fd33eba9d87101b188))
+* **console:** a page that finishes loading late can no longer draw over the page you moved to ([a405be0](https://github.com/CyKiller/stepstitch/commit/a405be08010bfa340b953d5a739aa87a73530b28))
+* **console:** honest copy on the role pages, a clear message for a taken token name, and small fixes ([f1100a3](https://github.com/CyKiller/stepstitch/commit/f1100a31a178bd67b49ba99c08c2c64e2ada914f))
+* **console:** on a phone, a Support answer folds the guide so the answer is not covered ([0afb09c](https://github.com/CyKiller/stepstitch/commit/0afb09cc0226c93f78050d3506e6f3bd344f16f4))
+* **console:** Support reads every report and promises only what is true, plus filter, revoke and audit-download fixes ([e6b7bb0](https://github.com/CyKiller/stepstitch/commit/e6b7bb0399ff76d142084f1ac61da8c5e71b32b7))
+* **console:** the How it works steps all start with a capital ([f1aa14c](https://github.com/CyKiller/stepstitch/commit/f1aa14c76b0f89ed459c85df8bcb4c5fefdeea07))
+* **docs:** count the five new release-identity tests in the STATUS ledger ([954c0bd](https://github.com/CyKiller/stepstitch/commit/954c0bd8c6ff8c1256a93a9fac5acadd3ed4dfff))
+* **events:** agents can page the feed, and a proven fix is never reported as claimed ([89ab125](https://github.com/CyKiller/stepstitch/commit/89ab125917dce69bf4876cd5a16111828279acc7))
+* **examples:** read the whole feed, keep proven fixes fixed, and keep the proxy on this machine ([0f968a8](https://github.com/CyKiller/stepstitch/commit/0f968a8541d75511c1664e0bcea20f2823024401))
+* judge proven per failure everywhere, never skip a late event, remove links with their reports, and record each token's last use ([4f8c2e0](https://github.com/CyKiller/stepstitch/commit/4f8c2e00271e122c0991e6f3b1b11cb629336a8a))
+* **metrics:** first proofs survive retention; claimed counts cover the whole store ([bdc5ab3](https://github.com/CyKiller/stepstitch/commit/bdc5ab3fc62e6f2bcd63031790418b594af23c10))
+* **metrics:** measure over the data the host still holds, and say where it starts ([259a8a3](https://github.com/CyKiller/stepstitch/commit/259a8a35315135923882fec99180fb643cc29974))
+* **metrics:** window figures come from the whole store and say how far back the data goes ([956410c](https://github.com/CyKiller/stepstitch/commit/956410c364e5b0084431450ed0205b2ed6333578))
+* **referee:** a dead app or a timed-out run is never a reproduced bug ([22b2e82](https://github.com/CyKiller/stepstitch/commit/22b2e82b24483d069a6be9ad7c014e539bfbca3a))
+* **sample:** refuse every write, keep sample links on reserved test hosts, and never answer an unknown query with an empty result ([b67cd63](https://github.com/CyKiller/stepstitch/commit/b67cd63c93afbf25386cd4cdc3ee4318fefd7b2f))
+
 ## [0.14.0](https://github.com/CyKiller/stepstitch/compare/v0.13.0...v0.14.0) (2026-11-29)
 
 
