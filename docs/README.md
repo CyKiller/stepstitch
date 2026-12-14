@@ -42,8 +42,7 @@ One line per guide, grouped by what you are trying to do. New here? Start with
 - [Threat model](THREAT-MODEL.md): what the SDK, the engine, the agent surface and the host defend against.
 - [Compliance evidence](../COMPLIANCE-EVIDENCE.md): the capture and never-capture matrix, generated from the live scrub policy.
 - [Incident response](../INCIDENT-RESPONSE.md): the kill switch and the self-host incident boundary.
-- [Financial-services pilot](targets/financial-services-pilot.md) and [support pack](targets/financial-services-support.md): deploying for a regulated support environment.
-- [Financial release readiness](FINANCIAL-RELEASE-READINESS.md): the observed evidence behind the privacy claims, and the wording that was removed.
+- [Financial-services pilot](targets/financial-services-pilot.md): deploying for a regulated support environment.
 - [Security policy](../SECURITY.md): how to report a vulnerability.
 
 ## Contributing and releasing
