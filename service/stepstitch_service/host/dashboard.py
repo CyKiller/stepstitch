@@ -698,7 +698,16 @@ DASHBOARD_HTML = r"""<!doctype html>
     border-radius:99px; padding:0 7px; line-height:18px; font-variant-numeric:tabular-nums; }
   .ny-gh p { grid-column:1 / -1; margin:3px 0 0 17px; color:var(--muted); font-size:12.5px;
     line-height:1.5; }
-  .ny-rows { list-style:none; margin:0; padding:0; }
+  .ny-rows { list-style:none; margin:0; padding:0; container-type:inline-size; }
+  /* The row's columns need about 680px. Beside the sidebar and an open guide the list can
+     be far narrower than the window, so the row reflows on the list's own width. */
+  @container (max-width: 680px) {
+    .ny-row { grid-template-columns:minmax(0,1fr) auto; gap:8px 12px; padding:13px 14px; }
+    .ny-row > button { justify-self:end; }
+    .ny-main, .ny-fix { grid-column:1 / -1; }
+    .ny-title { white-space:normal; }
+    .ny-wait { text-align:left; }
+  }
   /* A fixed button column keeps people and age aligned from one group to the next. */
   .ny-row { display:grid; grid-template-columns:minmax(0,1fr) 200px 84px 152px; align-items:center;
     gap:16px; padding:12px 18px; border-top:1px solid var(--line);
