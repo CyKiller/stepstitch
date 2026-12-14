@@ -24,16 +24,15 @@ has zero runtime dependencies, and everything here is Apache-2.0 and self-hosted
 
 There are three ways in. Start with the demo; it needs nothing from your own app.
 
-### Try it: the 60-second demo
+### Watch it fix a bug, start to finish (Node 20+, Git and uv)
 
-Requires StepStitch **0.15.0 or later**, Node 20+, git and
-[uv](https://docs.astral.sh/uv/).
+Needs StepStitch **0.15.0 or later**.
 
 ```bash
 npx stepstitch start --demo
 ```
 
-`npx stepstitch` runs the engine through uv. If uv is not installed, the launcher stops and
+`npx stepstitch` runs the engine through [uv](https://docs.astral.sh/uv/). If uv is not installed, the launcher stops and
 prints the command that installs it. Add `--install-uv` to let the launcher install uv for
 you (it downloads uv from astral.sh).
 
