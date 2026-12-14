@@ -1987,3 +1987,12 @@ def test_folding_for_an_answer_never_changes_the_saved_guide_choice():
 def test_row_meta_text_stays_readable_on_a_hovered_row():
     css = _between(".ny-meta {", "}")
     assert "color:var(--muted)" in css
+
+
+def test_a_failure_row_reflows_on_the_list_width_not_the_window():
+    # Beside the sidebar and an open guide, a 1000px window leaves the list about 360px; the
+    # row must stack there instead of squeezing its title to a word per line.
+    assert "container-type:inline-size" in _between(".ny-rows {", "}")
+    narrow = _between("@container (max-width: 680px) {", "\n  }\n")
+    assert ".ny-row { grid-template-columns:minmax(0,1fr) auto;" in narrow
+    assert ".ny-main, .ny-fix { grid-column:1 / -1; }" in narrow
