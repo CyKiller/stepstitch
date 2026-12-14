@@ -21,7 +21,7 @@ from typing import Any, Callable, Dict, Optional
 from ..node_tools import MIN_NODE_MAJOR, npm_argv, npx_argv
 
 # Equal to the root package.json's @playwright/test (a test fails if the two drift).
-PLAYWRIGHT_VERSION = "1.65.1"
+PLAYWRIGHT_VERSION = "1.65.2"
 DOWNLOAD_SIZE = "about 150 MB"
 
 _NPM_TIMEOUT = 600
