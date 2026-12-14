@@ -39,7 +39,7 @@ jobs:
           # it is the peeled tag commit, so the CI evidence describes the exact source
           # being published. Guarded by test_release_workflow_identity.py.
           ref: ${{ inputs.source_sha || github.sha }}
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           # vitest 5 requires Node ^22.12. The published SDK still targets node >=18.18 (its
           # engines claim); this only moves the dev/test run. The Node 20 jobs below and the
@@ -71,7 +71,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ inputs.source_sha || github.sha }}
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           # vitest 5 requires Node ^22.12 (see the sdk job).
           node-version: "22"
@@ -95,7 +95,7 @@ jobs:
           # it is the peeled tag commit, so the CI evidence describes the exact source
           # being published. Guarded by test_release_workflow_identity.py.
           ref: ${{ inputs.source_sha || github.sha }}
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           # vitest 5 requires Node ^22.12.
           node-version: "22"
@@ -177,7 +177,7 @@ jobs:
           # it is the peeled tag commit, so the CI evidence describes the exact source
           # being published. Guarded by test_release_workflow_identity.py.
           ref: ${{ inputs.source_sha || github.sha }}
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "20"
           cache: "npm"
@@ -277,7 +277,7 @@ jobs:
           # it is the peeled tag commit, so the CI evidence describes the exact source
           # being published. Guarded by test_release_workflow_identity.py.
           ref: ${{ inputs.source_sha || github.sha }}
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           # Node 20: this job runs no vitest, so it stays on the SDK's oldest still-tested line.
           node-version: "20"
@@ -336,7 +336,7 @@ jobs:
           # it is the peeled tag commit, so the CI evidence describes the exact source
           # being published. Guarded by test_release_workflow_identity.py.
           ref: ${{ inputs.source_sha || github.sha }}
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "20"
           cache: "npm"
@@ -384,7 +384,7 @@ jobs:
           # it is the peeled tag commit, so the CI evidence describes the exact source
           # being published. Guarded by test_release_workflow_identity.py.
           ref: ${{ inputs.source_sha || github.sha }}
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "20"
           cache: "npm"
@@ -419,7 +419,7 @@ jobs:
           # it is the peeled tag commit, so the CI evidence describes the exact source
           # being published. Guarded by test_release_workflow_identity.py.
           ref: ${{ inputs.source_sha || github.sha }}
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "20"
           cache: "npm"
