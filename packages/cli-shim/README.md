@@ -10,8 +10,7 @@ npx stepstitch start --demo
 
 That opens the StepStitch console on a demo store and a small demo bank app with one planted
 bug, then guides you through the whole loop: the test fails 5 of 5, a fix lands, the test
-passes 5 of 5 and a hidden check, and you download a signed proof and check it offline. The
-guided demo needs version 0.15.0 or later.
+passes 5 of 5 and a hidden check, and you download a signed proof and check it offline.
 
 ## What it installs
 
@@ -43,14 +42,16 @@ Everything after `npx stepstitch` is passed to the engine's `stepstitch` command
 | `start` | Run StepStitch Local: console, API and a SQLite store on 127.0.0.1:8321. Prints the dashboard address and the ingest token. |
 | `start --demo` | The same, on a separate demo store in `.stepstitch/demo/`, plus the demo app on port 8322. |
 | `init` | Wire your app: detect the framework, write a same-origin ingest proxy and a tracker wrapper, send one sample report. `--uninstall` removes what it wrote. |
-| `connect <agent>` | Register a coding agent (`claude`, `codex`, `gemini`) with a least-privilege token. |
+| `connect <agent>` | Register a coding agent (`claude`, `codex`, `gemini`) with a least-privilege token. The easy way is `start --connect <agent>`; on its own it needs `STEPSTITCH_ADMIN_TOKEN`. |
 | `mcp` | Serve the StepStitch MCP tools over stdio. |
 | `doctor` | Check that an install is wired correctly. Never prints a secret. |
 | `reproduce <trace id>` | Run a report's reproduction locally and say what happened. |
 | `proof verify fixproof.json --policy <policy>` | Check a signed fix proof offline. |
 | `policy verify <fixtures>` | Show how the scrub policy treats your test payloads. |
 
-Run `npx stepstitch <command> --help` for every option.
+`init`, `connect`, `doctor` and `reproduce` talk to a host at `http://localhost:8000` (a
+self-hosted server) unless you pass `--host` or set `STEPSTITCH_HOST`. For StepStitch Local,
+use `--host http://127.0.0.1:8321`. Run `npx stepstitch <command> --help` for every option.
 
 ## Flags
 

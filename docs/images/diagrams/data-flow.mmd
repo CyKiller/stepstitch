@@ -1,0 +1,10 @@
+flowchart LR
+  sdk["Browser SDK<br/>routes, selectors,<br/>status codes, error types"]
+  proxy["Your server route<br/>holds the ingest token"]
+  scrub["Host scrubber<br/>redacts known patterns,<br/>drops forbidden keys"]
+  store[("Storage")]
+  never["Never captured:<br/>screens, typed values, page text,<br/>raw URLs, cookies,<br/>request bodies, headers"]
+  sdk -- "same-origin POST" --> proxy
+  proxy -- "Bearer ingest token" --> scrub
+  scrub --> store
+  never -. "not recorded by the SDK,<br/>dropped by the host if sent" .- sdk

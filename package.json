@@ -1,11 +1,11 @@
 {
   "name": "@stepstitch/tracker",
   "version": "0.15.0",
-  "description": "StepStitch — issue-to-repro infrastructure (not session replay): turns a user-reported problem into scrubbed diagnostics, a replayability score, and a copyable Playwright reproduction, without capturing screens, input values, or page text. Zero runtime dependencies.",
+  "description": "Browser SDK for StepStitch. Records the structure of a user-reported bug (routes, selectors, status codes, error types), never screens, typed values or page text, so StepStitch can turn it into a runnable Playwright test. Zero runtime dependencies.",
   "license": "Apache-2.0",
   "keywords": [
     "playwright",
-    "session-replay",
+    "bug-report",
     "bug-reproduction",
     "regression-testing",
     "reproducibility",

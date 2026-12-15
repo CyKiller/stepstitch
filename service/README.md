@@ -14,7 +14,7 @@ server. It needs Python 3.10 or later.
 
 ```bash
 pip install 'stepstitch-service[local]'   # the CLI and StepStitch Local
-pip install 'stepstitch-service[mcp]'     # add the MCP server
+pip install 'stepstitch-service[local,mcp]'  # the same, plus the MCP server
 ```
 
 The base package (`pip install stepstitch-service`) is the library alone: FastAPI, Pydantic
@@ -38,7 +38,7 @@ prints them with the dashboard address. Flags: `--port`, `--db`, `--no-browser`,
 stepstitch start --demo
 ```
 
-Version 0.15.0 or later. Opens the console on a separate demo store in `.stepstitch/demo/`,
+Opens the console on a separate demo store in `.stepstitch/demo/`,
 with a small demo bank app on port 8322 that has one planted bug. A guide walks the loop:
 the test fails 5 of 5, a fix lands, the test passes 5 of 5 and a hidden check, and you
 download a signed `fixproof.json` and check it offline:
@@ -92,6 +92,11 @@ lists the thirteen tools, including `list_recent_traces`.
 `stepstitch reproduce <trace id>` runs a reproduction locally, and `stepstitch policy verify`
 checks a scrub policy against your own test payloads. `stepstitch <command> --help` lists
 every option.
+
+These commands talk to a host at `http://localhost:8000` (a self-hosted server) unless you
+pass `--host` or set `STEPSTITCH_HOST`. For StepStitch Local, use
+`--host http://127.0.0.1:8321`. `stepstitch connect` on its own also needs
+`STEPSTITCH_ADMIN_TOKEN`; `stepstitch start --connect <agent>` does it in one step.
 
 ## Links
 
