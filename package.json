@@ -78,8 +78,8 @@
     "test:repro-corpus": "node scripts/prove-repro-corpus.mjs"
   },
   "devDependencies": {
-    "@playwright/test": "1.65.2",
-    "@types/node": "22.20.7",
+    "@playwright/test": "1.66.0",
+    "@types/node": "22.20.8",
     "jsdom": "^24.1.0",
     "typescript": "^5.4.0",
     "vitest": "^5.1.2"
