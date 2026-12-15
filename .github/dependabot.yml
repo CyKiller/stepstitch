@@ -78,6 +78,14 @@ updates:
         update-types:
           - "minor"
           - "patch"
+    ignore:
+      # The documented floor is Python 3.10. FastAPI 0.163+ and uvicorn 0.56+ need 3.11,
+      # and a raised floor makes the documented install fail on 3.10 (the clean-install
+      # workflow's manual path catches it). Lift these when the Python floor moves.
+      - dependency-name: "fastapi"
+        versions: [">=0.163"]
+      - dependency-name: "uvicorn"
+        versions: [">=0.56"]
 
   - package-ecosystem: "github-actions"
     directory: "/"
@@ -104,3 +112,11 @@ updates:
         update-types:
           - "minor"
           - "patch"
+    ignore:
+      # The documented floor is Python 3.10. FastAPI 0.163+ and uvicorn 0.56+ need 3.11,
+      # and a raised floor makes the documented install fail on 3.10 (the clean-install
+      # workflow's manual path catches it). Lift these when the Python floor moves.
+      - dependency-name: "fastapi"
+        versions: [">=0.163"]
+      - dependency-name: "uvicorn"
+        versions: [">=0.56"]
