@@ -2,7 +2,7 @@
 # installed from ./service in the Dockerfile (pip install ./service).
 fastapi>=0.104
 uvicorn[standard]>=0.30
-asyncpg>=0.29
+asyncpg>=0.32.0
 # Operator SSO: RS256 JWT verification against the OIDC issuer's JWKS.
 PyJWT[crypto]>=2.15.1
 # Schema migrations. Alembic runs over a sync SQLAlchemy/psycopg2 engine at
