@@ -72,7 +72,7 @@ local = ["uvicorn>=0.30"]
 # Architecture/layering boundary enforcement. The boundary is also
 # proven dependency-free by tests/test_open_core_boundary.py; this is for CI `lint-imports`.
 # ruff/mypy are pinned-floor here so CI installs blocking-gate versions (no ad-hoc installs).
-lint = ["import-linter>=2.0", "ruff>=0.6", "mypy>=1.8"]
+lint = ["import-linter>=2.17", "ruff>=0.6", "mypy>=1.8"]
 
 [tool.setuptools]
 # All Apache-2.0. The concrete adapters (integrations.bundle + servicenow/salesforce/genesys)
