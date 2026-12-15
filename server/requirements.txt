@@ -1,7 +1,7 @@
 # StepStitch ingest host (deploy target). The stepstitch-service package itself is
 # installed from ./service in the Dockerfile (pip install ./service).
 fastapi>=0.168.0
-uvicorn[standard]>=0.30
+uvicorn[standard]>=0.56.0
 asyncpg>=0.29
 # Operator SSO: RS256 JWT verification against the OIDC issuer's JWKS.
 PyJWT[crypto]>=2.15.1
