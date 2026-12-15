@@ -6,6 +6,8 @@ lockstep per `RELEASE.md`.
 
 ## [0.15.0](https://github.com/CyKiller/stepstitch/compare/v0.14.0...v0.15.0) (2026-12-14)
 
+0.13.0 and 0.14.0 were tagged but never published to npm or PyPI; upgrading from 0.12.x picks up the changes listed under all three.
+
 
 ### Features
 

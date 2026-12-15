@@ -23,12 +23,9 @@ verifies its own row — `test_status_ledger.py` (Service), `test_status_ledger_
 (Host), `tests/status-ledger.test.ts` (SDK) and `web/tests/status-ledger.test.ts` (Web) —
 so CI fails if this table drifts or cites a test that does not exist. The check is split
 per suite deliberately — the Service job does not install the host's dependencies, so
-counting `server/tests` from there under-reports without erroring. The old version of this
-doc sat a month stale claiming "183 service + 31 host" and naming a proof that was not in
-the repository. The Web row then repeated the mistake at a different level: only Service
-and Host were guarded, so the row read 101 against an actual 148 and nothing failed. The
-SDK guard now also asserts that *every* row in this table names a guard that exists, and
-that no guard outlives its row, so coverage cannot silently shrink again.
+counting `server/tests` from there under-reports without erroring. The SDK guard also
+asserts that *every* row in this table names a guard that exists, and that no guard
+outlives its row, so coverage cannot silently shrink.
 
 Also blocking: `ruff`, `mypy`, `tsc --noEmit`, `eslint`, CodeQL, the executable-repro proof
 (`scripts/prove-repro-executes.mjs`), the compliance-evidence drift guard, the import-linter
@@ -72,8 +69,8 @@ repros-scoped token → verify.mjs with a verify-scoped token → freeze/verify-
 | Runnable example proving the privacy claims + red→green | `examples/tiny-transfer/` | CI job `tiny-transfer` (13 Playwright tests over the captured payload) |
 | **The whole financial chain with no mocks** — real browser → real SDK → same-origin proxy → strict scrubber → the **stored SQLite row** (not the outbound payload) → real MCP stdio with a `repros` token → `verify.mjs` with a `verify` token → freeze/verify-fix, ending in `confirmed_fixed` + `evidence_grade='measured'` read raw from the row; a hostile semantic POST measured at 422 with nothing stored | `scripts/live_financial_loop.py`, `examples/tiny-transfer/live-report.mjs` | CI job `tiny-transfer-live` |
 | **Proof-carrying fixes (FixProof v2)** — an in-toto statement binding fixed/base commit, failure fingerprint, frozen-test + execution-envelope digests, measured pre/post results, privacy-policy digest and verifier identity; `stepstitch proof export` / `proof verify` (offline, 0/1/2); every statement leaf mutation-tested from an enumerated surface; a no-secrets PR-head-bound merge-gate template; the live loop exports the real proof, verifies it offline against the repo HEAD and proves a tampered copy refused — in the same run | `fixproof.py`, `cli.py`, `router.py`, `github_bridge/workflow.py` | `test_fixproof.py`, `test_proof_cli.py`, `test_fixproof_endpoint.py`, `test_demo_bundle.py`, CI job `tiny-transfer-live` (steps 10–12) |
-| **FixProof trust chain (cryptographic)** — `require_signature` verifies a real Ed25519 signature (the `cryptography` library; RFC 8032 vectors pinned) against `trusted_keys` the policy names — presence is never authenticity, and trust anchors are validated prime-order (a small-order key, against which one forged signature verifies every message, is an unusable policy); `require_bindings` refuses proofs missing any load-bearing binding; `allowed_verifier_identities` allowlists who may verify; `stepstitch proof keygen` creates the anchor; the unconfigured template refuses to run (exit 2); the six trust-audit attacks are each a permanent refusal test; the live loop signs with an ephemeral run key and proves tampered AND differently-signed copies refused | `_ed25519.py`, `fixproof.py`, `host/signing.py`, `cli.py` | `test_ed25519.py`, `test_fixproof_adversarial.py`, `test_proof_cli.py`, `test_fixproof_endpoint.py`, CI job `tiny-transfer-live` (steps 10–13) |
-| **FixProof merge protocol (proof-only commit)** — the executable customer flow the second audit demanded: commit A is the tested code the signed proof names, commit B (the PR head) adds only `fixproof.json`; `stepstitch proof gate` enforces one parent + only-proof diff + subject == HEAD^ with read-only git queries; the gate workflow runs from the protected base via `pull_request_target` (a PR can weaken neither the gate nor the policy; the head is fetched as data, never executed) and pins actions + verifier version; the repro workflow reports resolved `base_commit`/`fixed_commit` from its own checkouts; proven in real temporary git repositories — happy path, code-after-proof, stowaway file, self-referential proof, merge head, forged and small-order keys | `cli.py` (`proof gate`), `github_bridge/workflow.py` | `test_proof_gate.py`, `test_github_content.py`, `test_fixproof_adversarial.py` |
+| **FixProof trust chain (cryptographic)** — `require_signature` verifies a real Ed25519 signature (the `cryptography` library; RFC 8032 vectors pinned) against `trusted_keys` the policy names — presence is never authenticity, and trust anchors are validated prime-order (a small-order key, against which one forged signature verifies every message, is an unusable policy); `require_bindings` refuses proofs missing any load-bearing binding; `allowed_verifier_identities` allowlists who may verify; `stepstitch proof keygen` creates the anchor; the unconfigured template refuses to run (exit 2); six known attacks on the trust chain are each a permanent refusal test; the live loop signs with an ephemeral run key and proves tampered AND differently-signed copies refused | `_ed25519.py`, `fixproof.py`, `host/signing.py`, `cli.py` | `test_ed25519.py`, `test_fixproof_adversarial.py`, `test_proof_cli.py`, `test_fixproof_endpoint.py`, CI job `tiny-transfer-live` (steps 10–13) |
+| **FixProof merge protocol (proof-only commit)** — how a proven fix is merged: commit A is the tested code the signed proof names, commit B (the PR head) adds only `fixproof.json`; `stepstitch proof gate` enforces one parent + only-proof diff + subject == HEAD^ with read-only git queries; the gate workflow runs from the protected base via `pull_request_target` (a PR can weaken neither the gate nor the policy; the head is fetched as data, never executed) and pins actions + verifier version; the repro workflow reports resolved `base_commit`/`fixed_commit` from its own checkouts; proven in real temporary git repositories — happy path, code-after-proof, stowaway file, self-referential proof, merge head, forged and small-order keys | `cli.py` (`proof gate`), `github_bridge/workflow.py` | `test_proof_gate.py`, `test_github_content.py`, `test_fixproof_adversarial.py` |
 | Public demo console — real UI, synthetic data, no credentials, read-only | `stepstitch_service/host/demo.py`, `scripts/build_demo_dataset.py` | `test_demo_app.py`, CI job `demo-console` (16 browser tests) |
 | Deep-linkable failures (`#/shape/…`) | `stepstitch_service/host/dashboard.py` | `test_host.py`, `dashboard-demo.spec.ts` |
 | Guided demo — `stepstitch start --demo` uses a separate store (`.stepstitch/demo/`, git-ignored), serves a bundled demo bank app with a planted bug (its own git repo, own loopback port), and walks run 5 times, apply the fix, verify, then download the signed proof and check it offline | `host/demo_mode.py`, `host/demo_runner.py`, `host/demo_actions.py`, `host/demo_bank/`, `host/guide.py` | `test_demo_bank.py`, `test_demo_mode.py`, `test_demo_runner.py`, `test_guide_state.py`, `demo-guide.spec.ts` |
@@ -84,7 +81,7 @@ repros-scoped token → verify.mjs with a verify-scoped token → freeze/verify-
 | Headless console example — one page and one script over the public API, read-only, no build step | `examples/headless-console/` | `test_headless_example.py` |
 | Execution state — `draft` / `ready` / `reproduced` / `confirmed_fixed`, so a compiled draft that cannot run is never mistaken for one that was measured; the console names every missing prerequisite (base URL, route params, form values, auth fixture, browser, strict allowlists) instead of one boolean, and shows whether red and green **actually ran**, the evidence grade, the profile, `schema_status`, `customer_data_status`, and the replayability reasons | `execution.py`, `host.py` `/admin/session/{id}/execution` + `/admin/status`, `dashboard.py` | `test_execution_state.py` (every combination), `test_execution_endpoint.py` |
 | Site's advertised MCP tool list matches the server | `web/src/lib/mcp-tools.ts` | `test_mcp_site_parity.py` |
-| Claim registry — every material marketing statement mapped to the file and test that proves it; the buyer copy may not assert an absolute the scrubber cannot demonstrate (`no NPI`, `never captures PII`, `guarantees`), and competitor rows carry a source and a date | `web/src/lib/claims.ts`, `comparison.tsx` | `claims-registry.test.ts`, `copy-claims.test.ts` (negation-aware + absolute scanners, both self-tested) |
+| Claim registry — every material marketing statement mapped to the file and test that proves it; the site copy may not assert an absolute the scrubber cannot demonstrate (`no NPI`, `never captures PII`, `guarantees`), and competitor rows carry a source and a date | `web/src/lib/claims.ts`, `comparison.tsx` | `claims-registry.test.ts`, `copy-claims.test.ts` (negation-aware + absolute scanners, both self-tested) |
 | Public red-to-green demo is **measured**: the committed evidence bundle records a real Chromium run (broken fixture → red, fixed → green) and CI re-measures it on every commit | `scripts/demo_red_to_green.py --measure` | CI job `demo-console` (bundle drift), `copy-claims.test.ts` |
 | Local reproduction runner (frozen script, env allowlist, timeout, cancel, address allowlist) | `stepstitch_service/runner.py` | `test_runner.py`, `scripts/prove-runner-executes.mjs` (real Chromium, red-to-green) |
 | Agent loop: freeze the test, measure red, judge the fix (fixed / still failing / different failure / unable to verify) | `stepstitch_service/fixcheck.py`, `host/host.py` freeze + verify-fix | `test_fixcheck.py`, `test_agent_loop.py`, `scripts/demo_agent_loop.py` (CI gate) |
@@ -147,7 +144,7 @@ repros-scoped token → verify.mjs with a verify-scoped token → freeze/verify-
 
 | Capability | Code | Proof |
 |---|---|---|
-| Open-core split (adapters injected, never imported by core) | `router.py` + `integrations/bundle.py` | `test_open_core_boundary.py` + import-linter contract |
+| Core/adapter layering (adapters injected, never imported by core) | `router.py` + `integrations/bundle.py` | `test_open_core_boundary.py` + import-linter contract |
 | Compliance pack — regulatory crosswalk + model-risk principles (informational), profile-aware | `compliance.py` | `test_compliance.py` (crosswalk + drift guard) |
 | Reproduction Success corpus — 11 categories; ready-rate, refusal-naming, byte-determinism, intended-red gates | `repro_eval.py` + `examples/repro/` | `test_repro_corpus.py` + `prove-repro-corpus.mjs` (e2e-proof) |
 | `stepstitch init` — guided wiring: scaffold, repro config, sample report, idempotent uninstall | `scaffold.py` + `cli.py run_init` | `test_init.py` + clean-install `first-run` (3 OSes) |
@@ -162,7 +159,7 @@ connectors or through StepStitch's flat, connector-ready **drafts** — the agen
 the governed, human-approved create or handoff.
 
 The **default** builds no outbound send layer. An *optional* governed direct-write
-(`delivery/`) exists for customers not on Power Platform: off by default,
+(`delivery/`) exists for deployments not on Power Platform: off by default,
 human-approval-gated, audited, and deliberately excluded from the agent/MCP surface, so
 the draft-only default and the scrub boundary are unchanged.
 
@@ -173,7 +170,7 @@ track it.
 
 | Item | Why it's not "done" | Exact unblocker | Owner |
 |---|---|---|---|
-| **Stand up the Copilot agent** | The blueprint + connector field map are shipped; building the agent is a Power Platform configuration task in the customer tenant. | Follow `copilot/SETUP.md`: import the connector, attach native adapters, apply DLP + approval. | **You** (tenant config) |
+| **Stand up the Copilot agent** | The blueprint + connector field map are shipped; building the agent is a Power Platform configuration task in the operator's Microsoft tenant. | Follow `copilot/SETUP.md`: import the connector, attach native adapters, apply DLP + approval. | **Operator** |
 | **Additional SDK framework packages** (react/vue/angular) | Deliberately deferred — premature breadth with no consumer. | A real consumer asks for one. | **Pull-driven** |
 | ~~**OSS split** (public core vs. private adapters)~~ | **Decided:** fully Apache-2.0, adapters included. The import boundary is kept as a *layering* rule, not a licensing one. | Done — see `COMMERCIAL.md`. | **Decided** |
 
@@ -190,9 +187,7 @@ track it.
   tier, out-of-scope requests are 403 by scope, unregistered/revoked tokens stay 401, and
   operators manage `/admin/agents` under OIDC too — proven by `test_oidc_agent_access.py`.
 
-## Definition of 100%
+## Completion
 
-Literal 100% of the original maximalist plan = the gated items above. Neither can be
-*truthfully* marked complete by engineering alone — each needs a credential or a
-decision. Until then the product is feature-complete and production-proven for the
-standalone evidence-layer use case, which is the responsible "done."
+Engineering items in this ledger are complete; the gated rows above need an operator's
+environment or a real consumer.

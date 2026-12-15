@@ -20,8 +20,8 @@ boundary.
 - **Day-to-day changes** (bug fixes, docs, tests, new connectors that respect the layering
   rule): decided by maintainer review on the pull request.
 - **Significant or architectural changes** (anything touching the scrubber, the privacy
-  boundary, the agent/MCP surface, licensing, or public APIs): proposed as an issue or an
-  ADR under `docs/adr/` and decided by the maintainer after discussion.
+  boundary, the agent/MCP surface, licensing, or public APIs): proposed as a GitHub issue
+  labelled `proposal` and decided by the maintainer after discussion there.
 - **Non-negotiable invariant:** no change may weaken the scrub boundary or expose a
   destructive/direct-write capability on the autonomous agent surface. This overrides
   convenience, feature requests, and contributor preference.
@@ -48,5 +48,5 @@ Vulnerabilities are handled privately per [SECURITY.md](SECURITY.md).
 
 ## License & contributions
 
-The project is [Apache-2.0](LICENSE). Contributions are accepted under the same license. A
-future commercially-licensed edition may be introduced additively; see [COMMERCIAL.md](COMMERCIAL.md).
+Everything in this repository is [Apache-2.0](LICENSE), and contributions are accepted
+under the same license. See [COMMERCIAL.md](COMMERCIAL.md) for how the licensing is laid out.
