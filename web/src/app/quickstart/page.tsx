@@ -5,7 +5,7 @@ import { Section, SectionHeader } from "@/components/section";
 import { Reveal } from "@/components/reveal";
 import { Button } from "@/components/button";
 import { CodeBlock } from "@/components/code-block";
-import { NPM_URL } from "@/lib/links";
+import { GITHUB_URL, NPM_URL } from "@/lib/links";
 import {
   DEMO_PROOF_VERIFY,
   DEMO_START,
@@ -28,7 +28,13 @@ export const metadata: Metadata = {
 // Each journey states its real prerequisites up front, and its commands are imported from
 // one shared module so the README, this page, and the clean-install CI gate can never
 // document three different sequences.
-type Step = { title: string; body: string; code?: string; caption?: string };
+type Step = {
+  title: string;
+  body: string;
+  code?: string;
+  caption?: string;
+  guide?: { href: string; label: string };
+};
 type Journey = { name: string; prereqs: string; intro: string; steps: Step[] };
 
 const journeys: Journey[] = [
@@ -117,8 +123,11 @@ const journeys: Journey[] = [
       },
       {
         title: "Close the loop from CI",
-        body: "Your CI runs the reproduction on the buggy commit and again on the fix, then posts both measured outcomes. confirmed_fixed means StepStitch actually observed the test fail and then pass: if either run does not complete, nothing is recorded. Issue CI a verify-scoped token from the console's Agents tab; it never needs your admin token.",
-        code: "# the shipped workflow does this for you: .github/workflows/stepstitch-repro.yml\n# red  -> checkout the pre-fix ref, run the repro, expect FAIL\n# green -> checkout the fix,       run the repro, expect PASS\ncurl -X POST -H \"Authorization: Bearer $STEPSTITCH_VERIFY_TOKEN\" \\\n  -H 'Content-Type: application/json' \\\n  -d '{\"pre_passed\": false, \"post_passed\": true, \"fix_ref\": \"PR #482\"}' \\\n  http://localhost:8000/api/stepstitch/v1/session/<trace_id>/verify   # -> confirmed_fixed",
+        body: "Install the generated repro workflow in the repository under test. Set STEPSTITCH_BASE_URL and a STEPSTITCH_VERIFY_TOKEN with the verify scope. Dispatch the workflow with the trace ID and the buggy and fixed refs. It runs the same hash-pinned spec on both refs and sends the measured outcomes along with the evidence StepStitch checks before recording confirmed_fixed.",
+        guide: {
+          href: `${GITHUB_URL}/blob/main/docs/integrations/github.md#ci-repro-workflow`,
+          label: "Install the CI repro workflow",
+        },
       },
     ],
   },
@@ -187,6 +196,14 @@ export default function QuickstartPage() {
                         <p className="mt-3 text-[14.5px] leading-relaxed text-muted">
                           {s.body}
                         </p>
+                        {s.guide ? (
+                          <a
+                            className="mt-3 inline-block text-sm text-accent underline underline-offset-2"
+                            href={s.guide.href}
+                          >
+                            {s.guide.label}
+                          </a>
+                        ) : null}
                         {s.code ? (
                           <div className="mt-4">
                             <CodeBlock code={s.code} caption={s.caption} />
