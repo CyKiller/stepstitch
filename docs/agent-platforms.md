@@ -34,7 +34,7 @@ not re-run. What every MCP client shares *was* re-checked on the current build: 
 server serves all 13 tools, `get_agent_packet` returns a packet naming the offending file,
 and a `repros` token reads it (200) while being refused `verify-fix` and `freeze` (401).
 
-**Re-verified again after the review-remediation branch landed** (2026-07-31, ten fixes
+**Re-verified again after the envelope-enforcement fixes** (2026-07-31, ten fixes
 including envelope enforcement and the missing-browser classifier), because those changes
 alter both what the packet says and what a verdict means. Fresh host, fresh store, fresh
 frozen reproduction — the freeze now records its execution envelope, and every verdict

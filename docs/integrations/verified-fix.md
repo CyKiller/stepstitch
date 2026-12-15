@@ -95,19 +95,27 @@ come from.
 ## The CI credential
 
 CI authenticates with a **`verify`-scoped agent token**, issued from the console's Agents tab
-— not the admin token. That scope permits exactly two calls:
+— not the admin token. That scope permits only these calls (the rule table is in
+`host/agents.py`):
 
 - `GET  /session/{id}/playwright` — fetch the reproduction to run
 - `POST /session/{id}/verify` — post the measured outcome
+- `GET  /session/{id}/fixproof` and `/fixproof/download` — read the FixProof statement it
+  just earned
+- `POST /session/{id}/links` and `PUT /links/{link_id}` — add or change the links from a
+  failure to its tickets and pull requests, only on traces this token itself verified
 
-Everything else (summaries, drafts, corpus, delivery, admin) is refused with 403. No read
-tier can write a verdict, and `verify` cannot read evidence. Set it as the
-`STEPSTITCH_VERIFY_TOKEN` repository secret.
+Everything else (summaries, drafts, corpus, other evidence reads, delivery, admin) is refused
+with 403. No read tier can write a verdict. Set it as the `STEPSTITCH_VERIFY_TOKEN`
+repository secret.
 
-Scoped agent tokens are enforced by host middleware that is active only in shared-admin-token
-mode; OIDC deployments post verdicts with an OIDC admin identity instead.
+The host checks scoped agent tokens in both auth modes, shared admin token and OIDC sign-in
+alike.
 
-## Endpoints (admin only, audited)
+## Endpoints (audited)
+
+The admin can call all of them; which agent scopes reach which route is in the
+[API reference](../api-reference.md).
 
 - `POST /stepstitch/v1/session/{id}/verify` — body
   `{ "pre_passed": bool, "post_passed": bool|null, "fix_ref": "...", "run_url": "...",

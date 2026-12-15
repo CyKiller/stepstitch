@@ -474,7 +474,7 @@ Response of `GET /admin/posture`. The keys depend on what the host can back:
   "retention_days": 30,
   "last_report_at": "2026-12-03T09:00:00+00:00",
   "scrub_refusals_7d": 0,
-  "service_version": "0.14.0",
+  "service_version": "0.15.0",
   "distinct_users": 1
 }
 ```
@@ -499,3 +499,7 @@ These are mounted only under `stepstitch start --demo`, the guided local demo, o
 | `POST /admin/demo/runner/install` | admin | none | Install the runner. This is the one network fetch the demo makes. |
 | `POST /admin/demo/apply-fix` | admin | none | Apply the fix to the demo repository. |
 | `POST /admin/demo/reset` | admin | none | Put the demo repository back to the start. |
+
+### The read-only sample at `/demo`
+
+A Postgres host started with `STEPSTITCH_DEMO_MODE=1` also mounts the read-only sample console under `/demo`: its own copy of the console and of the read routes above (for example `/demo/dashboard`, `/demo/healthz` and `/demo/api/stepstitch/v1/...`), served from a synthetic dataset held in memory. It needs no credential and accepts none. Anything other than `GET`, apart from the export previews, is refused with 403. It cannot read or change the host's own store. The same app runs on its own with `uvicorn server.demo_app:app`. Leave the variable unset on a private deployment.

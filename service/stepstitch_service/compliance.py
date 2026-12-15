@@ -99,7 +99,8 @@ _CONTROL_GATES = (
     ("Profile drift guard", "`test_profiles.py`", "Configuration control"),
     ("Executable repro proof", "`scripts/prove-repro-executes.mjs`", "Output validity"),
     ("Reproduction quality eval", "`test_repro_eval.py`", "Ongoing output-quality monitoring"),
-    ("Open-core import boundary", "`.importlinter` / `test_open_core_boundary.py`",
+    ("Open-core import boundary",
+     "`[tool.importlinter]` in `service/pyproject.toml` / `test_open_core_boundary.py`",
      "Change control / segregation of duties"),
     ("Compliance evidence drift guard", "`test_compliance.py`", "Documentation currency"),
 )

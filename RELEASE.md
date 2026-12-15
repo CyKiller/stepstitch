@@ -1,6 +1,6 @@
 # StepStitch — Release & Supply-Chain Runbook
 
-This is the §5b vendor-sign-off procedure. A regulated tenant runs a vendor security
+This is the vendor-sign-off procedure. A regulated tenant runs a vendor security
 review before any third-party JS touches a customer-facing app; this runbook produces
 the artifacts that review signs against: a **reproducible build**, an **SBOM**, an
 **SRI hash**, and a **signed, provenance-bearing release**.
@@ -11,9 +11,10 @@ Automation prepares everything; publication requires two deliberate human acts:
 
 1. **Commit** with [Conventional Commits](https://www.conventionalcommits.org/)
    (`feat:`, `fix:`, …). On push to `main`, **release-please** opens/updates a release PR
-   that bumps the three version locations in lockstep — `package.json`, `src/tracker.ts`,
-   `service/pyproject.toml` (each carries an `x-release-please-version` annotation) — and
-   updates `CHANGELOG.md`.
+   that bumps `package.json` and every file listed in `release-please-config.json` in
+   lockstep (the list, and why each one matters, is in
+   [docs/RELEASING.md](docs/RELEASING.md#what-tracks-the-version)) and updates
+   `CHANGELOG.md`.
 2. **Merge the release PR.** This only writes versions + changelog. It does **not** tag
    or release anything (`skip-github-release`).
 3. **Cut the release (human act #1).** Dispatch **`release-cut.yml`** with the version.
@@ -24,9 +25,11 @@ Automation prepares everything; publication requires two deliberate human acts:
    just cut — no second dispatch to remember. (Started as a run of its own, never called
    as a reusable workflow: npm's trusted publishing checks the calling workflow's file
    and PyPI cannot trust a reusable one, so `release.yml` must be the workflow that runs.)
-4. **Approve publication (human act #2).** The publish jobs sit behind the protected
-   **`release` environment** and park until CyKiller approves the run in the GitHub UI —
-   no matter how the workflow was triggered. Once approved it runs all gates, then:
+4. **Approve publication (human act #2).** Only the `npm`, `pypi` and `docker` jobs sit
+   behind the protected **`release` environment**; they park until a maintainer approves
+   the run in the GitHub UI, no matter how the workflow was triggered. The gates (the
+   `verify` job, the full CI gate set run against the tagged commit) run first; once
+   approved it publishes:
    - `npm publish --provenance --access public` (`@stepstitch/tracker` and the
      `stepstitch` launcher in `packages/cli-shim`),
    - `python -m build` + PyPI publish (`stepstitch-service`),
@@ -34,7 +37,7 @@ Automation prepares everything; publication requires two deliberate human acts:
    - attaches `sbom.cdx.json` + the SRI hash to the release.
 
 A stray tag pushed by hand still parks at the environment approval — nothing can reach
-npm, PyPI, or GHCR without an explicit approval by CyKiller.
+npm, PyPI, or GHCR without a maintainer's explicit approval.
 
 **Registry credentials: none.** npm and PyPI are reached with **trusted publishing
 (OIDC)** — the run mints a short-lived identity token, each registry verifies it against
@@ -42,13 +45,13 @@ a publisher configured once in its own UI, and nothing is stored in GitHub. `NPM
 and `PYPI_API_TOKEN` are no longer read. The one-time setup (owner, repo,
 `release.yml`, environment `release`, once per npm package) is written out above the
 `npm` job in `.github/workflows/release.yml`. GHCR uses the built-in `GITHUB_TOKEN`.
-Optional secret: `RAILWAY_TOKEN` for staging/preview deploys.
 
 A publish without its trusted publisher configured now **fails**. That is on purpose:
 the token-gated steps it replaces skipped cleanly when a secret was absent, which is how
 v0.13.0 and v0.14.0 reported green while reaching no registry at all.
 
-The manual runbook below remains valid as a fallback / for the regulated vendor sign-off.
+The steps below reproduce the build and its artifacts locally for the regulated vendor
+sign-off. They do not publish: publishing runs only through `release.yml`.
 
 ## Invariants (must hold every release)
 
@@ -71,10 +74,8 @@ The manual runbook below remains valid as a fallback / for the regulated vendor 
 ## Release steps
 
 ```bash
-# 1. Bump versions in lockstep:
-#    - package.json            "version"
-#    - src/tracker.ts          SDK_VERSION
-#    - service/pyproject.toml  version
+# 1. Versions: release-please bumps package.json and every file in
+#    release-please-config.json in lockstep (see docs/RELEASING.md). Check they agree.
 #    Update contracts/stepstitch.md "Version" + this file's examples if needed.
 
 # 2. Stamp provenance, build, and emit the SBOM:
@@ -85,7 +86,7 @@ npm run release            # = stamp-build (git short SHA → BUILD_HASH) + tsc 
 npm run type-check
 npm test                   # unit + redaction-proof (the compliance-proving suite)
 npm run smoke              # regenerate demo bundle + assert no forbidden field survives
-npm run test:e2e-proof     # compiles a trace and runs the output in Chromium (§7)
+npm run test:e2e-proof     # compiles a trace and runs the output in Chromium
 (cd service && PYTHONPATH=. pytest tests -q)
 
 # 4. Compute the Subresource Integrity hash for the published ESM bundle:
@@ -97,16 +98,16 @@ cat dist/index.js | openssl dgst -sha384 -binary | openssl base64 -A
 git tag -s v<x.y.z> -m "StepStitch v<x.y.z>"
 #    Optionally attach a cosign signature + the SBOM to the GitHub release:
 #      cosign sign-blob --yes dist/index.js > dist/index.js.sig
-#    npm publishes carry provenance attestation:
-#      npm publish --provenance --access restricted
+#    npm publishes (from release.yml only) carry provenance attestation:
+#      npm publish --provenance --access public
 ```
 
 ## Publish-ready checklist (one screen)
 
-Run before tagging. Every box maps to a command above; nothing publishes until the tag
-workflow runs (or you run the manual publish lines).
+Run before tagging. Every box maps to a command above; nothing publishes until
+`release.yml` runs and a maintainer approves it.
 
-- [ ] Versions bumped in lockstep (`package.json`, `src/tracker.ts`, `service/pyproject.toml`).
+- [ ] Versions bumped in lockstep (`package.json` and every file in `release-please-config.json`).
 - [ ] `npm run type-check` clean.
 - [ ] `npm test` green (SDK + redaction-proof).
 - [ ] `npm run smoke` green (demo bundle regenerated; privacy gate holds).
@@ -116,15 +117,8 @@ workflow runs (or you run the manual publish lines).
 - [ ] `npm run evidence` regenerated `COMPLIANCE-EVIDENCE.md` with no diff.
 - [ ] `.env.example` still lists every consumed variable.
 
-Exact publish commands (run only when credentials are configured — see "Required repository
-secrets" above; the tag workflow does this automatically):
-
-```bash
-npm publish --provenance --access public        # @stepstitch/tracker
-(cd service && python -m build && twine upload dist/*)   # stepstitch-service → PyPI
-docker build -f Dockerfile     -t <registry>/stepstitch-api:vX.Y.Z .   # ingest host
-docker build -f service/Dockerfile.mcp -t <registry>/stepstitch-mcp:vX.Y.Z .  # MCP connector
-```
+Publishing runs only through `.github/workflows/release.yml`, with trusted publishing for
+npm and PyPI and the built-in `GITHUB_TOKEN` for GHCR. There is no token-based manual path.
 
 ## Artifacts handed to the tenant security review
 
@@ -138,9 +132,3 @@ docker build -f service/Dockerfile.mcp -t <registry>/stepstitch-mcp:vX.Y.Z .  # 
 | Server-side scrub suite | `service/tests/test_scrubber.py` | Proves NPI never persists (server) |
 | Compliance evidence | `COMPLIANCE-EVIDENCE.md` | Capture/never-capture matrix from live policy (`npm run evidence`) |
 | Incident-response boundary | `INCIDENT-RESPONSE.md` | Kill switch + service-provider boundary |
-
-## Reference integration re-vendor
-
-The reference app pins the **compiled** SDK and the service `.py` under `lib/vendor/` and
-`services/vendor/`. After cutting a release, regenerate those per the `VENDOR.md` in
-each location and bump the recorded version.

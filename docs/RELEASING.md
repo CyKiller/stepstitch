@@ -29,7 +29,7 @@ process is not careful, which is exactly the opposite of what this project claim
    just tagged, so there is nothing to dispatch. (It is started as a run of its own, never
    called as a reusable workflow, so the trusted publishers that name `release.yml` hold
    on npm and PyPI alike.) The publish
-   jobs park on the protected `release` environment until CyKiller approves the run
+   jobs park on the protected `release` environment until a maintainer approves the run
    (Actions → the run → "Review deployments" → approve `release`). npm and PyPI are
    reached with trusted publishing (OIDC) — no tokens, and a missing publisher fails the
    job rather than skipping it.
@@ -63,12 +63,16 @@ registry. Nothing that reads the working tree can answer the question a release 
 
 ## What tracks the version
 
-`release-please-config.json` lists the files whose versions are rewritten. Four of them
-matter and drift silently when missed:
+`release-please-config.json` lists the files whose versions are rewritten, besides the root
+`package.json`. Every one of them drifts silently when missed:
 
+- `src/tracker.ts` — the SDK's `SDK_VERSION`
 - `service/pyproject.toml` — the engine
-- `packages/cli-shim/package.json` — **both** its `version` and its pinned
-  `stepstitch.serviceVersion`, so the launcher and the engine always move together
+- `service/stepstitch_service/github_bridge/workflow.py` — the `stepstitch-service` version
+  the generated CI workflow installs
+- `web/src/lib/version.ts` — the version the website shows
+- `docs/STATUS.md` — the status ledger
 - `service/server.json` — both the top-level `version` and `packages[0].version`
   (the plain-path updater only touched the first; both are jsonpath entries now)
-- `src/tracker.ts`, `web/src/lib/version.ts`, `docs/STATUS.md`
+- `packages/cli-shim/package.json` — **both** its `version` and its pinned
+  `stepstitch.serviceVersion`, so the launcher and the engine always move together

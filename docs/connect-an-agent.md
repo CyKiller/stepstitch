@@ -45,7 +45,9 @@ token in one leaks by ordinary accident rather than by attack. The token lives i
 `~/.stepstitch/agents/<agent-id>.token`, owner-only (0600), and `stepstitch mcp` reads it at
 launch. Nothing is passed in `argv`, where `ps` would show it to every process on the box.
 
-To revoke: delete that file, or revoke the agent in the dashboard.
+Deleting that file does not revoke the token: the host still accepts it. To revoke, press
+Revoke on the agent in the console, or call `POST /admin/agents/{agent_id}/revoke` with the
+admin credential. Then delete the file.
 
 ## By hand, per platform
 

@@ -33,7 +33,7 @@ remote/tenant clients, which `connect` deliberately does not handle.
 | `get_attestation` | `GET /session/{id}/attestation` | signed, independently-verifiable evidence bundle (no raw values) |
 | `get_fragility_map` | `GET /session/{id}/fragility` | per-step fragility ranking, worst-first (no raw values) |
 | `generate_minimal_repro` | `GET /session/{id}/minimal-repro` | smallest failing path compiled to Playwright (no raw values) |
-| `get_agent_packet` (**Safe Agent Packet**) | `GET /session/{id}/agent-packet` | the six rows above, composed into one call |
+| `get_agent_packet` (**Safe Agent Packet**) | `GET /session/{id}/agent-packet` | five of the reads above (summary, replayability, privacy posture, diagnostic summary, reproduction), composed into one call |
 | `create_export_preview` | `POST /session/{id}/export-preview` | ServiceNow/Salesforce/Genesys **drafts** |
 | `create_fs_export_preview` | `POST /session/{id}/financial-services-export-preview` | named FS support **draft** pack |
 
@@ -97,45 +97,37 @@ real StepStitch, so this is a design expectation and not a verified result — i
 as untested in [docs/agent-platforms.md](../docs/agent-platforms.md), and that table is the
 one to trust.
 
-## Public registry listing (prepared, not yet submitted)
+## Public registry listing
 
-A fully-built MCP server that no one can find is a wasted asset. `service/server.json` is a
-ready-to-submit manifest for the **official MCP Registry**
-(`registry.modelcontextprotocol.io`) — the canonical place a third-party server registers
-itself. Researched and confirmed (2026-07): **Smithery, Glama, mcp.so, and PulseMCP are
-registry *aggregators*** — they scrape the official registry's public REST API on their own
-schedule rather than taking separate manual submissions, so publishing once to the official
-registry is the one action that reaches all of them.
+`service/server.json` is the manifest for the **official MCP Registry**
+(`registry.modelcontextprotocol.io`), where a third-party server registers itself. Directories
+such as Smithery, Glama, mcp.so and PulseMCP read from that registry, so one publish there is
+enough.
 
-**This submission is intentionally left for the maintainer to run** — it requires a live
-GitHub OAuth device-flow login (`mcp-publisher login github`), which only the account owner
-can authorize.
-
-Steps (owner-run, from `service/`):
+Publishing is a maintainer step, because it needs a GitHub device-flow login
+(`mcp-publisher login github`) for the account that owns the `io.github.CyKiller` namespace.
+From the repository root:
 
 ```bash
-# 1. Install the CLI (macOS/Linux; see MCP docs for Windows/Homebrew)
+# 1. Install the CLI (macOS/Linux; see the MCP Registry docs for Windows/Homebrew)
 curl -L "https://github.com/modelcontextprotocol/registry/releases/latest/download/mcp-publisher_$(uname -s | tr '[:upper:]' '[:lower:]')_$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/').tar.gz" \
   | tar xz mcp-publisher && sudo mv mcp-publisher /usr/local/bin/
 
-# 2. Authenticate as CyKiller (opens a GitHub device-flow prompt)
+# 2. Authenticate (opens a GitHub device-flow prompt)
 mcp-publisher login github
 
-# 3. Publish the prepared manifest (service/server.json)
+# 3. Publish the manifest (service/server.json)
 cd service && mcp-publisher publish
 ```
 
-Prerequisites already satisfied by this repo:
-- `stepstitch-service` is live on PyPI (`registryType: "pypi"` in `server.json`).
-- Ownership verification is in place: `service/README.md` carries the required
-  `<!-- mcp-name: io.github.CyKiller/stepstitch -->` marker (becomes the PyPI
-  description via `readme = "README.md"` in `service/pyproject.toml`), and it **must
-  match `server.json`'s `name` field exactly** — the registry rejects a mismatch.
-- `service/server.json`'s `version` must be bumped alongside every PyPI release
-  (`stepstitch-service`'s version in `pyproject.toml`) — the registry checks the PyPI
-  version at that identifier actually exists.
+What the registry checks:
+- `stepstitch-service` exists on PyPI at the version in `server.json` (`registryType: "pypi"`),
+  so `server.json`'s `version` moves with every release.
+- `service/README.md` (the PyPI description, via `readme = "README.md"` in
+  `service/pyproject.toml`) carries the `<!-- mcp-name: io.github.CyKiller/stepstitch -->`
+  marker, and it **must match `server.json`'s `name` field exactly**.
 
-After publishing, verify with:
+To find the listing:
 ```bash
 curl "https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.CyKiller/stepstitch"
 ```
