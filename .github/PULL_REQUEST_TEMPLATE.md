@@ -19,7 +19,7 @@
 - [ ] `npm test` + `npm run test:e2e-proof` green
 - [ ] `pytest service/tests -q` green
 - [ ] No new SDK runtime dependency (zero-dep invariant)
-- [ ] Docs (`README.md` / `docs/STATUS.md`) updated if claims or behavior changed
+- [ ] Docs (`README.md` / `docs/STATUS.md`) updated if claims, behavior or test counts changed
 
 ## Notes for the reviewer
 

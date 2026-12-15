@@ -1,17 +1,17 @@
-# Deploying StepStitch for a financial-services pilot
+# Deploying StepStitch in a regulated financial-services environment
 
-This is the enablement runbook for a regulated financial-services
-design-partner pilot. StepStitch is open-source (Apache-2.0) and self-hosted; nothing here is
-customer-specific in the product — it is a configuration guide for a regulated financial-services tenant.
+This is a configuration guide for running StepStitch in a regulated financial-services
+support environment. StepStitch is open-source (Apache-2.0) and self-hosted; nothing here is
+specific to one organization.
 
-## What StepStitch delivers in the pilot
+## What StepStitch produces
 
 A user-reported issue becomes: a scrubbed event timeline, a replayability score, sanitized
 diagnostics, a copyable **Playwright reproduction**, and a flat **ServiceNow incident +
 Salesforce case** draft — with customer data policy-scrubbed at every step (proven by
 `tests/redaction-proof.test.ts` + `service/tests/test_scrubber.py`).
 
-## Two delivery modes (pick per tenant)
+## Two delivery modes (pick per deployment)
 
 StepStitch builds the same sanitized draft either way; only *who writes the record* differs.
 
@@ -30,11 +30,11 @@ StepStitch builds the same sanitized draft either way; only *who writes the reco
 - Enable with `STEPSTITCH_DIRECT_WRITE=servicenow,salesforce` and inject configured writers
   (credentials live in the host, not StepStitch core).
 
-Both modes coexist; a pilot can start with Mode A and add Mode B without code changes.
+Both modes coexist; a deployment can start with Mode A and add Mode B without code changes.
 
-## Pilot checklist
+## Deployment checklist
 
-1. **Deploy** the ingest API (Railway `Dockerfile`, profile `financial-services-enterprise`)
+1. **Deploy** the ingest API (root `Dockerfile`, profile `financial-services-enterprise`)
    and, if using agents, the MCP connector (`service/Dockerfile.mcp`). See `docs/DEPLOY.md`.
 2. **Salesforce fields**: deploy the six Case custom fields —
    `cd scripts/salesforce && sf project deploy start --manifest manifest/package.xml`
@@ -45,7 +45,7 @@ Both modes coexist; a pilot can start with Mode A and add Mode B without code ch
 5. **Compliance packet**: hand the reviewer `COMPLIANCE-EVIDENCE.md` (generated from the live
    scrub policy), `RELEASE.md` (SBOM/SRI/provenance), and `INCIDENT-RESPONSE.md`.
 
-## Case-study golden path
+## Golden path
 
 The end-to-end path is proven green by `service/tests/test_golden_path.py`:
 
@@ -57,9 +57,9 @@ report → scrub (server-side trust boundary) → summary + replayability score
 ```
 
 Reverse reconciliation: a created ticket's `stepstitch:<trace_id>` resolves back to the
-sanitized trace via `GET /stepstitch/v1/correlation/stepstitch:<trace_id>/summary`.
+sanitized trace via `GET /stepstitch/v1/correlation/stepstitch:<trace_id>/summary` (under `/api` on the bundled host).
 
-## Compliance posture for the pilot
+## Compliance posture
 
 - Capture is OFF until consent; honors GPC/DNT; org-wide kill switch for incident response.
 - Server-side scrubber drops NPI independent of the SDK; profiles may only *tighten* the
