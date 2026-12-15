@@ -2,32 +2,53 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.CyKiller/stepstitch",
   "title": "StepStitch",
-  "description": "Turn bug reports into Playwright reproductions using scrubbed StepStitch traces.",
+  "description": "Read-only tools to turn user-reported bugs into runnable Playwright tests and proven fixes.",
   "repository": {
     "url": "https://github.com/CyKiller/stepstitch",
     "source": "github"
   },
+  "websiteUrl": "https://stepstitch.vercel.app",
   "version": "0.15.0",
   "packages": [
     {
       "registryType": "pypi",
       "identifier": "stepstitch-service",
       "version": "0.15.0",
+      "runtimeHint": "uvx",
+      "runtimeArguments": [
+        {
+          "type": "named",
+          "name": "--with",
+          "value": "mcp>=1.0"
+        },
+        {
+          "type": "named",
+          "name": "--with",
+          "value": "httpx>=0.27"
+        }
+      ],
       "transport": {
         "type": "stdio"
       },
       "environmentVariables": [
         {
           "name": "STEPSTITCH_BASE_URL",
-          "description": "Base URL of your deployed StepStitch service, e.g. https://your-host/api/stepstitch/v1",
+          "description": "Base URL of your StepStitch service mount, including /stepstitch/v1 and any host prefix, e.g. https://your-host/api/stepstitch/v1",
           "isRequired": true,
           "format": "string",
           "isSecret": false
         },
         {
+          "name": "STEPSTITCH_TOKEN_FILE",
+          "description": "Path to a file holding an agent token with the repros scope, issued from the console. Preferred over STEPSTITCH_TOKEN.",
+          "isRequired": false,
+          "format": "filepath",
+          "isSecret": false
+        },
+        {
           "name": "STEPSTITCH_TOKEN",
-          "description": "Operator/admin bearer token for your StepStitch deployment. Every read is audited server-side.",
-          "isRequired": true,
+          "description": "The agent token itself, for clients that inject secrets as environment variables. Use a least-privilege agent token, never an admin token.",
+          "isRequired": false,
           "format": "string",
           "isSecret": true
         }

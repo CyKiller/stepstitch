@@ -1,0 +1,20 @@
+sequenceDiagram
+  autonumber
+  participant Dev as Developer or agent
+  participant Host as StepStitch host
+  participant Repo as Pull request
+  participant Gate as Merge gate (required check)
+  Dev->>Host: Freeze the test from the report
+  Host-->>Dev: Red: fails 5 of 5
+  Dev->>Repo: Commit A, the fix
+  Dev->>Host: Verify the fix at commit A
+  Host-->>Dev: Green: passes 5 of 5, hidden check passes
+  Host-->>Dev: Signed fixproof.json naming commit A
+  Dev->>Repo: Commit B adds only fixproof.json
+  Repo->>Gate: pull_request_target, gate and policy from the protected base
+  Gate->>Gate: stepstitch proof gate HEAD --policy proof-policy.json
+  alt Proof valid and subject is HEAD^
+    Gate-->>Repo: Check passes, merge allowed
+  else Code after the proof, extra files, or a bad signature
+    Gate-->>Repo: Check fails, merge refused
+  end

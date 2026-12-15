@@ -1,19 +1,32 @@
 {
   "name": "stepstitch",
   "version": "0.15.0",
-  "description": "One-command launcher for StepStitch Local: `npx stepstitch start`. A thin shim over the stepstitch-service PyPI package, run via uv.",
+  "description": "Run StepStitch with one command: npx stepstitch start. Turns a user-reported bug into a runnable Playwright test and proves the fix, using the stepstitch-service Python package through uv.",
   "license": "Apache-2.0",
+  "keywords": [
+    "playwright",
+    "bug-reproduction",
+    "regression-testing",
+    "mcp",
+    "cli",
+    "self-hosted"
+  ],
   "repository": {
     "type": "git",
     "url": "git+https://github.com/CyKiller/stepstitch.git",
     "directory": "packages/cli-shim"
+  },
+  "homepage": "https://stepstitch.vercel.app",
+  "bugs": {
+    "url": "https://github.com/CyKiller/stepstitch/issues"
   },
   "bin": {
     "stepstitch": "bin/stepstitch.js"
   },
   "files": [
     "bin/",
-    "README.md"
+    "README.md",
+    "LICENSE"
   ],
   "engines": {
     "node": ">=18"

@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "stepstitch-service"
 version = "0.15.0"  # x-release-please-version
-description = "StepStitch backend service: deterministic Playwright compiler + decoupled router factory + MCP connector."
+description = "Turns a user-reported bug into a runnable Playwright test and proves the fix: the engine, the stepstitch CLI, StepStitch Local and the MCP server."
 readme = "README.md"
 requires-python = ">=3.10"
 # PEP 639 SPDX expression (the table form is deprecated, removal slated for 2027).
@@ -14,6 +14,22 @@ requires-python = ">=3.10"
 # tests/test_packaging.py) so the wheel actually carries the license text it claims.
 license = "Apache-2.0"
 license-files = ["LICENSE"]
+authors = [{ name = "CyKiller" }]
+keywords = ["playwright", "bug-reproduction", "regression-testing", "mcp", "privacy", "self-hosted"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Framework :: FastAPI",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Software Development :: Quality Assurance",
+    "Topic :: Software Development :: Testing",
+]
 dependencies = [
     "fastapi>=0.104",
     "pydantic>=2.5",
@@ -27,6 +43,16 @@ dependencies = [
 # `stepstitch doctor` — the first-run diagnostic. Stdlib only, so it works in the broken
 # environment it exists to diagnose.
 stepstitch = "stepstitch_service.cli:main"
+# The MCP server under the package's own name, so an MCP registry client can launch it with
+# `uvx --with mcp --with httpx stepstitch-service` (see server.json). Same as `stepstitch mcp`.
+stepstitch-service = "stepstitch_service.mcp_cli:main"
+
+[project.urls]
+Homepage = "https://stepstitch.vercel.app"
+Documentation = "https://github.com/CyKiller/stepstitch/blob/main/docs/README.md"
+Repository = "https://github.com/CyKiller/stepstitch"
+Issues = "https://github.com/CyKiller/stepstitch/issues"
+Changelog = "https://github.com/CyKiller/stepstitch/blob/main/CHANGELOG.md"
 
 [project.optional-dependencies]
 # PyYAML is test-only (never a runtime dep): the CI workflow we hand customers is a template

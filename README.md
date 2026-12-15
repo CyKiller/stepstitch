@@ -4,29 +4,33 @@
 [![CI](https://github.com/CyKiller/stepstitch/actions/workflows/ci.yml/badge.svg)](https://github.com/CyKiller/stepstitch/actions/workflows/ci.yml)
 [![CodeQL](https://github.com/CyKiller/stepstitch/actions/workflows/codeql.yml/badge.svg)](https://github.com/CyKiller/stepstitch/actions/workflows/codeql.yml)
 [![Release](https://img.shields.io/github/v/release/CyKiller/stepstitch?sort=semver&color=10b981)](https://github.com/CyKiller/stepstitch/releases)
-[![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
+[![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](https://github.com/CyKiller/stepstitch/blob/main/LICENSE)
 [![Website](https://img.shields.io/badge/website-stepstitch.vercel.app-10b981)](https://stepstitch.vercel.app)
 
 StepStitch turns a user-reported bug into a runnable Playwright test, then proves the fix:
 the test fails before the fix, passes after it, and the result is signed.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/red-to-green-dark.svg">
-  <source media="(prefers-color-scheme: light)" srcset="docs/images/red-to-green-light.svg">
-  <img src="docs/images/red-to-green-light.svg" alt="The StepStitch loop: a user reports a bug, StepStitch compiles a Playwright test from the report, the test fails 5 of 5 runs (red), a fix lands, the same test passes 5 of 5 runs and a hidden check (green), and a signed fix proof is written.">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/CyKiller/stepstitch/main/docs/images/red-to-green-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/CyKiller/stepstitch/main/docs/images/red-to-green-light.svg">
+  <img src="https://raw.githubusercontent.com/CyKiller/stepstitch/main/docs/images/red-to-green-light.svg" alt="The StepStitch loop: a user reports a bug, StepStitch compiles a Playwright test from the report, the test fails 5 of 5 runs (red), a fix lands, the same test passes 5 of 5 runs and a hidden check (green), and a signed fix proof is written.">
 </picture>
 
 It records structure, not content: routes, element selectors, status codes and error types.
 It does not record screens, values typed into fields, page text or raw URLs. The browser SDK
 has zero runtime dependencies, and everything here is Apache-2.0 and self-hosted.
 
+StepStitch ships as three packages: the browser SDK
+[`@stepstitch/tracker`](https://www.npmjs.com/package/@stepstitch/tracker) on npm (this page
+is also its npm page), the one-command launcher [`stepstitch`](https://www.npmjs.com/package/stepstitch)
+on npm, and the engine, command line and MCP server
+[`stepstitch-service`](https://pypi.org/project/stepstitch-service/) on PyPI.
+
 ## Quickstart
 
 There are three ways in. Start with the demo; it needs nothing from your own app.
 
 ### Watch it fix a bug, start to finish (Node 20+, Git and uv)
-
-Needs StepStitch **0.15.0 or later**.
 
 ```bash
 npx stepstitch start --demo
@@ -68,7 +72,7 @@ The first run may ask to install the test browser, about 150 MB, once. Without g
 stops with a plain message. Prefer to watch first? The
 [red-to-green demo page](https://stepstitch.vercel.app/demo) shows the same loop.
 
-<img src="docs/images/demo-terminal.svg" alt="A terminal running the guided demo: StepStitch Local starts; in the console the test fails 5 of 5, the fix is committed, the test passes 5 of 5 and the hidden check passes; then stepstitch proof verify prints eight PASS lines and proof verified (8/8 checks passed)." width="100%">
+<img src="https://raw.githubusercontent.com/CyKiller/stepstitch/main/docs/images/demo-terminal.svg" alt="A terminal running the guided demo: StepStitch Local starts; in the console the test fails 5 of 5, the fix is committed, the test passes 5 of 5 and the hidden check passes; then stepstitch proof verify prints eight PASS lines and proof verified (8/8 checks passed)." width="100%">
 
 ### The console
 
@@ -76,9 +80,9 @@ One console, with a front page for each person who touches a bug. Engineering se
 needs them, grouped by the next action:
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/console-engineering-dark.png">
-  <source media="(prefers-color-scheme: light)" srcset="docs/images/console-engineering-light.png">
-  <img src="docs/images/console-engineering-light.png" alt="The Engineering front page of the StepStitch console: failures grouped by what to do next, with the newest fix attempt beside each one." width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/CyKiller/stepstitch/main/docs/images/console-engineering-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/CyKiller/stepstitch/main/docs/images/console-engineering-light.png">
+  <img src="https://raw.githubusercontent.com/CyKiller/stepstitch/main/docs/images/console-engineering-light.png" alt="The Engineering front page of the StepStitch console: failures grouped by what to do next, with the newest fix attempt beside each one." width="100%">
 </picture>
 
 <details>
@@ -88,8 +92,8 @@ needs them, grouped by the next action:
 tests, no code and nothing the customer typed.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/console-support-dark.png">
-  <img src="docs/images/console-support-light.png" alt="The Support page: a report looked up by its reference shows Fixed and proven, and the sentence to tell the customer." width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/CyKiller/stepstitch/main/docs/images/console-support-dark.png">
+  <img src="https://raw.githubusercontent.com/CyKiller/stepstitch/main/docs/images/console-support-light.png" alt="The Support page: a report looked up by its reference shows Fixed and proven, and the sentence to tell the customer." width="100%">
 </picture>
 
 **Security: "What StepStitch holds, and who can reach it."** Retention, the privacy profile,
@@ -97,23 +101,23 @@ each token with what it can do and when it was last used, and the audit log. The
 delete button.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/console-security-dark.png">
-  <img src="docs/images/console-security-light.png" alt="The Security page: retention, privacy profile, tokens with their scope and last use, and the audit log." width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/CyKiller/stepstitch/main/docs/images/console-security-dark.png">
+  <img src="https://raw.githubusercontent.com/CyKiller/stepstitch/main/docs/images/console-security-light.png" alt="The Security page: retention, privacy profile, tokens with their scope and last use, and the audit log." width="100%">
 </picture>
 
 **Leadership: "Are customer bugs getting fixed, and can we prove it?"** Only proven fixes
 count.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/console-leadership-dark.png">
-  <img src="docs/images/console-leadership-light.png" alt="The Leadership page: median time from report to proven fix, fixes proven per week, and counts by app." width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/CyKiller/stepstitch/main/docs/images/console-leadership-dark.png">
+  <img src="https://raw.githubusercontent.com/CyKiller/stepstitch/main/docs/images/console-leadership-light.png" alt="The Leadership page: median time from report to proven fix, fixes proven per week, and counts by app." width="100%">
 </picture>
 
 **One failure.** The lifecycle strip in plain words, and the measured red then green.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/console-failure-dark.png">
-  <img src="docs/images/console-failure-light.png" alt="A failure page: reported, test written, failed 5 of 5, then passed 5 of 5 after the fix." width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/CyKiller/stepstitch/main/docs/images/console-failure-dark.png">
+  <img src="https://raw.githubusercontent.com/CyKiller/stepstitch/main/docs/images/console-failure-light.png" alt="A failure page: reported, test written, failed 5 of 5, then passed 5 of 5 after the fix." width="100%">
 </picture>
 
 </details>
@@ -204,29 +208,29 @@ export async function POST(request) {
 }
 ```
 
-[`examples/tiny-transfer`](examples/tiny-transfer) is a complete runnable app with this
+[`examples/tiny-transfer`](https://github.com/CyKiller/stepstitch/tree/main/examples/tiny-transfer) is a complete runnable app with this
 proxy and the red-to-green loop.
 
 **Two tokens.** The ingest token lets your server send reports, and only that. The admin
 token reads everything and belongs to the operator. For AI agents and CI, issue narrower
 agent tokens (`repros` for an agent, `verify` for CI) from the console. Where each token
-comes from, and what each one can do, is in [Operate and secure a host](docs/operate.md#tokens).
+comes from, and what each one can do, is in [Operate and secure a host](https://github.com/CyKiller/stepstitch/blob/main/docs/operate.md#tokens).
 
 **Point the tests at your app.** A report knows the route template, not your hostname.
 Set `STEPSTITCH_APP_BASE_URL` (or pass `init --app-url`), or every generated test targets
 `http://localhost:3000`. Generated tests carry a READY / NEEDS-CONFIG checklist that names
-anything still missing. The full walk-through is [Getting started](docs/getting-started.md).
+anything still missing. The full walk-through is [Getting started](https://github.com/CyKiller/stepstitch/blob/main/docs/getting-started.md).
 
 ### Bring your own UI
 
 The console is one front end over a public HTTP API. To build another (a wall display, a
 page in your portal, a chat bot):
 
-- [Build your own console](docs/build-your-own-console.md): the path, which token to use
+- [Build your own console](https://github.com/CyKiller/stepstitch/blob/main/docs/build-your-own-console.md): the path, which token to use
   for what, and how to poll the events feed.
-- [`docs/api/openapi.json`](docs/api/openapi.json): every route, for a code generator. The
-  [API reference](docs/api-reference.md) is the same list for people.
-- [`examples/headless-console`](examples/headless-console/README.md): a working page and one
+- [`docs/api/openapi.json`](https://github.com/CyKiller/stepstitch/blob/main/docs/api/openapi.json): every route, for a code generator. The
+  [API reference](https://github.com/CyKiller/stepstitch/blob/main/docs/api-reference.md) is the same list for people.
+- [`examples/headless-console`](https://github.com/CyKiller/stepstitch/blob/main/examples/headless-console/README.md): a working page and one
   script, with no build step.
 
 ## How it keeps data private
@@ -235,26 +239,19 @@ The browser SDK masks text, skips input values, and reduces URLs to route templa
 anything leaves the page. The host does not trust the browser: it scrubs every report again
 before storage.
 
-```mermaid
-flowchart LR
-  sdk["Browser SDK<br/>routes, selectors,<br/>status codes, error types"]
-  proxy["Your server route<br/>holds the ingest token"]
-  scrub["Host scrubber<br/>redacts known patterns,<br/>drops forbidden keys"]
-  store[("Storage")]
-  never["Never captured:<br/>screens, typed values, page text,<br/>raw URLs, cookies,<br/>request bodies, headers"]
-  sdk -- "same-origin POST" --> proxy
-  proxy -- "Bearer ingest token" --> scrub
-  scrub --> store
-  never -. "not recorded by the SDK,<br/>dropped by the host if sent" .- sdk
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/CyKiller/stepstitch/main/docs/images/data-flow-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/CyKiller/stepstitch/main/docs/images/data-flow-light.svg">
+  <img src="https://raw.githubusercontent.com/CyKiller/stepstitch/main/docs/images/data-flow-light.svg" alt="Data flow: the browser SDK records routes, selectors, status codes and error types and posts them same-origin to your server route, which holds the ingest token and forwards them to the host scrubber; the scrubber redacts known patterns and drops forbidden keys before storage. Screens, typed values, page text, raw URLs, cookies, request bodies and headers are never captured: the SDK does not record them and the host drops them if sent.">
+</picture>
 
 The one piece of free text is the reporter's own description of the bug. The host scrubs
 known patterns from it (card and account numbers, SSNs, emails, phone numbers, dates, long
 IDs and URLs). A name or a street address matches no pattern, so a deployment profile can
 turn free text off entirely. Each report stores a scrub report that says what was removed.
 The client-side guarantees are tested in
-[`tests/redaction-proof.test.ts`](tests/redaction-proof.test.ts); the server side in
-[`service/tests/test_scrubber.py`](service/tests/test_scrubber.py). The details, profile by
+[`tests/redaction-proof.test.ts`](https://github.com/CyKiller/stepstitch/blob/main/tests/redaction-proof.test.ts); the server side in
+[`service/tests/test_scrubber.py`](https://github.com/CyKiller/stepstitch/blob/main/service/tests/test_scrubber.py). The details, profile by
 profile, are in [Privacy posture and compliance detail](#privacy-posture-and-compliance-detail).
 
 ## What it proves
@@ -273,32 +270,15 @@ A fix counts as proven only when it is measured on both sides:
 
 In CI, a required check can refuse any pull request that does not carry a valid proof:
 
-```mermaid
-sequenceDiagram
-  autonumber
-  participant Dev as Developer or agent
-  participant Host as StepStitch host
-  participant Repo as Pull request
-  participant Gate as Merge gate (required check)
-  Dev->>Host: Freeze the test from the report
-  Host-->>Dev: Red: fails 5 of 5
-  Dev->>Repo: Commit A, the fix
-  Dev->>Host: Verify the fix at commit A
-  Host-->>Dev: Green: passes 5 of 5, hidden check passes
-  Host-->>Dev: Signed fixproof.json naming commit A
-  Dev->>Repo: Commit B adds only fixproof.json
-  Repo->>Gate: pull_request_target, gate and policy from the protected base
-  Gate->>Gate: stepstitch proof gate HEAD --policy proof-policy.json
-  alt Proof valid and subject is HEAD^
-    Gate-->>Repo: Check passes, merge allowed
-  else Code after the proof, extra files, or a bad signature
-    Gate-->>Repo: Check fails, merge refused
-  end
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/CyKiller/stepstitch/main/docs/images/fixproof-gate-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/CyKiller/stepstitch/main/docs/images/fixproof-gate-light.svg">
+  <img src="https://raw.githubusercontent.com/CyKiller/stepstitch/main/docs/images/fixproof-gate-light.svg" alt="The merge gate: a developer or agent freezes the test from the report and it fails 5 of 5; they commit the fix as commit A and ask the host to verify it; the test passes 5 of 5 and the hidden check passes, and the host signs fixproof.json naming commit A; commit B adds only fixproof.json; the required check, running pull_request_target with the gate and policy from the protected base, runs stepstitch proof gate HEAD; it passes when the proof is valid and its subject is HEAD^, and refuses the merge when code follows the proof, extra files appear, or the signature is bad.">
+</picture>
 
 The gate runs offline, with no secrets and no StepStitch host, and never runs code from the
-pull request. Setup is in [the GitHub integration guide](docs/integrations/github.md#fixproof-merge-gate-required-check);
-how verdicts are derived is in [the verified-fix engine](docs/integrations/verified-fix.md).
+pull request. Setup is in [the GitHub integration guide](https://github.com/CyKiller/stepstitch/blob/main/docs/integrations/github.md#fixproof-merge-gate-required-check);
+how verdicts are derived is in [the verified-fix engine](https://github.com/CyKiller/stepstitch/blob/main/docs/integrations/verified-fix.md).
 
 To check the whole loop from a clone, with no database and no network (Git, Node 20+ and
 Python 3.10+; re-running writes an identical `demo/evidence-bundle.json`):
@@ -358,8 +338,8 @@ their docs do not say, not that the feature is missing. Corrections are welcome 
 ## Self-host and operate
 
 StepStitch Local (`npx stepstitch start`) is for one machine. For a team, run the host with
-Postgres. [DEPLOY.md](docs/DEPLOY.md) covers the first install, OIDC sign-in, migrations and
-deployment profiles; [Operate and secure a host](docs/operate.md) covers tokens, retention,
+Postgres. [DEPLOY.md](https://github.com/CyKiller/stepstitch/blob/main/docs/DEPLOY.md) covers the first install, OIDC sign-in, migrations and
+deployment profiles; [Operate and secure a host](https://github.com/CyKiller/stepstitch/blob/main/docs/operate.md) covers tokens, retention,
 the audit log and backups.
 
 **Docker.** Brings up Postgres and the host with throwaway dev tokens. `-d` returns your
@@ -424,17 +404,17 @@ StepStitch gives coding agents evidence; it does not plan or act on its own. `st
 serves thirteen read-only or draft operations over the Model Context Protocol, including
 `get_agent_packet`. A guard refuses to load the server if any operation is destructive, and
 a test keeps the tool list equal to the OpenAPI pack and the live routes
-([`service/tests/test_mcp_surface.py`](service/tests/test_mcp_surface.py)).
+([`service/tests/test_mcp_surface.py`](https://github.com/CyKiller/stepstitch/blob/main/service/tests/test_mcp_surface.py)).
 
 `npx stepstitch start --connect claude` (or `codex`, `gemini`) starts the host, registers
 StepStitch with that agent, and issues a token that can read evidence but cannot record a
-verdict on its own fix. See [Connect a coding agent](docs/connect-an-agent.md).
+verdict on its own fix. See [Connect a coding agent](https://github.com/CyKiller/stepstitch/blob/main/docs/connect-an-agent.md).
 
 As of 2026-07-31, three platforms have been verified end to end, each with a real model
 reading the packet and fixing a real bug; that is the date of the latest recorded run.
-[Agent platforms](docs/agent-platforms.md) lists every platform tried, with dates and
+[Agent platforms](https://github.com/CyKiller/stepstitch/blob/main/docs/agent-platforms.md) lists every platform tried, with dates and
 failures. Tenant clients such as Copilot Studio, Vertex and Bedrock have their own setup:
-see [`copilot/MCP-SETUP.md`](copilot/MCP-SETUP.md).
+see [`copilot/MCP-SETUP.md`](https://github.com/CyKiller/stepstitch/blob/main/copilot/MCP-SETUP.md).
 
 ## Privacy posture and compliance detail
 
@@ -452,7 +432,7 @@ see [`copilot/MCP-SETUP.md`](copilot/MCP-SETUP.md).
 <details>
 <summary>The server-side evidence layer</summary>
 
-The `stepstitch_service` package ([`service/`](service)) turns a reported session into
+The `stepstitch_service` package ([`service/`](https://github.com/CyKiller/stepstitch/tree/main/service)) turns a reported session into
 evidence for support and engineering. The host scrubs every report, whatever the SDK did.
 
 - **Server-side scrubber.** Redacts SSNs, card and account numbers, phone numbers, emails,
@@ -474,18 +454,18 @@ evidence for support and engineering. The host scrubs every report, whatever the
 - **Tenant fixture check.** `stepstitch policy verify fixtures.json` shows, before go-live,
   how the configured profile treats the payloads a tenant is worried about: rejected,
   dropped, redacted or accepted, per fixture. A financial pack ships in
-  [`examples/policy/financial-fixtures.json`](examples/policy/financial-fixtures.json).
+  [`examples/policy/financial-fixtures.json`](https://github.com/CyKiller/stepstitch/blob/main/examples/policy/financial-fixtures.json).
 - **Support drafts.** Flat, sanitized ServiceNow incident, Salesforce case and Genesys
   context drafts are built from a structure-only summary, never from raw footsteps or the
   user id. Direct writes to a system of record stay behind host governance.
 - **Copilot-safe surface.** Read-only and draft endpoints plus an OpenAPI tool pack
-  ([`copilot/`](copilot)) for a Microsoft Copilot Studio agent, with no delete, retention,
-  kill-switch, raw-read or direct-write operation. See [`copilot/SETUP.md`](copilot/SETUP.md).
-- **Compliance evidence.** [`COMPLIANCE-EVIDENCE.md`](COMPLIANCE-EVIDENCE.md) is generated
+  ([`copilot/`](https://github.com/CyKiller/stepstitch/tree/main/copilot)) for a Microsoft Copilot Studio agent, with no delete, retention,
+  kill-switch, raw-read or direct-write operation. See [`copilot/SETUP.md`](https://github.com/CyKiller/stepstitch/blob/main/copilot/SETUP.md).
+- **Compliance evidence.** [`COMPLIANCE-EVIDENCE.md`](https://github.com/CyKiller/stepstitch/blob/main/COMPLIANCE-EVIDENCE.md) is generated
   from the live scrub policy (`npm run evidence`), and a test keeps it equal to the code.
 
-The frozen contracts are in [`contracts/stepstitch.md`](contracts/stepstitch.md), and the
-threat model is in [`docs/THREAT-MODEL.md`](docs/THREAT-MODEL.md).
+The frozen contracts are in [`contracts/stepstitch.md`](https://github.com/CyKiller/stepstitch/blob/main/contracts/stepstitch.md), and the
+threat model is in [`docs/THREAT-MODEL.md`](https://github.com/CyKiller/stepstitch/blob/main/docs/THREAT-MODEL.md).
 
 </details>
 
@@ -496,13 +476,13 @@ Everything in this repository is Apache-2.0: the SDK, the privacy and reproducti
 the MCP connector and the ServiceNow, Salesforce and Genesys adapters. The adapter framework
 (`integrations/base.py`: `TraceSummary`, `DraftAdapter`, `assert_flat`) is the public
 extension point. A host injects adapters with `create_stepstitch_router(draft_adapters=...)`,
-and anyone can add their own the same way ([docs/connectors.md](docs/connectors.md)).
+and anyone can add their own the same way ([docs/connectors.md](https://github.com/CyKiller/stepstitch/blob/main/docs/connectors.md)).
 
 The core never imports a concrete adapter, and adapters only see the sanitized
 `TraceSummary`. This is a layering rule, not a licensing one, enforced by
-[`service/tests/test_open_core_boundary.py`](service/tests/test_open_core_boundary.py) and
-the import-linter contract in [`service/pyproject.toml`](service/pyproject.toml). See
-[`COMMERCIAL.md`](COMMERCIAL.md) for the licensing statement.
+[`service/tests/test_open_core_boundary.py`](https://github.com/CyKiller/stepstitch/blob/main/service/tests/test_open_core_boundary.py) and
+the import-linter contract in [`service/pyproject.toml`](https://github.com/CyKiller/stepstitch/blob/main/service/pyproject.toml). See
+[`COMMERCIAL.md`](https://github.com/CyKiller/stepstitch/blob/main/COMMERCIAL.md) for the licensing statement.
 
 </details>
 
@@ -515,11 +495,11 @@ npm test          # includes the redaction-proof gate
 npm run build
 ```
 
-[CONTRIBUTING.md](CONTRIBUTING.md) has the full test matrix and the pull request checklist.
-Security reports go to [SECURITY.md](SECURITY.md), and releases follow
-[docs/RELEASING.md](docs/RELEASING.md).
+[CONTRIBUTING.md](https://github.com/CyKiller/stepstitch/blob/main/CONTRIBUTING.md) has the full test matrix and the pull request checklist.
+Security reports go to [SECURITY.md](https://github.com/CyKiller/stepstitch/blob/main/SECURITY.md), and releases follow
+[docs/RELEASING.md](https://github.com/CyKiller/stepstitch/blob/main/docs/RELEASING.md).
 
 ## Documentation
 
-The [docs index](docs/README.md) lists every guide, grouped by job: trying it, connecting an
+The [docs index](https://github.com/CyKiller/stepstitch/blob/main/docs/README.md) lists every guide, grouped by job: trying it, connecting an
 app, building on the API, operating and security, and contributing and releasing.
