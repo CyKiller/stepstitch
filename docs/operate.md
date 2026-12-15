@@ -28,12 +28,12 @@ long-lived bearer tokens, and it can issue narrower agent tokens.
 | Ingest token (`STEPSTITCH_INGEST_TOKEN`) | your app's **server** route, never browser code | send reports (`POST /session`) and read a report's three-key status | Local: printed by `stepstitch start`. A host: you set it in the environment. |
 | Admin token (`STEPSTITCH_ADMIN_TOKEN`) | the operator, in the console | read evidence, drafts and configuration; manage agent tokens | Local: the part of the dashboard address after `#ss=`. A host: you set it, or use OIDC sign-in instead. |
 | Agent token, `summaries`, `repros` or `drafts` scope (starts with `ssa_`) | a coding agent, a custom console | read what its scope allows; it cannot record a verdict | the console, `POST /admin/agents`, or `stepstitch start --connect` |
-| Agent token, `verify` scope | CI, as the `STEPSTITCH_VERIFY_TOKEN` secret | fetch a reproduction and post a measured result, nothing else | the console (its Setup page offers one), or `POST /admin/agents` |
+| Agent token, `verify` scope | CI, as the `STEPSTITCH_VERIFY_TOKEN` secret | fetch a reproduction, post a measured result, read and download the FixProof statement, and add or change links on traces it verified; nothing else | the console (its Setup page offers one), or `POST /admin/agents` |
 
 Set the two long-lived tokens in the environment, as described in [DEPLOY.md](DEPLOY.md).
 With OIDC sign-in, people sign in instead of sharing the admin token, and the SDK still uses
-the ingest token. Scoped agent tokens are enforced only in shared-admin-token mode; under
-OIDC, CI posts results with an OIDC admin identity.
+the ingest token. Scoped agent tokens work the same way in both modes: the host checks each
+`ssa_` token against its scope whether operators sign in with OIDC or share the admin token.
 
 Do not give an agent or a CI job the admin token. Use the narrowest scope that works:
 `repros` for a coding agent or a console, `verify` for CI. Which scope reaches which route is

@@ -42,11 +42,11 @@ number is build time a *user* would not pay, but B still loses on criterion 3 (u
 and 4 (three build targets + signing for one maintainer). Local macOS dev machine (warm
 uv cache): shim → engine output in ~3.3s.
 
-**Finding (2026-07-30):** PyPI `stepstitch-service==0.8.0` predates the
-`[project.scripts]` console entry (landed post-tag in `1392a33`), so the shim's pinned
-version must be the **first release published after that commit**; until then CI tests
-via `STEPSTITCH_SERVICE_SPEC=./service`. Publishing the next service release is therefore
-a Phase 1 prerequisite.
+**Finding (2026-07-30, resolved):** PyPI `stepstitch-service==0.8.0` predated the
+`[project.scripts]` console entry, so the shim could not pin it. Resolved: the shim now pins
+the current release (`stepstitch.serviceVersion` in `packages/cli-shim/package.json`, moved
+in lockstep with the engine by release-please), and that release carries the console entry.
+CI can still test an unreleased engine via `STEPSTITCH_SERVICE_SPEC=./service`.
 
 ## Rationale for provisional A
 
@@ -70,5 +70,5 @@ a Phase 1 prerequisite.
   runners) → escalate B (accept the signing toil) with C as the interim.
 - uv availability regressing (license/distribution change) → B.
 
-Revisit at Phase 1 exit: if alpha users report bootstrap friction the matrix didn't
-catch, B's signing cost gets re-priced against real adoption data.
+Revisit if users report bootstrap friction the matrix didn't catch: B's signing cost then
+gets re-priced against real adoption data.

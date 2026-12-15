@@ -54,7 +54,7 @@ Redaction rules (enforced in `src/redaction.ts`, proven in
   "footsteps": [ /* UserFootstep[] */ ],
   "consent_version": "v1 | null",
   "metadata": {
-    "sdk_version": "0.4.0", "sdk_build": "<git-short-sha>",
+    "sdk_version": "0.15.0", "sdk_build": "<git-short-sha>",
     "viewport": "1280x720", "user_agent": "..."
   }
 }
@@ -64,7 +64,7 @@ Redaction rules (enforced in `src/redaction.ts`, proven in
 
 - **Write auth:** any authenticated user; the trace is bound to the caller's `user_id`.
 - **Read auth (operator):** admin role only; every read writes an access audit event.
-- **`metadata.sdk_build`** carries the SDK's stamped build hash (§5b) for incident
+- **`metadata.sdk_build`** carries the SDK's stamped build hash for incident
   forensics — it ties a stored trace to an exact, reproducible build.
 
 ### Server-side scrubber (the trust boundary)
@@ -215,14 +215,17 @@ field.
 
 ### Operator & maintenance surface (admin only, audited)
 
-Every operator route requires the admin role and emits an audit event. The **Agent
+Every operator route accepts the admin role and emits an audit event. The **Agent
 surface** column says whether the route is also exposed to agents through the
-MCP/OpenAPI connector:
+MCP/OpenAPI connector. Separately, the host lets a scoped agent token reach some routes over
+HTTP (default-deny, by the rule table in `host/agents.py`). For every route and its agent
+scopes, see [docs/api-reference.md](../docs/api-reference.md).
+
 
 - **✅ agent-safe** — one of the thirteen `COPILOT_SAFE_OPERATIONS`; read-only or draft-only,
   structure-derived, exposed via the MCP server and `openapi-v2.json`.
-- **admin-only** — operator-only; never an agent/MCP tool (carries `explanation`, raw
-  bodies, or governance/verification reads).
+- **admin-only** — never an MCP/OpenAPI tool (carries `explanation`, raw bodies, or
+  governance/verification reads). A row says when a scoped agent token may also call it.
 
 **Egress guard.** Every JSON response to an agent token, and every MCP tool result
 whatever token the MCP server holds, passes `guard_outbound`
@@ -255,7 +258,7 @@ reported in an `X-StepStitch-Egress` header, so a signature is never broken. Pro
 | `GET /audit` | governance read of the durable audit trail, newest first; `?before=<cursor>` continues from a page's `next` (an opaque cursor; `next` is null at the end; a malformed cursor is a 400) | admin-only | `stepstitch.audit_read` |
 | `GET /session/{id}/verifications` | verification history for a trace | admin-only | `stepstitch.verifications` |
 | `GET /corpus` | regression corpus (reproduced failures by verdict) | admin-only | `stepstitch.corpus` |
-| `POST /session/{id}/verify` | CI reports the repro outcome; StepStitch derives + stores the verdict, refereed (`repro_mismatch` / `tests_modified` / `unverified_template` are never a fix — see docs/integrations/verified-fix.md) | admin-only | `stepstitch.verify` |
+| `POST /session/{id}/verify` | CI reports the repro outcome; StepStitch derives + stores the verdict, refereed (`repro_mismatch` / `tests_modified` / `unverified_template` are never a fix — see docs/integrations/verified-fix.md) | admin-only; also a `verify` agent token (CI), the only scope that can record a verdict | `stepstitch.verify` |
 | `POST /session/{id}/github/issue` | Repair Loop: open/label a GitHub issue from the summary (off unless a bridge is injected) | admin-only · human-gated | `stepstitch.github_issue` |
 | `POST /session/{id}/github/pr` | Repair Loop: open a regression-test PR (dry-run default; never merges) | admin-only · human-gated | `stepstitch.github_pr` |
 | `POST /session/{id}/deliver` | optional governed direct-write of the sanitized draft (off unless writers injected; dry-run default; named approver + idempotency key) | admin-only · human-gated | `stepstitch.deliver` |
@@ -284,12 +287,16 @@ warnings as a header comment block in the generated repro.
 
 ### Org-wide kill switch
 
-The router accepts a `capture_enabled` callable (the host wires it to a tenant-config
-flag). When it returns falsy, `POST /session` is refused with **503** and no row is
-written — the first action in an incident-response runbook, halting capture tenant-wide
-without a redeploy. A broken/erroring flag **fails safe** (capture OFF). Reads, deletes,
-and purge stay available so operators can still respond. This complements the SDK-side
-`disable()`, which kills a single browser instance.
+The router accepts a `capture_enabled` callable, available to any host that embeds
+`create_stepstitch_router`. When it returns falsy, `POST /session` is refused with **503**
+and no row is written, halting capture tenant-wide without a redeploy. A broken/erroring
+flag **fails safe** (capture OFF). Reads, deletes, and purge stay available so operators
+can still respond.
+
+The shipped host (`server/app.py`, `stepstitch start`) does not pass `capture_enabled`, so
+it has no org-wide switch. On that host, stop capture with the SDK's `disable()` in your
+app (it kills capture in each browser instance), and bound what reports cost with the
+built-in ingest limits (`service/stepstitch_service/ingest_limits.py`; see docs/DEPLOY.md).
 
 ## Consent & privacy signals
 
@@ -308,12 +315,12 @@ and purge stay available so operators can still respond. This complements the SD
   erasing a body never destroys the record of who touched it.
 - **Right-to-delete:** delete-by-user removes bodies; the deletion audit record is kept.
 
-## Local runner security (normative — precedes any runner implementation)
+## Local runner security (normative; enforced by runner.py and its tests)
 
-Any component that executes a compiled reproduction on a developer machine (the Phase 2
-"Reproduce locally" runner and everything built on it) MUST satisfy all of the following.
-These requirements are written before the runner exists so the implementation is held to
-them, not the reverse. Each MUST maps to a test in the release that ships the runner.
+Any component that executes a compiled reproduction on a developer machine (the
+"Reproduce locally" runner, `service/stepstitch_service/runner.py`, and everything built on
+it) MUST satisfy all of the following. Each MUST maps to a test in
+`service/tests/test_runner.py`.
 
 **Execution limits**
 - A strict wall-clock timeout per run; on expiry the browser process tree is killed.

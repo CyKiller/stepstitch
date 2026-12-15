@@ -97,9 +97,13 @@ root `Dockerfile` builds it and `railway.json` health-checks `/healthz`.
 | `DATABASE_URL` | yes | **Railway Postgres** (auto) | added when you attach the Postgres plugin |
 | `PORT` | — | **Railway** (auto) | the Dockerfile binds uvicorn to `$PORT` |
 | `STEPSTITCH_ADMIN_TOKEN` | yes (unless SSO) | you | bearer for operator reads/exports, and for registering scoped agents. **Not** what an MCP connector should carry — issue a `repros` agent token instead. Not required when OIDC SSO is enabled (below) |
-| `STEPSTITCH_INGEST_TOKEN` | yes | you | bearer the SDK/clients use to POST traces |
-| `STEPSTITCH_PROFILE` | no (default FS) | you | `financial-services-enterprise` / `healthcare-strict` / `internal-enterprise` / `open-source-default` |
+| `STEPSTITCH_INGEST_TOKEN` | yes | you | bearer your app's **server** route uses to forward reports (`POST /session`). The SDK carries no token; never put this in browser code |
+| `STEPSTITCH_PROFILE` | no (default FS) | you | `financial-services-enterprise` / `financial-services-strict` / `healthcare-strict` / `internal-enterprise` / `open-source-default` |
 | `RETENTION_DAYS` | no (default 30) | you | trace-body retention window |
+| `RETENTION_PURGE_INTERVAL_SECONDS` | no (default 3600) | you | how often the host purges expired trace bodies; `0` turns the automatic purge off (the admin purge endpoint still works) |
+| `STEPSTITCH_SIGNING_KEY` | no | you | signs Evidence Attestation and FixProof documents: an Ed25519 seed (64 hex characters, or the path of the file `stepstitch proof keygen` writes) signs natively; any other value is passed to cosign. Unset, documents are unsigned. See [evidence-attestation.md](evidence-attestation.md) |
+| `STEPSTITCH_SIGNING_KEY_ID` | no (default `stepstitch-host`) | you | key id recorded with an Ed25519 signature |
+| `STEPSTITCH_DEMO_MODE` | no (default off) | you | `1` mounts the read-only sample console at `/demo` (its own in-memory store, no credentials); leave it off for a private deployment |
 | `STEPSTITCH_ENABLE_ADAPTERS` | no (default on) | you | `0` to run open-core only (no ServiceNow/Salesforce/Genesys drafts) |
 | `STEPSTITCH_APP_BASE_URL` | no (recommended) | you | base URL of **your application under test** — where generated reproductions point. Unset, every repro targets `http://localhost:3000` and cannot run in CI. A per-project override lives at `PUT /admin/config/repro`. |
 
@@ -110,7 +114,9 @@ railway variables \
   --set "STEPSTITCH_PROFILE=financial-services-enterprise"
 ```
 
-Then point the SDK at `https://<your-app>.up.railway.app/api/stepstitch/v1/session`.
+Then have your app's server route forward reports to
+`https://<your-app>.up.railway.app/api/stepstitch/v1/session` with the ingest token, and point
+the SDK's `ingestEndpoint` at that server route. The browser never holds the token.
 
 For the MCP connector, **do not hand an agent the admin token.** Register a scoped agent
 (`POST /admin/agents` with `{"scope": "repros"}`, or `stepstitch connect <agent>` locally)
@@ -171,24 +177,29 @@ DATABASE_URL=... alembic upgrade head
 The baseline revision `0001` applies `server.db.SCHEMA_SQL` verbatim, so the migrated
 schema is identical to the idempotent `ensure_schema` used by the test harness.
 
-**Adopting Alembic on an existing (pre-Alembic) database.** A database created by an
-earlier release already has the three tables but no `alembic_version` row. The baseline is
-written with `CREATE TABLE IF NOT EXISTS`, so the first boot on this release stamps the DB
-to `0001` cleanly with no data loss. To keep the version table honest, **ship this
-baseline-bearing release on its own and let every environment boot on it once (so each DB
-is stamped to `0001`) before introducing any `0002`.** For a live DB you can pre-stamp
-without running DDL: `cd server && DATABASE_URL=... alembic stamp head`.
+The revisions after the baseline (`server/migrations/versions/0002_*` onward) add tables
+and columns with `CREATE TABLE IF NOT EXISTS` / `ADD COLUMN IF NOT EXISTS`, so each one applies
+cleanly over a schema that `ensure_schema` already created.
 
-**Multiple instances starting at once.** The baseline is fully idempotent, so concurrent
-startups are safe. A *future non-idempotent* migration (e.g. an `ALTER TABLE` or a
-backfill) is not — two instances racing `upgrade head` could both attempt it. For such
-migrations, run them as a one-shot job / init step (not in every instance's `lifespan`),
-or guard `command.upgrade` with a Postgres advisory lock.
+**Upgrading an existing database.** A database that already has an `alembic_version` row is
+brought to head at the next boot; nothing else is needed. A database created before Alembic
+(the tables exist, no `alembic_version` row) is also safe to boot: every revision runs from
+`0001` and, being idempotent, leaves existing tables and data in place. To record the version
+without running any DDL instead, stamp it: `cd server && DATABASE_URL=... alembic stamp head`
+(only when the schema already matches head).
+
+**Multiple instances starting at once.** The shipped revisions are idempotent, so concurrent
+startups are safe. A future non-idempotent migration (a backfill, say) would not be — two
+instances racing `upgrade head` could both attempt it. For such a migration, run it as a
+one-shot job or init step (not in every instance's `lifespan`), or guard `command.upgrade`
+with a Postgres advisory lock.
 
 ### Ingest limits — what a report may cost
 
-The ingest token is in every customer's page, so anyone can read it and send reports. The
-host bounds what that costs, on by default (`service/stepstitch_service/ingest_limits.py`):
+The SDK carries no token: reports go through your app's server route, which holds the
+ingest token. That route is open to anyone who can load your page, so anyone can cause a
+report to be sent. The host bounds what that costs, on by default
+(`service/stepstitch_service/ingest_limits.py`):
 
 | Setting | Default | Over the limit |
 |---|---|---|
@@ -219,6 +230,7 @@ weaken it. Pick per vertical (drift-guarded by `test_profiles.py`):
 | Profile | free-text | forbidden keys |
 |---|---|---|
 | `financial-services-enterprise` (default) | scrub | drop |
+| `financial-services-strict` | disabled | reject (422); labels always masked, and only operator-approved `data-testid` selectors and operator-declared route templates are accepted |
 | `healthcare-strict` | disabled | reject (422) |
 | `internal-enterprise` | scrub (longer notes) | drop |
 | `open-source-default` | scrub | drop |

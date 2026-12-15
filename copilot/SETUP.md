@@ -37,8 +37,9 @@ The sections below cover the **OpenAPI custom connector** path.
 
 1. Power Platform → **Custom connectors → New → Import an OpenAPI file**.
 2. Upload `copilot/openapi-v2.json`.
-3. Set the host to your StepStitch deployment; security = OAuth2/bearer (same SSO the
-   StepStitch admin API already uses — these tools are admin-only and audited).
+3. Set the host to your StepStitch deployment; security = bearer token. Use a `drafts`
+   agent token issued with `POST /admin/agents` (or the console's Agents page), never the
+   admin token. These tools are read/draft only, and every call is audited.
 4. Test `GetTraceSummary` against a known trace id.
 
 ## 2. Build the agent

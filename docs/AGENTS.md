@@ -25,8 +25,9 @@ tools = build_function_tool_specs()   # pass straight to the model's tools= para
 ```
 
 The model emits a tool call (`get_trace_summary`, `generate_playwright_repro`, …); your
-harness routes it to the deployed StepStitch service (carrying the admin token — auth stays
-in your stack, not the model). The MCP `dispatch_tool(name, args, call_route)` helper shows
+harness routes it to the deployed StepStitch service, carrying a scoped agent token
+(`repros`, or `drafts` if it calls the export previews) and never the admin token. Auth stays
+in your stack, not the model. The MCP `dispatch_tool(name, args, call_route)` helper shows
 the exact request shape per tool if you want to reuse it.
 
 ## The repro → fix → verify loop (where the loop lives)
