@@ -15,4 +15,4 @@ psycopg2-binary>=2.9
 # an old resolver cache or constraints file can never install a version with a known CVE.
 anyio>=4.16.0
 h11>=0.16.0
-idna>=3.15
+idna>=3.22
