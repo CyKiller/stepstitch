@@ -8,6 +8,7 @@ tool actually drives the real service (audited, sanitized, no NPI).
 import json
 from pathlib import Path
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -243,3 +244,32 @@ def run(coro):
     # Fresh loop per call → order-independent (asyncio.get_event_loop() raises on 3.12+
     # when no loop is current).
     return asyncio.run(coro)
+
+
+@pytest.mark.parametrize("value", [
+    "../maintenance/purge-expired?x=", "a/b", "a?dry_run=false", "a#frag", "..%2fadmin",
+    "a\\b", ".", "..", "", " ", "a\nb",
+])
+def test_an_argument_that_could_name_another_route_is_refused(value):
+    """A tool argument is one segment of one route. Substituted raw, ``../`` walked an agent
+    from a safe tool to any POST route the server's token could reach. Refused, not
+    percent-encoded: a proxy may decode ``%2F`` again before the service routes it."""
+    async def call_route(method, path, query):
+        raise AssertionError(f"dispatched {path}")
+
+    with pytest.raises(ValueError, match="trace_id"):
+        run(dispatch_tool("create_export_preview", {"trace_id": value}, call_route))
+
+
+@pytest.mark.parametrize("value", [
+    "123e4567-e89b-12d3-a456-426614174000", "trc_demo_transfer_fixed", "trace.v2~a:b",
+])
+def test_an_ordinary_identifier_is_passed_through_unchanged(value):
+    seen = []
+
+    async def call_route(method, path, query):
+        seen.append(path)
+        return {}
+
+    run(dispatch_tool("create_export_preview", {"trace_id": value}, call_route))
+    assert seen == [f"/session/{value}/export-preview"]
