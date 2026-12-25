@@ -23,7 +23,7 @@ a confirmation away, never grant one:
 |---|---|
 | reported `script_sha256` differs from the spec StepStitch compiles for the trace now | `repro_mismatch` |
 | `changed_test_paths` is non-empty | `tests_modified` |
-| would-be `confirmed_fixed`, but the report lacks `script_sha256`, `template_version` (>= 2) or `changed_test_paths` | `unverified_template` |
+| would-be `confirmed_fixed`, but the report lacks `script_sha256`, `template_version` (>= 3) or `changed_test_paths` | `unverified_template` |
 
 `repro_mismatch` and `tests_modified` replace any outcome — the run is not evidence either way.
 `unverified_template` replaces only `confirmed_fixed`; an old workflow's `not_fixed` or
@@ -46,17 +46,21 @@ good as it was); `repro_mismatch` and `tests_modified` move a shape nowhere, and
 | `green` | checks out `fix_ref` (default the dispatched SHA), runs the same repro — expected to PASS |
 | `report` | posts the two **measured** outcomes to `/verify` |
 
-If either run does not complete (bad ref, app failed to boot), `report` records **nothing**
-rather than guessing. A verdict resting on an assumed failure is not evidence — an earlier
+If either run does not reach an answer, `report` records **nothing** rather than guessing. A
+half reaches an answer in two ways only: the test passed, or an assertion in it failed. A
+timeout, an app that was not reachable, a browser that would not start and a spec that would
+not load all exit with code 1 too, and none of them says the bug is present. (Template
+version 2 read them all as a failing test, so a slow red half and a normal green half became
+a confirmed fix.) The job log names the reason. A verdict resting on an assumed failure is not evidence — an earlier
 version of this template hardcoded `pre_passed: false`, and it is the reason this section
 exists.
 
-## The fixing agent is not the referee (template version 2)
+## The fixing agent is not the referee
 
 CI runs in the repository the fixing agent edits. Template version 1 downloaded the spec into
 `tests/stepstitch/` and ran it under the repository's own `playwright.config`, so a fix branch
 could edit the spec, add specs beside it, set `retries`/`testDir`, or edit the workflow, and
-StepStitch would record `confirmed_fixed` anyway. Version 2 closes that:
+StepStitch would record `confirmed_fixed` anyway. Since version 2:
 
 1. `GET /session/{id}/playwright` sends `X-StepStitch-Script-SHA256`: the sha256 of the exact
    UTF-8 bytes of `playwright_code` (`/playwright/download` carries the same header).
@@ -68,16 +72,16 @@ StepStitch would record `confirmed_fixed` anyway. Version 2 closes that:
    `npx playwright test --config $RUNNER_TEMP/stepstitch/playwright.config.js`, a config the
    workflow writes (`retries: 0`, `workers: 1`, `testDir` = that directory). The repo's
    Playwright config is never read.
-3. `report` lists `git diff --name-only <base>...<fix>` and keeps the tests, test config and
+3. `report` lists `git diff --name-only --no-renames <base>...<fix>` and keeps the tests, test config and
    CI files: anything under `tests/`, `test/`, `__tests__/`, `e2e/` (at any depth) or
    `.github/workflows/`, and files named `*.spec.*`, `*.test.*`, `playwright.config.*`,
    `vitest.config.*`, `jest.config.*`, `cypress.config.*`, `pytest.ini`, `conftest.py`
-   (`CHANGED_TEST_PATH_ERE` in `github_bridge/workflow.py`). A deleted test counts.
+   (`CHANGED_TEST_PATH_ERE` in `github_bridge/workflow.py`). A deleted test counts, and so does one that was moved away.
 4. `report` refuses to post if the two halves ran different specs, and otherwise sends
    `script_sha256`, `changed_test_paths` and `template_version` with the measured outcomes.
 5. `/verify` recompiles the spec and applies the referee table above.
 
-**Existing workflows must be regenerated.** A copy of the version-1 template keeps working —
+**Existing workflows must be regenerated.** A copy from before template version 3 keeps working —
 `/verify` still answers 200 and records the outcome — but a red->green from it is recorded as
 `unverified_template`, never `confirmed_fixed`. The same holds for any hand-rolled CI report
 that does not send the three referee fields (the console's copy-paste snippet included).
@@ -120,7 +124,7 @@ The admin can call all of them; which agent scopes reach which route is in the
 - `POST /stepstitch/v1/session/{id}/verify` — body
   `{ "pre_passed": bool, "post_passed": bool|null, "fix_ref": "...", "run_url": "...",
   "base_commit": "<40-hex>", "fixed_commit": "<40-hex>", "script_sha256": "<64-hex>",
-  "changed_test_paths": ["..."], "template_version": 2 }` -> stores the derived verdict and
+  "changed_test_paths": ["..."], "template_version": 3 }` -> stores the derived verdict and
   answers with it plus a `referee` object (`outcome_verdict`, `expected_script_sha256`, and the
   reported fields). Everything after `post_passed` is optional; see the referee table for what
   omitting the last three costs. The verification table has no column for the referee fields,

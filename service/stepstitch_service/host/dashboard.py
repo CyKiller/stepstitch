@@ -5453,7 +5453,7 @@ DASHBOARD_HTML = r"""<!doctype html>
       "\n# Only pre=fail -> post=pass is a fix, and only a refereed report confirms it:" +
       "\n# a report like this one (no script_sha256 / changed_test_paths /" +
       "\n# template_version) lands as unverified_template. Use the generated" +
-      "\n# stepstitch-repro workflow (template v2) to record confirmed_fixed.";
+      "\n# stepstitch-repro workflow (template v3) to record confirmed_fixed.";
 
     if (list.length) {
       var rows = list.map(function (v) {

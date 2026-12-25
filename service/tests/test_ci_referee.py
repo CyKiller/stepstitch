@@ -381,7 +381,7 @@ def test_template_reports_hash_and_changed_test_paths():
         assert "script_sha256" in _doc()["jobs"][job]["outputs"]
     assert '\\"script_sha256\\": \\"$SCRIPT_SHA\\"' in t
     assert '\\"changed_test_paths\\": $CHANGED_TEST_PATHS' in t
-    assert 'git diff --name-only -z "$BASE_SHA...$FIX_SHA"' in t
+    assert 'git diff --name-only --no-renames -z "$BASE_SHA...$FIX_SHA"' in t
     assert CHANGED_TEST_PATH_ERE in t
 
 
@@ -511,3 +511,133 @@ def test_changed_paths_step_really_lists_only_test_files(tmp_path):
                           env=env, capture_output=True)
     assert proc.returncode != 0
     assert "paths=" not in out.read_text()
+
+
+@pytest.mark.skipif(shutil.which("git") is None or shutil.which("bash") is None,
+                    reason="needs git and bash")
+def test_a_test_moved_out_of_the_way_is_still_a_changed_test(tmp_path):
+    """git reports a rename as its new name only, so moving a test somewhere it no longer
+    runs left an empty list, which reads as "the fix touched no tests"."""
+    def git(*args):
+        return subprocess.run(["git", *args], cwd=tmp_path, check=True, capture_output=True,
+                              text=True).stdout.strip()
+
+    git("init", "-q")
+    git("config", "user.email", "t@example.invalid")
+    git("config", "user.name", "t")
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "pay.spec.ts").write_text("test('pay', () => {})\n" * 20)
+    git("add", ".")
+    git("commit", "-qm", "base")
+    base = git("rev-parse", "HEAD")
+    git("mv", "tests/pay.spec.ts", "pay.txt")
+    git("commit", "-qm", "fix")
+    out = tmp_path / "gh_output"
+    out.write_text("")
+    env = dict(os.environ, BASE_SHA=base, FIX_SHA=git("rev-parse", "HEAD"),
+               GITHUB_OUTPUT=out.as_posix(), RUNNER_TEMP=tmp_path.as_posix())
+    proc = subprocess.run([_BASH, "-e", "-s"], cwd=tmp_path, env=env, capture_output=True,
+                          input=_step("report", "changed").get("run").encode("utf-8"))
+    assert proc.returncode == 0, proc.stderr.decode("utf-8", "replace")
+    assert 'paths=["tests/pay.spec.ts"]' in out.read_text()
+
+
+# --- what one half of the workflow may report --------------------------------------------
+
+def _report(status=None, *messages, errors=()):
+    """A Playwright JSON report of one test, reduced to the fields the workflow reads."""
+    doc = {"suites": [], "errors": [{"message": m} for m in errors]}
+    if status is not None:
+        doc["suites"] = [{"specs": [{"tests": [{"results": [
+            {"status": status, "errors": [{"message": m} for m in messages]}]}]}]}]
+    return doc
+
+
+_ASSERTION = "Error: \x1b[2mexpect(\x1b[22mreceived).toBeLessThan(expected)\n\nReceived: 500"
+_NAMED_ASSERTION = ("Error: the reported TypeError must not reproduce\n\n"
+                    "expect(received).toBe(expected) // Object.is equality")
+
+
+def _half(tmp_path, report, exit_code=1):
+    """Run the template's own "Record the outcome" step on a report; return its outputs."""
+    def git(*args):
+        subprocess.run(["git", *args], cwd=tmp_path, check=True, capture_output=True)
+
+    git("init", "-q")
+    git("-c", "user.email=t@example.invalid", "-c", "user.name=t", "commit", "-qm", "x",
+        "--allow-empty")
+    ss_dir = tmp_path / "stepstitch"
+    ss_dir.mkdir()
+    if report is not None:
+        (ss_dir / "results.json").write_text(
+            report if isinstance(report, str) else json.dumps(report), encoding="utf-8")
+    out = tmp_path / "gh_output"
+    out.write_text("")
+    env = dict(os.environ, GITHUB_OUTPUT=out.as_posix(), RUNNER_TEMP=tmp_path.as_posix(),
+               SCRIPT_SHA=GOOD, RUN_OUTCOME="success" if exit_code == 0 else "failure")
+    proc = subprocess.run([_BASH, "-e", "-s"], cwd=tmp_path, env=env, capture_output=True,
+                          input=_step("red", "Record the outcome")["run"].encode("utf-8"))
+    assert proc.returncode == 0, proc.stderr.decode("utf-8", "replace")
+    pairs = dict(line.split("=", 1) for line in out.read_text().splitlines() if "=" in line)
+    return pairs, (proc.stdout + proc.stderr).decode("utf-8", "replace")
+
+
+_needs_node = pytest.mark.skipif(
+    not all(shutil.which(tool) for tool in ("git", "bash", "node")),
+    reason="needs git, bash and node")
+
+
+@_needs_node
+@pytest.mark.parametrize("message", [_ASSERTION, _NAMED_ASSERTION])
+def test_a_failed_assertion_is_a_measured_failure(tmp_path, message):
+    outputs, _ = _half(tmp_path, _report("failed", message))
+    assert (outputs["ran"], outputs["passed"]) == ("true", "false")
+    assert outputs["script_sha256"] == GOOD
+
+
+@_needs_node
+def test_a_passing_test_is_a_measured_pass(tmp_path):
+    outputs, _ = _half(tmp_path, _report("passed"), exit_code=0)
+    assert (outputs["ran"], outputs["passed"]) == ("true", "true")
+
+
+@_needs_node
+@pytest.mark.parametrize("report,exit_code", [
+    (_report("timedOut", "Test timeout of 120000ms exceeded."), 1),
+    (_report("timedOut", "Test timeout of 120000ms exceeded.", _ASSERTION), 1),
+    (_report("failed", "Error: page.goto: net::ERR_CONNECTION_REFUSED at http://x/"), 1),
+    (_report("failed", "Error: browserType.launch: Executable doesn't exist"), 1),
+    (_report("failed", "Error: page.click: Target page, context or browser has been closed"), 1),
+    (_report("failed"), 1),
+    (_report("skipped"), 0),
+    (_report("interrupted"), 1),
+    (_report(errors=["SyntaxError: Unexpected token"]), 1),
+    (_report("passed", errors=["Error: worker process exited unexpectedly"]), 1),
+    (_report("passed"), 1),
+    (_report(), 0),
+    ("not json", 1),
+    (None, 1),
+], ids=["timeout", "timeout-with-assertion", "unreachable", "no-browser", "browser-closed",
+        "no-reason", "skipped", "interrupted", "did-not-load", "worker-died",
+        "pass-but-exit-1", "no-tests", "corrupt-report", "no-report"])
+def test_a_run_that_proves_nothing_is_not_reported(tmp_path, report, exit_code):
+    """Exit code 1 also means "timed out", "the app was not there" and "no browser". A slow
+    red half and a normal green half were recorded as a confirmed fix of a bug that never
+    reproduced."""
+    outputs, log = _half(tmp_path, report, exit_code)
+    assert outputs["ran"] == "false"
+    assert "passed" not in outputs, "an unset value also keeps the confirmed-repro label off"
+    assert "::warning::" in log
+
+
+def test_the_workflow_config_writes_the_report_the_outcome_is_read_from():
+    fetch = _step("red", "Fetch the hash-pinned")["run"]
+    assert "results.json" in fetch and "'json'" in fetch
+    assert "timeout: 120000" in fetch
+    run_step = _step("red", "Run the pinned")["run"]
+    assert 'rm -f "$SS_DIR/results.json"' in run_step
+
+
+def test_a_template_that_counted_timeouts_as_failures_cannot_confirm():
+    assert REFEREE_MIN_TEMPLATE_VERSION == 3
+    assert _ref(VERDICT_CONFIRMED_FIXED, version=2) == VERDICT_UNVERIFIED_TEMPLATE

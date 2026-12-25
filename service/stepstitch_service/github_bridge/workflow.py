@@ -9,7 +9,7 @@ so ``confirmed_fixed`` means StepStitch actually observed the test fail before t
 pass after it. An earlier version of this template hardcoded ``pre_passed: false`` — a verdict
 resting on an assumed red half is not evidence.
 
-**The fixing agent is not the referee** (template version 2). The repository this runs in is
+**The fixing agent is not the referee** (since template version 2). The repository this runs in is
 the one the fixing agent edits, so version 1 could be gamed without StepStitch noticing: the
 fix branch could edit the downloaded spec, add specs beside it, change retries or testDir in
 the repo's own playwright.config, or edit this workflow. Version 2:
@@ -19,13 +19,20 @@ the repo's own playwright.config, or edit this workflow. Version 2:
     StepStitch served it with; a mismatch fails the job and nothing is reported;
   - installs its own Playwright there and runs the spec under a StepStitch-written config
     (``retries: 0``, ``workers: 1``, ``testDir`` = that directory), never the repo's config;
-  - lists the files the fix changed (``git diff --name-only base...fix``) that are tests,
-    test config or CI (``CHANGED_TEST_PATH_ERE``);
+  - lists the files the fix changed (``git diff --name-only --no-renames base...fix``) that
+    are tests, test config or CI (``CHANGED_TEST_PATH_ERE``), a moved test included;
   - reports ``script_sha256``, ``changed_test_paths`` and ``template_version`` to /verify,
     where StepStitch recompiles the spec and rules (verification/verdict.py::referee_verdict):
     a different hash is ``repro_mismatch``, any changed test path is ``tests_modified``, and
     a report without these fields (a version-1 workflow) can never be ``confirmed_fixed`` —
     it lands as ``unverified_template``. Regenerate older copies of this file.
+
+**A half counts only if the test reached an answer** (template version 3). Playwright exits 1
+for a failed assertion, and also for a timeout, an app that was not there and a browser that
+would not start. Version 2 read every one of those as "the bug is present", so a slow red half
+followed by a normal green half was recorded as a confirmed fix. Version 3 reads Playwright's
+JSON report: a pass is a pass, a failed ``expect`` is a failure, and anything else reports
+nothing.
 
 Secrets the customer sets:
   STEPSTITCH_BASE_URL      the StepStitch host. (Careful: the *host process* reads an env var
@@ -44,7 +51,7 @@ import re
 
 # Bumped whenever the report the workflow sends changes meaning. /verify confirms a fix only
 # from a template at least verification.verdict.REFEREE_MIN_TEMPLATE_VERSION.
-REPRO_TEMPLATE_VERSION = 2
+REPRO_TEMPLATE_VERSION = 3
 
 # Paths a fix must not touch for its own verification to count: tests, test config, CI. One
 # POSIX ERE, used verbatim by the workflow's `grep -E` and by is_changed_test_path below, so
@@ -143,7 +150,9 @@ _RUN_REPRO_STEPS = r"""
             workers: 1,
             fullyParallel: false,
             forbidOnly: true,
-            reporter: 'line',
+            // Playwright's default 30s is short for a cold app on a shared runner.
+            timeout: 120000,
+            reporter: [['line'], ['json', { outputFile: __dirname + '/results.json' }]],
           };
           CONFIG
       - name: Run the pinned reproduction under the StepStitch config
@@ -152,24 +161,61 @@ _RUN_REPRO_STEPS = r"""
         run: |
           SS_DIR="$RUNNER_TEMP/stepstitch"
           cd "$SS_DIR"
+          rm -f "$SS_DIR/results.json"
           npx playwright test --config "$SS_DIR/playwright.config.js"
       - name: Record the outcome
         id: result
         env:
           SCRIPT_SHA: ${{ steps.fetch.outputs.sha256 }}
+          RUN_OUTCOME: ${{ steps.run.outcome }}
         run: |
-          echo "ran=true" >> "$GITHUB_OUTPUT"
           # The commit this half actually ran against — resolved from the checkout,
           # never assumed from an input. Carried into the /verify report so the
           # verification row (and any proof built on it) names real commits.
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           # The exact spec this half ran, already checked against StepStitch's pin.
           echo "script_sha256=$SCRIPT_SHA" >> "$GITHUB_OUTPUT"
-          if [ "${{ steps.run.outcome }}" = "success" ]; then
-            echo "passed=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "passed=false" >> "$GITHUB_OUTPUT"
-          fi
+          # Exit code 1 also means "timed out", "the app was not there" and "no browser".
+          # Only a passed test or a failed assertion answers the question; anything else
+          # leaves ran=false, and the report job records nothing.
+          node - "$RUNNER_TEMP/stepstitch/results.json" >> "$GITHUB_OUTPUT" <<'JS'
+          const fs = require('fs');
+          function answer(file, exitedCleanly) {
+            let report;
+            try {
+              report = JSON.parse(fs.readFileSync(file, 'utf8'));
+            } catch (e) {
+              return { why: 'Playwright wrote no readable report' };
+            }
+            const text = (e) => String((e && e.message) || '').replace(/\u001b\[[0-9;]*m/g, '');
+            const results = [];
+            const walk = (suite) => {
+              for (const spec of suite.specs || []) {
+                for (const test of spec.tests || []) results.push(...(test.results || []));
+              }
+              (suite.suites || []).forEach(walk);
+            };
+            (report.suites || []).forEach(walk);
+            const outside = (report.errors || []).map(text);
+            if (outside.length) return { why: outside[0] || 'Playwright could not run it' };
+            if (results.length !== 1) return { why: results.length + ' test results, expected 1' };
+            const errors = (results[0].errors || []).map(text);
+            if (results[0].status === 'passed' && exitedCleanly) return { passed: true };
+            const asserted = (m) => /^(Error: )?expect\(/m.test(m);
+            if (results[0].status === 'failed' && errors.length && errors.every(asserted)) {
+              return { passed: false };
+            }
+            return { why: results[0].status + ': ' + (errors[0] || 'no reason given') };
+          }
+          const got = answer(process.argv[2], process.env.RUN_OUTCOME === 'success');
+          if (got.why === undefined) {
+            console.log('ran=true\npassed=' + got.passed);
+          } else {
+            console.log('ran=false');
+            console.error('::warning::The reproduction did not reach an answer: '
+              + got.why.split('\n')[0].slice(0, 300));
+          }
+          JS
 """
 
 _JOB_OUTPUTS = r"""    outputs:
@@ -254,7 +300,9 @@ jobs:
           done
           # Into a file first, not a pipe: the default `bash -e` has no pipefail, and a
           # failed diff must stop the job, not report an empty (= clean) list.
-          git diff --name-only -z "$BASE_SHA...$FIX_SHA" > "$RUNNER_TEMP/changed-all.z"
+          # --no-renames: a rename is listed by its new name only, which would hide a test
+          # that was moved somewhere it no longer runs.
+          git diff --name-only --no-renames -z "$BASE_SHA...$FIX_SHA" > "$RUNNER_TEMP/changed-all.z"
           tr '\0' '\n' < "$RUNNER_TEMP/changed-all.z" > "$RUNNER_TEMP/changed-all.txt"
           grep -E '""" + CHANGED_TEST_PATH_ERE + r"""' "$RUNNER_TEMP/changed-all.txt" \
             > "$RUNNER_TEMP/changed-tests.txt" || true
@@ -313,7 +361,8 @@ jobs:
       - name: Explain why nothing was reported
         if: ${{ !(""" + _BOTH_RAN + r""") }}
         run: |
-          echo "::warning::A reproduction run did not complete, so no verdict was recorded."
+          echo "::warning::A reproduction run did not reach an answer, so no verdict was recorded."
+          echo "::warning::The red and green jobs say why: a timeout, an unreachable app, a failed setup."
           echo "::warning::StepStitch stores only measured results."
       # Two distinct facts, now that both halves are measured:
       #   the reproduction really failed on the buggy ref  -> confirmed-repro

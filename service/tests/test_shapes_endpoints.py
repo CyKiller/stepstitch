@@ -18,6 +18,7 @@ from stepstitch_service.shapes import (
     STAGE_REPRODUCED,
     STAGE_UNTRIAGED,
 )
+from stepstitch_service.verification.verdict import REFEREE_MIN_TEMPLATE_VERSION
 
 _PFX = "/api/stepstitch/v1"
 
@@ -27,7 +28,8 @@ def _refereed(client, tid):
     the pinned spec's hash, no changed test paths, the template version. Without them a
     red->green is recorded as unverified_template, never confirmed_fixed."""
     sha = client.get(f"{_PFX}/session/{tid}/playwright").headers["X-StepStitch-Script-SHA256"]
-    return {"script_sha256": sha, "changed_test_paths": [], "template_version": 2}
+    return {"script_sha256": sha, "changed_test_paths": [],
+            "template_version": REFEREE_MIN_TEMPLATE_VERSION}
 
 
 class _DB:
