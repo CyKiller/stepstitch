@@ -79,6 +79,16 @@ def route_template(value: str) -> str:
     return joined or "/"
 
 
+def as_page_path(route: str) -> str:
+    """A step's route as a path that starts at the application's root.
+
+    The compiler appends it to the configured address. Without the leading slash it could
+    extend the host instead: ``:@other.example/`` or ``.other.example/`` after
+    ``https://app.example`` is a page on a different machine.
+    """
+    return route if route.startswith("/") else "/" + route
+
+
 # --- Secrets and encoded payloads ---------------------------------------------
 #
 # Applied BEFORE the PII passes. A credential or an encoded blob is one unit: left to
@@ -760,7 +770,7 @@ def scrub_trace_payload(
             _merge_counts(kind_counts, {"timestamp": 1})
             step["timestamp"] = REDACTED_TIMESTAMP
         route = step.get("route", "/")
-        templated = route_template(route if isinstance(route, str) else "/")
+        templated = as_page_path(route_template(route if isinstance(route, str) else "/"))
         if templated != route:
             scrubbed_fields.append(f"footsteps[{i}].route")
         step["route"] = templated
