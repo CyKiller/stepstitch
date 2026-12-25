@@ -14,6 +14,7 @@
  * GPC/DNT suppress submission, and the widget sends only the user's own typed
  * explanation plus the structural footsteps the tracker already holds.
  */
+import { REPORTER_CLASS } from "./redaction.js"
 import type { StepStitchTracker } from "./tracker.js"
 import type { SubmitResult } from "./types.js"
 
@@ -74,7 +75,7 @@ export function mountReporter(options: ReporterOptions): ReporterHandle {
     onSubmit,
   } = options
 
-  const root = element("div", "stepstitch-reporter")
+  const root = element("div", REPORTER_CLASS)
   const trigger = element("button", "stepstitch-reporter__trigger", {
     type: "button",
     textContent: buttonLabel,

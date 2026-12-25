@@ -10,6 +10,7 @@ import { BUILD_HASH } from "./buildinfo.js"
 import {
   buildSelector,
   isBlockedMedia,
+  isReporterElement,
   isSensitiveInput,
   routeTemplate,
   safeLabel,
@@ -173,7 +174,7 @@ export class StepStitchTracker {
   private handleClick(event: Event): void {
     if (!this.canCapture()) return
     const el = event.target as Element | null
-    if (!el || isBlockedMedia(el)) return
+    if (!el || isReporterElement(el) || isBlockedMedia(el)) return
     const clickable = el.closest('button,a,[role="button"],[role="link"],input[type="submit"]')
     if (!clickable) return
     this.push({
@@ -189,6 +190,7 @@ export class StepStitchTracker {
     if (!el) return
     const tag = el.tagName
     if (tag !== "INPUT" && tag !== "TEXTAREA" && tag !== "SELECT") return
+    if (isReporterElement(el)) return
     if (isSensitiveInput(el)) return // never record sensitive fields at all
     this.push({
       ...this.base("input"),
