@@ -47,6 +47,19 @@ _STRUCTURAL_SUFFIXES = ("sha256", "_digest")
 _DIGEST_TOKEN = re.compile(r"(?:sha256:)?\b[0-9a-f]{40,64}\b")
 _CARD_RUN = re.compile(r"\b(?:\d[ -]?){13,19}\b")
 
+# The parts of a compiled reproduction that came from the operator and the compiler, never
+# from the report: the value typed into a field (always the last literal of a ``setField``
+# line) and the application's own origin. A reported quote is escaped inside its literal, so
+# reported text cannot produce either shape. They go out unedited because the script is
+# pinned by hash: rewriting ``qa@example.test`` made CI refuse every sign-in reproduction.
+_SCRIPT_FIELD = "playwright_code"
+_TYPED_VALUE = re.compile(
+    r"(?m)^(  await setField\(page\.locator\('(?:[^'\\\n]|\\.)*'\), ')"
+    r"((?:[^'\\\n]|\\.)*)(?='\);$)")
+_SCRIPT_ORIGIN = re.compile(
+    r"(?m)^  await page\.goto\('(https?://(?:\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9.-]+)(?::\d+)?)(?=[/'])")
+_CHECKLIST_ORIGIN = "Application base URL — points at "
+
 REDACT = "redact"
 SCAN = "scan"
 
@@ -139,6 +152,26 @@ def redact_outbound_text(text: str) -> Tuple[str, Dict[str, int]]:
     return out, counts
 
 
+def _redact_script(code: str) -> Tuple[str, Dict[str, int]]:
+    """:func:`redact_outbound_text` for a compiled reproduction: reported text is guarded
+    as anywhere else, and only what the operator or the compiler put there is exempt."""
+    kept: List[str] = []
+
+    def _keep(text: str) -> str:
+        kept.append(text)
+        return f"\x00K{len(kept) - 1}\x00"
+
+    work = _TYPED_VALUE.sub(lambda m: m.group(1) + _keep(m.group(2)), code)
+    for origin in sorted(set(_SCRIPT_ORIGIN.findall(work)), key=len, reverse=True):
+        token = _keep(origin)
+        work = work.replace(f"page.goto('{origin}", f"page.goto('{token}")
+        work = work.replace(_CHECKLIST_ORIGIN + origin, _CHECKLIST_ORIGIN + token)
+    out, counts = redact_outbound_text(work)
+    for index, original in enumerate(kept):
+        out = out.replace(f"\x00K{index}\x00", original)
+    return out, counts
+
+
 def guard_outbound(doc: Any, mode: str = REDACT) -> Tuple[Any, Dict[str, Any]]:
     """Guard an outbound JSON-shaped document. Never mutates ``doc``.
 
@@ -164,7 +197,8 @@ def guard_outbound(doc: Any, mode: str = REDACT) -> Tuple[Any, Dict[str, Any]]:
         if isinstance(value, str):
             if instruction_like(value) and path not in flagged:
                 flagged.append(path)
-            out, counts = redact_outbound_text(value)
+            script = path.rpartition(".")[2] == _SCRIPT_FIELD
+            out, counts = (_redact_script if script else redact_outbound_text)(value)
             _record(path, counts)
             return out
         if isinstance(value, list):

@@ -5,6 +5,9 @@ leaves toward an agent holding an ``ssa_`` token. An operator reading their own 
 may see the (scrubbed) words a customer typed; an agent is a third party to that customer
 and gets structure. Runs against the real local SQLite store, not a fake.
 """
+import hashlib
+
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -206,3 +209,60 @@ def test_a_signed_artifact_is_scanned_and_sent_byte_for_byte(tmp_path):
     assert "_egress" not in as_agent.json()
     body = as_agent.json()
     assert body.get("bundle_sha256") == as_admin.json().get("bundle_sha256")
+
+
+# --- the pinned reproduction an agent or a CI runner downloads ---------------------------
+
+def _pinned_script(client, tid, token):
+    r = client.get(f"{_PFX}/session/{tid}/playwright", headers=_bearer(token))
+    assert r.status_code == 200, r.text
+    return r.json()["playwright_code"], r.headers["X-StepStitch-Script-SHA256"]
+
+
+def _sign_in_report(client, target="#email"):
+    r = client.post(f"{_PFX}/session", headers=_bearer(INGEST), json={
+        "app_id": "tiny-transfer", "explanation": "Sign in does nothing",
+        "footsteps": [
+            {"timestamp": "2026-07-30T12:00:00Z", "type": "navigation",
+             "route": "/login", "label": "[masked]"},
+            {"timestamp": "2026-07-30T12:00:01Z", "type": "input", "route": "/login",
+             "target": target, "label": "[masked]"},
+        ],
+    })
+    assert r.status_code == 200, r.text
+    return r.json()["trace_id"]
+
+
+@pytest.mark.parametrize("scope", ["verify", "repros"])
+def test_a_reproduction_that_types_an_email_matches_its_pinned_hash(tmp_path, scope):
+    """CI hashes the spec it was sent and refuses to run one that does not match the pin.
+    Rewriting the synthetic address the compiler typed made every sign-in form fail."""
+    client, _ = _client(tmp_path)
+    code, pin = _pinned_script(client, _sign_in_report(client), _agent(client, scope))
+    assert "'qa@example.test'" in code
+    assert hashlib.sha256(code.encode("utf-8")).hexdigest() == pin
+
+
+def test_the_configured_email_and_app_address_also_match_the_pin(tmp_path):
+    client, _ = _client(tmp_path)
+    r = client.put("/admin/config/repro", headers=_bearer(ADMIN), json={"config": {
+        "base_url": "http://203.0.113.7:8080",
+        "input_values": {"by_type": {"email": "qa+bot@acme.example"}}}})
+    assert r.status_code == 200, r.text
+    code, pin = _pinned_script(client, _sign_in_report(client), _agent(client, "verify"))
+    assert "'qa+bot@acme.example'" in code and "'http://203.0.113.7:8080/login'" in code
+    assert hashlib.sha256(code.encode("utf-8")).hexdigest() == pin
+
+
+def test_an_address_in_the_reported_text_is_still_redacted_from_the_script(tmp_path):
+    """Only what the compiler typed is exempt. A row stored before today's scrubber can
+    carry a customer's address in a selector, and that still never leaves."""
+    client, conn = _client(tmp_path)
+    tid = _sign_in_report(client)
+    conn.execute("UPDATE stepstitch_traces SET footsteps = ? WHERE id = ?", (json.dumps([
+        {"timestamp": "t", "type": "input", "route": "/login",
+         "target": "[name=\"jane.doe@bank.example\"], 'jane.doe@bank.example');"},
+    ]), tid))
+    code, _ = _pinned_script(client, tid, _agent(client, "repros"))
+    assert "jane.doe@bank.example" not in code
+    assert "'stepstitch-test-value'" in code
