@@ -175,6 +175,27 @@ def test_an_extra_file_in_the_proof_commit_is_refused(repo, tmp_path, capsys):
     assert "helper.py" in capsys.readouterr().out
 
 
+def test_a_file_deleted_under_the_proof_is_refused(repo, tmp_path, capsys):
+    """git pairs a deleted file with a similar new one and lists only the new name. With the
+    deleted lines carried in an unsigned key, the head removed part of the tested code and
+    still looked like a proof-only commit."""
+    rules = "".join(f'  "amounts over {n} need a second approval",\n' for n in range(400))
+    (repo / "rules.json").write_text(f'[\n{rules}  ""\n]\n', encoding="utf-8")
+    _git(repo, "add", "rules.json")
+    _git(repo, "commit", "-q", "-m", "the rest of the fix (commit A)")
+    proof = json.dumps(_proof_for(_code_commit(repo)), indent=2)
+    carrier = proof.rstrip()[:-1] + f', "note": [\n{rules}  ""\n]\n}}\n'
+    assert json.loads(carrier)["statement"] == json.loads(proof)["statement"]
+    _git(repo, "rm", "-q", "rules.json")
+    (repo / "fixproof.json").write_text(carrier, encoding="utf-8")
+    _git(repo, "add", "fixproof.json")
+    _git(repo, "commit", "-q", "-m", "fixproof for HEAD^ (commit B)")
+    head = _git(repo, "rev-parse", "HEAD")
+    assert _git(repo, "diff", "--name-only", "HEAD^", "HEAD") == "fixproof.json"
+    assert _gate(repo, head, _policy_file(tmp_path)) == 1
+    assert "rules.json" in capsys.readouterr().out
+
+
 def test_a_proof_naming_the_head_instead_of_the_parent_is_refused(repo, tmp_path):
     """The old impossible loop, now an attack: a proof claiming to be about the
     commit that CONTAINS it cannot be about tested code."""
