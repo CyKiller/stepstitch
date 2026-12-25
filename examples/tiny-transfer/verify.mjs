@@ -13,11 +13,12 @@
  * Both runs actually happen. Neither outcome is assumed — that is the whole point, and it is
  * why step 6 sends what steps 3 and 5 measured rather than a hardcoded `pre_passed: false`.
  *
- * It also plays by the CI referee's rules, like the generated workflow (template v2): the
+ * It also plays by the CI referee's rules, like the generated workflow (template v3): the
  * reproduction is checked against the X-StepStitch-Script-SHA256 header before it runs, it
  * runs under this script's own Playwright config (retries 0, one worker), and the report
  * carries script_sha256 / changed_test_paths / template_version. Without those StepStitch
- * records `unverified_template`, never `confirmed_fixed`.
+ * records `unverified_template`, never `confirmed_fixed`. A run that proves nothing (a timeout,
+ * an app that is not there) is never reported as a failure: the script stops instead.
  *
  * Usage:
  *   STEPSTITCH_HOST=http://localhost:8000 \
@@ -34,6 +35,8 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs"
 import { createRequire } from "node:module"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
+
+import { answer } from "./outcome.mjs"
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 // Playwright's own CLI, run by this same Node. Not `npx`: on Windows that is npx.cmd, which
@@ -56,8 +59,8 @@ if (!TOKEN) {
 
 const work = join(HERE, ".verify-run")
 // The referee protocol this script speaks — the same report as the generated CI workflow's
-// template version 2 (service/stepstitch_service/github_bridge/workflow.py).
-const REFEREE_TEMPLATE_VERSION = 2
+// template version 3 (service/stepstitch_service/github_bridge/workflow.py).
+const REFEREE_TEMPLATE_VERSION = 3
 
 /**
  * fetch, minus connection pooling. Every request here is one-shot with a Playwright run
@@ -103,18 +106,27 @@ async function fetchReproduction() {
   return { bytes, sha256: actual }
 }
 
-/** Run the reproduction and return whether it PASSED. A failure here is data, not an error. */
+/**
+ * Run the reproduction and return whether it PASSED. A failed assertion is data, not an error.
+ * A run that never reached an answer is an error: reporting it would invent a measurement.
+ */
 function runReproduction(label) {
+  const report = join(work, "results.json")
+  rmSync(report, { force: true })
+  let exitedCleanly = true
   try {
     execFileSync(process.execPath,
-      [PLAYWRIGHT_CLI, "test", "--config", join(work, "config.ts"), "--reporter=line"],
+      [PLAYWRIGHT_CLI, "test", "--config", join(work, "config.ts")],
       { cwd: HERE, stdio: "inherit" })
-    console.log(`  ${label}: PASSED`)
-    return true
   } catch {
-    console.log(`  ${label}: FAILED`)
-    return false
+    exitedCleanly = false
   }
+  const got = answer(report, exitedCleanly)
+  if (got.why !== undefined) {
+    throw new Error(`the ${label} run did not reach an answer, so nothing was reported: ${got.why}`)
+  }
+  console.log(`  ${label}: ${got.passed ? "PASSED" : "FAILED"}`)
+  return got.passed
 }
 
 async function main() {
@@ -129,7 +141,8 @@ async function main() {
   writeFileSync(join(work, "config.ts"),
     `import { defineConfig } from "@playwright/test"\n` +
     `export default defineConfig({ testDir: "./tests", workers: 1, retries: 0,\n` +
-    `  timeout: 30000, use: { headless: true, trace: "off" } })\n`)
+    `  reporter: [["line"], ["json", { outputFile: "./results.json" }]],\n` +
+    `  timeout: 120000, use: { headless: true, trace: "off" } })\n`)
 
   console.log("1/2  RED — running the reproduction against the bug")
   await setBug(true)

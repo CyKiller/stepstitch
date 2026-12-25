@@ -273,6 +273,19 @@ def build_function_tool_specs() -> list[Dict[str, Any]]:
     ]
 
 
+# An identifier is one segment of one route. The model supplies it, so it may hold only
+# characters that cannot end the segment, climb out of it or start a query. Anything else is
+# refused rather than percent-encoded: a proxy may decode ``%2F`` before the service routes.
+_PATH_SEGMENT = re.compile(r"[A-Za-z0-9._~:@-]+")
+
+
+def _path_segment(tool_name: str, name: str, value: Any) -> str:
+    text = str(value)
+    if not _PATH_SEGMENT.fullmatch(text) or set(text) == {"."}:
+        raise ValueError(f"{tool_name}: '{name}' is not a valid identifier")
+    return text
+
+
 async def dispatch_tool(
     tool_name: str,
     arguments: Dict[str, Any],
@@ -283,7 +296,7 @@ async def dispatch_tool(
     Path params are substituted into the route template; query params are passed
     through. The actual auth + audit + scrub all happen in the service behind
     ``call_route``. Raises ``KeyError`` for an unknown tool and ``ValueError`` for a
-    missing required argument.
+    missing required argument or a path argument that is not a plain identifier.
     """
     op = _BY_TOOL.get(tool_name)
     if op is None:
@@ -299,7 +312,7 @@ async def dispatch_tool(
         if value is None:
             continue
         if p.location == "path":
-            path = path.replace("{" + p.name + "}", str(value))
+            path = path.replace("{" + p.name + "}", _path_segment(tool_name, p.name, value))
         else:
             query[p.name] = value
 

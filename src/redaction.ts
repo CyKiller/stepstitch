@@ -94,6 +94,18 @@ function safeId(el: Element): string | null {
   return el.id && !idCarriesData(el.id) ? el.id : null
 }
 
+/** Root class of the "Report a problem" control (reporter.ts). */
+export const REPORTER_CLASS = "stepstitch-reporter"
+
+/**
+ * True for an element of StepStitch's own report control. Reporting a bug is not part of the
+ * bug: a step recorded here would be replayed by the compiled test, which would then look for
+ * a report button the app under test may not have.
+ */
+export function isReporterElement(el: Element): boolean {
+  return el.closest(`.${REPORTER_CLASS}`) !== null
+}
+
 /**
  * Build a stable, structural selector. Preference order:
  *   1. data-testid (test-stable, author-controlled, non-PII by convention)

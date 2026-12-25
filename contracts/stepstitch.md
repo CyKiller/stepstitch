@@ -13,7 +13,7 @@ text, input values, or raw URLs unless explicitly opted in.
 {
   "timestamp": "2026-06-02T08:00:00.000Z", // ISO-8601 UTC
   "type": "navigation | click | input | api_error | exception",
-  "route": "/accounts/:id",                 // route TEMPLATE, never a raw URL
+  "route": "/accounts/:id",                 // route TEMPLATE, never a raw URL; stored with a leading "/"
   "target": "[data-testid=\"pay\"]",        // stable structural selector (optional)
   "label": "[masked]",                       // MASKED unless source is data-stepstitch-unmask
   "metadata": {
@@ -233,7 +233,10 @@ whatever token the MCP server holds, passes `guard_outbound`
 detectors — and carries `"_egress": {"mode", "kinds", "fields"}`. Redactions are audited as
 `stepstitch.egress_redaction` (kinds and field paths, never values). Signed artifacts
 (attestation, FixProof) are guarded **before** signing and only scanned on the way out,
-reported in an `X-StepStitch-Egress` header, so a signature is never broken. Proven in
+reported in an `X-StepStitch-Egress` header, so a signature is never broken. In a compiled
+reproduction, the synthetic value typed into a field and the operator's own app address go out
+unedited, so the script still matches its `X-StepStitch-Script-SHA256` pin; reported text in it
+is guarded like any other. Proven in
 `service/tests/test_egress_guard.py` and `server/tests/test_egress_canaries.py`.
 - **admin-only · human-gated** — a governed write loop; off unless the host injects it,
   dry-run by default, requires a named approver, and never an agent tool.

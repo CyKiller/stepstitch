@@ -1046,7 +1046,11 @@ def _proof_gate(args: Any) -> int:
         return 1
     parent = parents[0]
 
-    code, out, _diff_err = git("diff", "--name-only", parent, head)
+    # --no-renames: git lists a rename by its new name only, so a file deleted from the
+    # tested code could be passed off as fixproof.json's old name. --ignore-submodules=none:
+    # the repository's own .gitmodules must not be able to hide a moved submodule.
+    code, out, _diff_err = git("diff", "--name-only", "--no-renames",
+                               "--ignore-submodules=none", parent, head)
     if code != 0:
         print(f"cannot diff {parent[:12]}..{head[:12]}: is the history complete "
               "(fetch depth >= 2)?")

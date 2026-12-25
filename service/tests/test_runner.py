@@ -460,7 +460,8 @@ def test_a_mid_flow_crash_is_reproduced_end_to_end():
         return subprocess.CompletedProcess(
             argv, 1, stdout=_goto_failure("net::ERR_CONNECTION_RESET", 5), stderr="")
 
-    result = _run(script=_FIRST_GOTO_SCRIPT, runner=crashes_on_second_page, runs=5)
+    result = _run(script=_FIRST_GOTO_SCRIPT.replace("http://x", BASE),
+                  runner=crashes_on_second_page, runs=5)
     assert result.verdict == REPRODUCED
     assert not any(r.errored for r in result.runs)
 

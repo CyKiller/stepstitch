@@ -44,6 +44,9 @@ ASSERTED_BY_CALLER = "asserted-by-caller"
 _COMMIT = re.compile(r"^[0-9a-f]{40}$")
 _PUBLIC_KEY = re.compile(r"^ed25519:[0-9a-f]{64}$")
 
+# Exactly what :func:`wrap` writes.
+DOCUMENT_KEYS = frozenset({"schema", "statement", "statement_sha256", "signature"})
+
 # Every key a proof policy may carry. An unknown key is refused as unusable input — a
 # typo'd requirement that silently verified nothing would be worse than no policy.
 POLICY_KEYS = frozenset({
@@ -361,6 +364,12 @@ def verify_fixproof(
                 f"require_bindings names unknown binding(s): {', '.join(bogus)} — "
                 f"known bindings: {', '.join(MANDATORY_BINDINGS)}"
             )
+
+    # The hash and the signature cover the statement alone. Anything beside it is text nobody
+    # vouched for, sitting inside a document that is about to be reported as verified.
+    extra = sorted(set(document) - DOCUMENT_KEYS)
+    if extra:
+        raise TamperError(f"document carries unsigned key(s): {', '.join(extra)[:200]}")
 
     statement = document.get("statement")
     if not isinstance(statement, dict):

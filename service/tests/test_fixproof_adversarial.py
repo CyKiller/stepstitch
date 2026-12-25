@@ -23,6 +23,7 @@ import pytest
 from stepstitch_service import _ed25519
 from stepstitch_service.fixproof import (
     MANDATORY_BINDINGS,
+    TamperError,
     build_fixproof_statement,
     sign_statement,
     statement_sha256,
@@ -295,6 +296,14 @@ def test_attack_6_a_verifier_identity_the_policy_never_authorized_is_refused():
     outcome = verify_fixproof(doc, HARDENED_POLICY, head_sha=FIXED)
     assert not outcome.ok
     assert _failed(outcome, "allowed_verifier_identities")
+
+
+def test_attack_7_an_unsigned_extra_key_is_refused():
+    """The hash and signature cover the statement only. Text beside it reads as part of a
+    verified proof while nothing vouches for it."""
+    doc = {**_signed_document(), "reviewed_by": "security team"}
+    with pytest.raises(TamperError, match="reviewed_by"):
+        verify_fixproof(doc, HARDENED_POLICY, head_sha=FIXED)
 
 
 # --- the policy itself must be un-footgunnable --------------------------------------------

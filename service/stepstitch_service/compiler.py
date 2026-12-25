@@ -18,6 +18,7 @@ from typing import Any, Dict, List, Optional
 
 from .replayability import SUPPORTED_STEP_TYPES, score_trace
 from .repro_config import ReproConfig, endpoint_match_regex, readiness, synthetic_value
+from .scrubber import as_page_path
 
 __all__ = ["generate_playwright_test"]
 
@@ -228,7 +229,12 @@ def generate_playwright_test(
     resp_n = 0
 
     def resolve_route(route: str) -> str:
-        """Substitute ``:param`` segments from project config; leave the rest templated."""
+        """Substitute ``:param`` segments from project config; leave the rest templated.
+
+        Always a path: a stored route is reporter-supplied and may predate the scrubber
+        that forces the slash, and without it the route would extend the host.
+        """
+        route = as_page_path(route)
         if ":" not in route:
             return route
         out: List[str] = []

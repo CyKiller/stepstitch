@@ -54,9 +54,10 @@ INADMISSIBLE_VERDICTS = frozenset({
 })
 
 # The oldest generated CI workflow (github_bridge/workflow.py) whose report can confirm a
-# fix: version 2 is the first that runs the hash-pinned spec under its own Playwright config
-# and reports which test files the fix changed.
-REFEREE_MIN_TEMPLATE_VERSION = 2
+# fix. Version 2 was the first to run the hash-pinned spec under its own Playwright config and
+# to report which test files the fix changed, but it read any non-zero exit as a failing test.
+# Version 3 reports a failure only for a failed assertion.
+REFEREE_MIN_TEMPLATE_VERSION = 3
 
 
 def is_confirmed(verdict: Optional[str]) -> bool:

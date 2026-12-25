@@ -118,13 +118,13 @@ def _client():
     return TestClient(app)
 
 
-def test_ci_workflow_download_is_v2_template():
+def test_ci_workflow_download_is_the_current_template():
     r = _client().get("/admin/setup/ci-workflow",
                       headers={"Authorization": f"Bearer {ADMIN}"})
     assert r.status_code == 200
     assert r.headers["content-disposition"] == 'attachment; filename="stepstitch-repro.yml"'
     assert "yaml" in r.headers["content-type"]
-    assert REPRO_TEMPLATE_VERSION == 2 and "template version 2" in r.text
+    assert f"template version {REPRO_TEMPLATE_VERSION}" in r.text
 
 
 def test_setup_endpoints_admin_only():

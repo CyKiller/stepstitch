@@ -6,7 +6,7 @@
  */
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { mountReporter } from "../src/reporter.js"
-import type { StepStitchTracker } from "../src/tracker.js"
+import { StepStitchTracker } from "../src/tracker.js"
 import type { SubmitResult } from "../src/types.js"
 
 function fakeTracker(result: SubmitResult, capture?: (a: unknown[]) => void) {
@@ -135,5 +135,43 @@ describe("mountReporter", () => {
     document.body.appendChild(host)
     mountReporter({ tracker: fakeTracker(OK), container: host })
     expect(host.querySelector(".stepstitch-reporter")).not.toBeNull()
+  })
+})
+
+describe("the reporter beside a recording tracker", () => {
+  beforeEach(() => {
+    document.body.innerHTML = `<button id="pay">Pay</button><input id="amount">`
+  })
+
+  it("never records its own button, field or send as steps of the user's flow", async () => {
+    const tracker = new StepStitchTracker({ appId: "t", doc: document, win: window })
+    tracker.grantConsent("v1")
+    const handle = mountReporter({ tracker })
+    document.getElementById("pay")!.click()
+    const { trigger, input, send, cancel } = ui()
+
+    trigger.click()
+    input.value = "pay did nothing"
+    input.dispatchEvent(new FocusEvent("focusout", { bubbles: true }))
+    send.click()
+    cancel.click()
+
+    // The compiled test replays every step, so one of these would make it click a report
+    // button that is not part of the bug, and may not exist where the test runs.
+    expect(tracker.getTrace().filter((s) => s.target).map((s) => s.target)).toEqual(["#pay"])
+    handle.unmount()
+    tracker.destroy()
+  })
+
+  it("still records the app's own fields while the panel is open", () => {
+    const tracker = new StepStitchTracker({ appId: "t", doc: document, win: window })
+    tracker.grantConsent("v1")
+    const handle = mountReporter({ tracker })
+    ui().trigger.click()
+    document.getElementById("amount")!
+      .dispatchEvent(new FocusEvent("focusout", { bubbles: true }))
+    expect(tracker.getTrace().map((s) => s.target)).toContain("#amount")
+    handle.unmount()
+    tracker.destroy()
   })
 })

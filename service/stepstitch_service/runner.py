@@ -319,6 +319,45 @@ def check_address_allowed(url: str, allowed: Sequence[str]) -> None:
     )
 
 
+_GOTO_TARGET = re.compile(r"""page\.goto\(\s*(['"`])((?:\\.|(?!\1)[^\\\n])*)\1""")
+# Deliberately not urlparse: browsers read ``\\`` as ``/`` and urlparse does not, so the two
+# can disagree about which host a crafted address names. Anything this does not match —
+# userinfo, a backslash, a non-numeric port, another scheme — is not an address the compiler
+# emits, and is refused.
+_PLAIN_ORIGIN = re.compile(r"(https?)://(\[[0-9A-Fa-f:.]+\]|[^\s/\\?#@:'\"\[\]]+)(?::(\d+))?(?=[/?#]|$)",
+                           re.I)
+
+
+def _origin(url: str) -> Optional[tuple[str, str, int]]:
+    found = _PLAIN_ORIGIN.match(url)
+    if not found:
+        return None
+    scheme, host = found.group(1).lower(), found.group(2).strip("[]").lower()
+    port = int(found.group(3) or (443 if scheme == "https" else 80))
+    return scheme, "localhost" if host in _LOOPBACK else host, port
+
+
+def check_script_stays_on_app(script: str, base_url: str) -> None:
+    """Refuse a script that opens an address other than the application under test.
+
+    ``check_address_allowed`` judges the configured address; this judges the pages the script
+    really opens. The compiler only emits paths of that address, so a refusal means the
+    script was compiled for a different address, or by a version that let a reported route
+    change the host.
+    """
+    app = _origin(base_url)
+    for _, literal in _GOTO_TARGET.findall(script or ""):
+        target = re.sub(r"\\(.)", r"\1", literal)
+        if re.match(r"/(?![/\\])", target):
+            continue  # a bare path resolves against the configured baseURL
+        if app is None or _origin(target) != app:
+            raise RunnerError(
+                f"this reproduction opens {target[:200]}, which is not the application at "
+                f"{base_url}. Set the project's base_url to the address you want to test, "
+                "so the reproduction is compiled for it."
+            )
+
+
 @dataclass
 class RunAttempt:
     """One execution of the frozen script.
@@ -756,6 +795,7 @@ def run_reproduction(
         )
 
     check_address_allowed(base_url, list(allowed_addresses or [base_url]))
+    check_script_stays_on_app(script, base_url)
 
     # A fixed working directory the runner chooses; the reproduction cannot select paths.
     # It defaults to a scratch dir INSIDE the project, because Node resolves
