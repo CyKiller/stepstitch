@@ -12,6 +12,7 @@ public/          the app (plain HTML + the real @stepstitch/tracker module)
 server.mjs       node:http — the 500, the fix switch, and the ingest proxy
 e2e/             the privacy proofs, run against the bytes that left the browser
 verify.mjs       the red→green loop, against a real StepStitch host
+outcome.mjs      decides whether a run proved anything (same rule as the CI workflow)
 ```
 
 ## Install

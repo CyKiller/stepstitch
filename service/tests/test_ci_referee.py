@@ -20,6 +20,7 @@ import os
 import re
 import shutil
 import subprocess
+from pathlib import Path
 
 import pytest
 import yaml
@@ -641,3 +642,22 @@ def test_the_workflow_config_writes_the_report_the_outcome_is_read_from():
 def test_a_template_that_counted_timeouts_as_failures_cannot_confirm():
     assert REFEREE_MIN_TEMPLATE_VERSION == 3
     assert _ref(VERDICT_CONFIRMED_FIXED, version=2) == VERDICT_UNVERIFIED_TEMPLATE
+
+
+# --- the example's verifier speaks the same protocol -------------------------------------
+
+_EXAMPLE = Path(__file__).resolve().parents[2] / "examples" / "tiny-transfer"
+
+
+def test_the_example_verifier_reports_the_current_template_version():
+    source = (_EXAMPLE / "verify.mjs").read_text(encoding="utf-8")
+    assert f"const REFEREE_TEMPLATE_VERSION = {REPRO_TEMPLATE_VERSION}\n" in source
+
+
+def test_the_example_verifier_reads_an_outcome_exactly_as_the_workflow_does():
+    """The version number is a claim about how a run is judged, so the judging must match."""
+    step = _step("red", "Record the outcome")["run"]
+    judge = step[step.index("function answer("):step.index("const got = answer(")].strip()
+    assert judge in (_EXAMPLE / "outcome.mjs").read_text(encoding="utf-8")
+    assert 'import { answer } from "./outcome.mjs"' in (
+        _EXAMPLE / "verify.mjs").read_text(encoding="utf-8")
